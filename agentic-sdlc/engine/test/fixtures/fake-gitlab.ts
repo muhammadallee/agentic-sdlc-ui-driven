@@ -201,9 +201,15 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
       if (a === 'repository' && b === 'commits' && method === 'POST') {
         const branch = String(body.branch);
         if (project.branches.has(branch)) return [400, { message: 'A branch with that name already exists' }];
+        const actions = body.actions as { action: string; file_path: string; content: string }[];
+        for (const action of actions) {
+          const exists = fake.files.has(`${project.id}/${String(body.start_sha)}/${action.file_path}`);
+          if (action.action === 'create' && exists) return [400, { message: 'A file with this name already exists' }];
+          if (action.action === 'update' && !exists) return [400, { message: "A file with this name doesn't exist" }];
+        }
         const sha = String(nextId++).padStart(40, '0');
         project.branches.set(branch, sha);
-        for (const action of body.actions as { file_path: string; content: string }[]) fake.files.set(`${project.id}/${branch}/${action.file_path}`, new Uint8Array(Buffer.from(action.content, 'base64')));
+        for (const action of actions) fake.files.set(`${project.id}/${branch}/${action.file_path}`, new Uint8Array(Buffer.from(action.content, 'base64')));
         return [201, { id: sha }];
       }
       if (a === 'repository' && b === 'files' && c && parts[5] === 'raw' && method === 'GET') {

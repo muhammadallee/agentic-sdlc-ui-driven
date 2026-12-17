@@ -70,7 +70,7 @@ async function settle(id = 'R-0001'): Promise<ReleaseDoc> {
   return service.get(id);
 }
 function mergeDocs(head = sha('7'), version = '1.0.0.0') {
-  const mr = gl.mergeRequests.find((m) => m.source_branch === `feature-agentic/release-${version}`);
+  const mr = [...gl.mergeRequests].reverse().find((m) => m.state === 'opened' && m.source_branch.startsWith(`feature-agentic/release-${version}`));
   if (!mr) throw new Error('no documentation merge request was opened');
   mr.commits = [gl.projects.get('acme/agentic-sdlc')?.branches.get(mr.source_branch) ?? ''];
   gl.mergeInto(ops, mr.iid, head, `docs-${version}`);
@@ -175,7 +175,7 @@ describe('documents first (AC-37)', () => {
     await authorize();
     const doc = await settle();
     expect(doc).toMatchObject({ state: 'PREPARING_DOCS', status: expect.stringContaining('to be merged') });
-    const files = [...gl.files.keys()].filter((k) => k.startsWith(`${ops}/feature-agentic/release-1.0.0.0/`)).map((k) => k.split('/').at(-1)).sort();
+    const files = [...gl.files.keys()].filter((k) => k.startsWith(`${ops}/feature-agentic/release-1.0.0.0-r-0001/`)).map((k) => k.split('/').at(-1)).sort();
     expect(files).toEqual(['release-notes.docx', 'release-notes.md', 'transition-plan.docx', 'transition-plan.md']);
     expect(tags()).toEqual([]);
   });
@@ -396,6 +396,42 @@ describe('people', () => {
   it('a command against an old revision is refused', async () => {
     const doc = await authorize();
     expect(() => service.command(owner, doc.id, { type: 'cancel', expected_revision: doc.revision - 1 })).toThrow(/changed since/);
+  });
+});
+
+describe('authorizing again after a cancellation', () => {
+  async function cancel() {
+    const doc = service.get('R-0001');
+    service.command(owner, doc.id, { type: 'cancel', expected_revision: doc.revision });
+  }
+  async function finishSecond() {
+    await authorize();
+    expect(await settle('R-0002')).toMatchObject({ state: 'PREPARING_DOCS', status: expect.stringContaining('to be merged') });
+    mergeDocs(sha('9'));
+    await settle('R-0002');
+    pipeline(web);
+    pipeline(ops);
+    return settle('R-0002');
+  }
+  it('works when the first documents were never merged', async () => {
+    await authorize();
+    await settle();
+    await cancel();
+    expect((await finishSecond()).state).toBe('PUBLISHED');
+    expect(gl.tags.get(`${ops}/v1.0.0.0`)?.sha).toBe(sha('9'));
+  });
+  it('works when the first documents were already merged, without asking anyone to accept them', async () => {
+    await untilPipelines();
+    await cancel();
+    expect((await service.preview(ws)).unapproved).toEqual([]);
+    expect((await finishSecond()).state).toBe('PUBLISHED');
+    expect(gl.tags.get(`${ops}/v1.0.0.0`)?.sha).toBe(sha('9'));
+  });
+  it('documents left behind by a canceled release are not by themselves something to release (AC-34)', async () => {
+    await untilPipelines();
+    await cancel();
+    merge(web, 'I-0001', sha('c'), sha('d'), 'empty');
+    expect((await service.preview(ws)).problems).toEqual(['Nothing has changed since the last release, so there is nothing to release.']);
   });
 });
 

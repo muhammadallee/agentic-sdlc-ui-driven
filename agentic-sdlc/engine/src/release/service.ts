@@ -117,7 +117,9 @@ const ADVANCING: ReadonlySet<ReleaseState> = new Set(['AUTHORIZED', 'WAITING_MER
 const FINISHED: ReadonlySet<ReleaseState> = new Set(['PUBLISHED', 'CANCELED']);
 
 const short = (sha: string) => sha.slice(0, 12);
-const docsBranch = (version: string) => `feature-agentic/release-${version}`;
+/** One branch per release, not per version: a canceled release leaves its branch behind, and the version is used again. */
+const docsBranch = (release: Pick<ReleaseDoc, 'id' | 'version'>) => `feature-agentic/release-${release.version}-${release.id.toLowerCase()}`;
+const NOTHING_TO_RELEASE = 'Nothing has changed since the last release, so there is nothing to release.';
 const same = (a: Uint8Array | null, b: Uint8Array) => a !== null && Buffer.from(a).equals(Buffer.from(b));
 
 export function releaseService(options: ReleaseServiceOptions): ReleaseService {
@@ -189,6 +191,17 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
     const components: ReleaseComponent[] = [];
     const facts: ComponentFacts[] = [];
     const approved = new Set<string>();
+    /** Commits that only carry the documents of releases that were canceled. Ours, but not delivery. */
+    const leftovers = new Set<string>();
+    const orchestrationId = connection.projects.orchestration;
+    if (orchestrationId !== undefined) {
+      for (const canceled of releases.filter((r) => r.state === 'CANCELED')) {
+        for (const commit of (await connection.release.mergedCommits(orchestrationId, docsBranch(canceled), 'main')) ?? []) {
+          leftovers.add(commit);
+          approved.add(commit);
+        }
+      }
+    }
     const problems: string[] = [];
     if (connection.projects.orchestration === undefined) problems.push('No orchestration project is bound to this workspace. Release documents are kept there, so a release needs one.');
     for (const role of ROLES) {
@@ -209,6 +222,8 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
     }
     const scope = planScope(facts, approved, new Set(acceptCommits));
     if (problems.length === 0 || scope.unapproved.length > 0) problems.push(...scope.problems);
+    const ops = facts.find((f) => f.role === 'orchestration');
+    if (problems.length === 0 && ops && scope.changed.length === 1 && scope.changed[0] === 'orchestration' && ops.commits.every((c) => leftovers.has(c))) problems.push(NOTHING_TO_RELEASE);
     const requiredJobs = options.profileFor(workspaceId)?.jobs ?? null;
 
     return {
@@ -279,7 +294,7 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
     const connection = await options.connect(doc.workspace_id);
     const orchestration = doc.authorized.find((c) => c.role === 'orchestration');
     if (!orchestration) return block(doc, 'No orchestration project is part of this release.');
-    const branch = docsBranch(doc.version);
+    const branch = docsBranch(doc);
 
     switch (doc.state) {
       case 'WAITING_MERGES': {

@@ -128,8 +128,14 @@ export function createReleaseClient(options: { baseUrl: string; token: string; t
     packageFileUrl: (projectId, name, version, file) => base + packagePath(projectId, name, version, file),
     file: (projectId, path, ref) => request('GET', `/projects/${projectId}/repository/files/${enc(path)}/raw?ref=${enc(ref)}`),
     async commitFiles(projectId, { branch, startSha, message, files }) {
+      // GitLab wants to be told whether each path is new.
+      const actions = [];
+      for (const f of files) {
+        const exists = (await request('GET', `/projects/${projectId}/repository/files/${enc(f.path)}/raw?ref=${enc(startSha)}`)) !== null;
+        actions.push({ action: exists ? 'update' : 'create', file_path: f.path, encoding: 'base64', content: Buffer.from(f.content).toString('base64') });
+      }
       await request('POST', `/projects/${projectId}/repository/commits`, {
-        json: { branch, start_sha: startSha, commit_message: message, actions: files.map((f) => ({ action: 'create', file_path: f.path, encoding: 'base64', content: Buffer.from(f.content).toString('base64') })) },
+        json: { branch, start_sha: startSha, commit_message: message, actions },
       });
     },
   };

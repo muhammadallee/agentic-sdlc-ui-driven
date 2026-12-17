@@ -58,7 +58,7 @@ function pipeline(role: keyof typeof ids, failing: string | null): void {
 }
 const actions: Record<string, () => unknown> = {
   '/merge-documents': () => {
-    const mr = gl.mergeRequests.find((m) => m.source_branch === 'feature-agentic/release-1.0.0.0');
+    const mr = gl.mergeRequests.find((m) => m.source_branch === 'feature-agentic/release-1.0.0.0-r-0001');
     if (!mr) throw new Error('no documents merge request');
     mr.commits = [gl.projects.get(paths.orchestration)?.branches.get(mr.source_branch) ?? ''];
     gl.mergeInto(ids.orchestration, mr.iid, sha('7'), 'documents');
