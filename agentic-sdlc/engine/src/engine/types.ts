@@ -87,6 +87,8 @@ export interface IterationDoc {
   fix: { gate: GateId; target_phase: PhaseName; comment: string } | null;
   blocker: string | null;
   policy_hash: string;
+  /** Set while the iteration belongs to another computer, after it was exported from this one. */
+  handed_off_at?: string | null;
   /** What people have added to this iteration's spending limit. */
   budget_extra_usd?: number;
   simulation: { verify_failures: number };

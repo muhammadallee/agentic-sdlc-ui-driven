@@ -18,6 +18,7 @@ import { oracleReadiness, type OracleReadiness } from '../oracle/readiness.ts';
 import { writeFileAtomic } from '../platform/atomic-write.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { parsePolicy, type Policy } from '../policy/policy.ts';
+import type { HandoffBundle, JournalRows, Portability } from '../portable/handoff.ts';
 import { releaseService, type ReleaseService } from '../release/service.ts';
 import { releaseConnector, releaseProfileReader } from '../release/workspace.ts';
 import { resolveTransition, TransitionError } from '../state/machine.ts';
@@ -40,6 +41,8 @@ export interface EngineOptions {
   gitlab?: GitLabOptions;
   /** Does the work of live iterations. Without it only simulated iterations can run. */
   liveRunner?: PhaseRunner;
+  /** Moves iterations between computers. Without it, handoffs are not offered. */
+  portable?: Portability;
   /** How much the agents of one iteration may spend before a person is asked. */
   iterationBudgetUsd?: number;
   /** Artificial duration of each simulated phase, so a person can watch the UI move. */
@@ -78,6 +81,9 @@ export interface IterationWork {
 export interface Engine {
   /** What the agents of an iteration have done and spent. */
   work(iterationId: string): IterationWork;
+  /** Publishes a paused or blocked iteration for another computer to continue. This computer stops working on it. */
+  exportHandoff(actor: Actor, iterationId: string): Promise<HandoffBundle>;
+  importHandoff(actor: Actor, value: unknown): Promise<{ iteration_id: string }>;
   readonly gitlab: WorkspaceGitLab;
   /** Coordinated releases. They move only when `releases.tick()` is called: that is network work. */
   readonly releases: ReleaseService;
@@ -165,7 +171,11 @@ export function openEngine(options: EngineOptions): Engine {
     getIteration: db.prepare<[string], { doc: string }>('SELECT doc FROM iterations WHERE id = ?'),
     listIterations: db.prepare<[], { doc: string }>('SELECT doc FROM iterations ORDER BY id'),
     putIteration: db.prepare<[string, string]>('INSERT INTO iterations (id, doc) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET doc = excluded.doc'),
-    countIterations: db.prepare<[], { n: number }>('SELECT count(*) AS n FROM iterations'),
+    // By highest number, not by count: an imported iteration may have left a gap below it.
+    lastIteration: db.prepare<[], { n: number | null }>('SELECT max(CAST(substr(id, 3) AS INTEGER)) AS n FROM iterations'),
+    jobRows: db.prepare<[string], JournalRows['jobs'][number]>("SELECT id, phase, generation, status, error, started_at, ended_at FROM jobs WHERE iteration_id = ? AND status != 'running' ORDER BY rowid"),
+    importJob: db.prepare<[string, string, string, number, string, string | null, string, string | null]>('INSERT OR IGNORE INTO jobs (id, iteration_id, phase, generation, status, error, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+    importRun: db.prepare<[string, string, string, string, string, number, string | null, string, string | null]>('INSERT OR IGNORE INTO agent_runs (id, iteration_id, phase, label, status, cost_usd, error, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     getWorkspace: db.prepare<[string], { doc: string }>('SELECT doc FROM workspaces WHERE id = ?'),
     listWorkspaces: db.prepare<[], { doc: string }>('SELECT doc FROM workspaces ORDER BY rowid'),
     putWorkspace: db.prepare<[string, string]>('INSERT INTO workspaces (id, doc) VALUES (?, ?)'),
@@ -310,6 +320,7 @@ export function openEngine(options: EngineOptions): Engine {
   }
 
   function nextAction(doc: IterationDoc): NextAction {
+    if (doc.handed_off_at) return { kind: 'idle' };
     if (doc.state === 'REAPPROVAL_REQUIRED' || doc.state === 'RUNNING' || doc.state === 'VERIFYING') {
       try {
         const packet = staleApprovals(doc);
@@ -766,6 +777,50 @@ export function openEngine(options: EngineOptions): Engine {
     gitlab,
     releases,
     live: options.liveRunner !== undefined,
+    async exportHandoff(actor, iterationId) {
+      if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not hand off an iteration`);
+      if (!options.portable) throw new EngineError('policy', 'handoffs need live mode on this service');
+      const before = load(iterationId);
+      if (before.handed_off_at) throw new EngineError('conflict', `${before.id} was already handed off`);
+      if ((before.state !== 'PAUSED' && before.state !== 'BLOCKED') || running.has(iterationId)) throw new EngineError('conflict', `${before.id} is not at a safe point to hand off. Pause it first, and wait for any running agent to finish.`);
+      const workspace = JSON.parse(sql.getWorkspace.get(before.workspace_id)?.doc ?? 'null') as Workspace;
+      const bundle = await options.portable.pack(before, workspace, { jobs: sql.jobRows.all(iterationId), agent_runs: sql.runs.all(iterationId) as JournalRows['agent_runs'] });
+      atomically(() => {
+        const doc = load(iterationId);
+        doc.handed_off_at = now();
+        doc.revision += 1;
+        emit(doc, 'iteration.handed_off', actor);
+        save(doc);
+      });
+      return bundle;
+    },
+
+    async importHandoff(actor, value) {
+      if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not import a handoff`);
+      if (!options.portable) throw new EngineError('policy', 'handoffs need live mode on this service');
+      const bundle = options.portable.read(value);
+      const incoming = bundle.iteration;
+      if (incoming.policy_hash !== policy.hash) throw new EngineError('policy', 'This iteration was run under a different policy.yaml than the one on this computer. Use the same version on both.');
+      const assertFree = () => {
+        const row = sql.getIteration.get(incoming.id);
+        if (!row) return;
+        const existing = JSON.parse(row.doc) as IterationDoc;
+        if (existing.workspace_id !== incoming.workspace_id || !existing.handed_off_at) throw new EngineError('conflict', `This computer already has an iteration ${incoming.id} (${existing.title}), and it is not one that was handed off from here.`);
+      };
+      assertFree();
+      await options.portable.unpack(bundle);
+      atomically(() => {
+        assertFree();
+        if (!sql.getWorkspace.get(bundle.workspace.id)) sql.putWorkspace.run(bundle.workspace.id, JSON.stringify({ ...bundle.workspace, oracle_profile: null, created_at: now() } satisfies Workspace));
+        for (const j of bundle.jobs) sql.importJob.run(j.id, incoming.id, j.phase, j.generation, j.status, j.error, j.started_at, j.ended_at);
+        for (const r of bundle.agent_runs) sql.importRun.run(r.id, incoming.id, r.phase, r.label, r.status, r.cost_usd, r.error, r.started_at, r.ended_at);
+        const doc: IterationDoc = { ...incoming, handed_off_at: null };
+        emit(doc, 'iteration.imported', actor);
+        save(doc);
+      });
+      return { iteration_id: incoming.id };
+    },
+
     work(iterationId) {
       const doc = load(iterationId);
       return { budget: budgetOf(doc), runs: sql.runs.all(doc.id) };
@@ -813,7 +868,7 @@ export function openEngine(options: EngineOptions): Engine {
         if (!sql.getWorkspace.get(parsed.data.workspace_id)) throw new EngineError('not_found', `workspace ${parsed.data.workspace_id} does not exist`);
         const at = now();
         const doc: IterationDoc = {
-          id: `I-${String((sql.countIterations.get()?.n ?? 0) + 1).padStart(4, '0')}`,
+          id: `I-${String((sql.lastIteration.get()?.n ?? 0) + 1).padStart(4, '0')}`,
           ...parsed.data,
           state: 'DRAFT', previous_state: null, revision: 0, waiting_for: null,
           phases: Object.fromEntries(PHASES.map((p) => [p, freshPhase()])) as IterationDoc['phases'],
@@ -840,6 +895,7 @@ export function openEngine(options: EngineOptions): Engine {
       const accepted = once(idempotency_key, ['execute', actor, iterationId, parsed.data, expected_revision], () => {
         const doc = load(iterationId);
         if (doc.revision !== expected_revision) throw new EngineError('conflict', `this iteration has changed since you loaded it (expected revision ${expected_revision}, now ${doc.revision})`);
+        if (doc.handed_off_at) throw new EngineError('conflict', `${doc.id} was handed off to another computer. Import a handoff from there to work on it here again.`);
         apply(actor, doc, parsed.data);
         save(doc);
         return { job_id: randomUUID(), iteration_id: doc.id, revision: doc.revision };
