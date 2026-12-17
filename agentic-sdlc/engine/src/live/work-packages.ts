@@ -46,6 +46,25 @@ export function matchesAllowed(path: string, patterns: readonly string[]): boole
   });
 }
 
+/** The leading path segments of a pattern that contain no wildcard. */
+function fixedSegments(pattern: string): string[] {
+  const segments = pattern.toLowerCase().split('/');
+  const wild = segments.findIndex((s) => s.includes('*'));
+  return wild < 0 ? segments : segments.slice(0, wild);
+}
+
+/**
+ * Whether two packages could ever write the same file. It errs towards yes: a false yes costs
+ * some waiting, a false no would let two agents work on one file.
+ */
+export function mayOverlap(a: PlannedPackage, b: PlannedPackage): boolean {
+  if (a.repository !== b.repository) return false;
+  return a.allowed_paths.some((left) => b.allowed_paths.some((right) => {
+    const [x, y] = [fixedSegments(left), fixedSegments(right)];
+    return x.slice(0, y.length).every((segment, i) => segment === y[i]);
+  }));
+}
+
 function isSafePattern(path: string): boolean {
   if (/[\\\0:]/.test(path) || path.startsWith('/')) return false;
   const segments = path.split('/');

@@ -10,13 +10,15 @@ import { PhaseBlockedError, type PhaseContext, type PhaseRunner } from '../engin
 import { ensureRepository, git, iterationBranch, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
 import { data, preamble } from './prompt.ts';
 import type { Agent } from './runner.ts';
-import { executionOrder, isProtectedPath, matchesAllowed, parsePlanBlock, type PlannedPackage } from './work-packages.ts';
+import { executionOrder, isProtectedPath, matchesAllowed, mayOverlap, parsePlanBlock, type PlannedPackage } from './work-packages.ts';
 
 export interface ImplementationOptions {
   dataDir: string;
   guidelinesDir: string;
   agent: Agent;
   configFor: (workspaceId: string) => WorkspaceLiveConfig;
+  /** How many work packages of one iteration may have an agent running at once. */
+  maxWorkers?: number;
 }
 
 /** Things that must not exist in an agent's directory at all, found before git looks at it. */
@@ -34,6 +36,67 @@ function assertPlainTree(root: string, packageId: string): void {
 }
 
 export function implementationRunner(options: ImplementationOptions): PhaseRunner {
+  const maxWorkers = options.maxWorkers ?? 3;
+  /** Agents work side by side, but branches are moved by one package at a time. */
+  let branchQueue: Promise<unknown> = Promise.resolve();
+  function movingBranch<T>(fn: () => Promise<T>): Promise<T> {
+    const next = branchQueue.then(fn, fn);
+    branchQueue = next.catch(() => undefined);
+    return next;
+  }
+
+  /**
+   * Puts what a package produced on top of the branch as it is now. Packages that ran beside this one
+   * may have committed since it started; they can only have touched other paths, and that is checked.
+   */
+  async function commitPackage(gitDir: string, branch: string, scratch: string, pkg: PlannedPackage, trailer: string, start: string, tree: string, changed: string[]): Promise<void> {
+    const head = (await git(['rev-parse', branch], { gitDir })).trim();
+    let result = tree;
+    if (head !== start) {
+      const since = new Set((await git(['diff', '--name-only', '--no-renames', '-z', start, head], { gitDir })).split('\0').filter(Boolean));
+      const clash = changed.filter((path) => since.has(path));
+      if (clash.length > 0) throw new Error(`${pkg.id} changed ${clash.join(', ')}, which changed on the branch while it was working; its work was rejected`);
+      const at = { gitDir, indexFile: join(scratch, 'commit-index') };
+      await git(['read-tree', head], at);
+      for (const path of changed) {
+        const entry = (await git(['ls-tree', '-z', tree, '--', path], { gitDir })).split('\0')[0] ?? '';
+        const match = /^(\d+) blob ([0-9a-f]+)\t/.exec(entry);
+        if (match) await git(['update-index', '--add', '--cacheinfo', `${match[1] ?? ''},${match[2] ?? ''},${path}`], at);
+        else await git(['update-index', '--force-remove', '--', path], at);
+      }
+      result = (await git(['write-tree'], at)).trim();
+    }
+    const commit = (await git(['commit-tree', result, '-p', head, '-m', `${pkg.id}: ${pkg.title}`, '-m', trailer], { gitDir })).trim();
+    // Compare-and-swap: fails if anything outside this queue moved the branch.
+    await git(['update-ref', branch, commit, head], { gitDir });
+  }
+
+  /** Runs every package once its dependencies are done and nothing running could touch the same files. */
+  function schedule(packages: readonly PlannedPackage[], work: (pkg: PlannedPackage) => Promise<void>): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const waiting = [...packages];
+      const running = new Map<string, PlannedPackage>();
+      const done = new Set<string>();
+      let failure: unknown = null;
+      const pump = () => {
+        while (failure === null && running.size < maxWorkers) {
+          const index = waiting.findIndex((p) => p.depends_on.every((dep) => done.has(dep)) && ![...running.values()].some((other) => mayOverlap(p, other)));
+          const [next] = index < 0 ? [] : waiting.splice(index, 1);
+          if (!next) break;
+          running.set(next.id, next);
+          work(next).then(() => void done.add(next.id), (e: unknown) => void (failure ??= e ?? new Error(`${next.id} failed`))).finally(() => {
+            running.delete(next.id);
+            pump();
+          });
+        }
+        if (running.size > 0) return;
+        if (failure !== null) reject(failure instanceof Error ? failure : new Error(String(failure)));
+        else resolve();
+      };
+      pump();
+    });
+  }
+
   function planFrom(ctx: PhaseContext): PlannedPackage[] {
     try {
       return executionOrder(parsePlanBlock(ctx.inputs.planning ?? ''));
@@ -86,9 +149,7 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
       if (outside.length > 0) throw new Error(`${pkg.id} changed ${outside.join(', ')}, which is outside its allowed paths; its work was rejected`);
 
       const tree = (await git(['write-tree'], at)).trim();
-      const commit = (await git(['commit-tree', tree, '-p', head, '-m', `${pkg.id}: ${pkg.title}`, '-m', trailer], { gitDir })).trim();
-      // Compare-and-swap: fails if anything else moved the branch while the agent worked.
-      await git(['update-ref', branch, commit, head], { gitDir });
+      await movingBranch(() => commitPackage(gitDir, branch, scratch, pkg, trailer, head, tree, changed));
     } finally {
       rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
@@ -120,10 +181,10 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
         if (!repository) throw new PhaseBlockedError(`The plan changes the ${role}, but no ${role} repository is configured for this workspace. Add it to the workspace's live configuration and unblock the iteration.`);
         gitDirs.set(role, await ensureRepository(options.dataDir, ctx.doc.workspace_id, ctx.doc.id, role, repository));
       }
-      for (const pkg of packages) {
+      await schedule(packages, async (pkg) => {
         const gitDir = gitDirs.get(pkg.repository);
         if (gitDir) await runPackage(ctx, gitDir, pkg);
-      }
+      });
       if (!ctx.findings) await refuseEmptyImplementation(ctx, config, gitDirs);
 
       const sections = [`# Implementation, pass ${ctx.doc.passes.used}`];
