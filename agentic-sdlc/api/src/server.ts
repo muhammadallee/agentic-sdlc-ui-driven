@@ -1,0 +1,183 @@
+/** Loopback control API. Handlers authenticate, shape the request and call the engine; rules live in the engine. */
+import fastifyCookie from '@fastify/cookie';
+import fastifyStatic from '@fastify/static';
+import { EngineError, type Actor, type Command, type Engine, type EngineErrorCode } from '@agentic-sdlc/engine';
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import type { ServerResponse } from 'node:http';
+import type { Writable } from 'node:stream';
+import type { Auth } from './auth.ts';
+
+export interface ServerOptions {
+  engine: Engine;
+  auth: Auth;
+  /** The port the server answers on. A function, because it is unknown until `listen` with port 0. */
+  port: () => number;
+  /** Directory of the built UI. Omitted in API-only tests. */
+  uiDir?: string;
+  logStream?: Writable;
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    actor: Actor | null;
+  }
+}
+
+const COOKIE = 'mc_session';
+const STATUS: Record<EngineErrorCode, number> = { not_found: 404, invalid: 422, forbidden: 403, policy: 403, conflict: 409, locked: 423 };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+function fail(reply: FastifyReply, status: number, code: string, message: string): FastifyReply {
+  return reply.code(status).send({ error: { code, message } });
+}
+
+export function buildServer(options: ServerOptions) {
+  const { engine, auth } = options;
+  const app = Fastify({
+    logger: options.logStream
+      ? { stream: options.logStream, redact: ['req.headers.authorization', 'req.headers.cookie', 'req.headers["x-csrf-token"]'] }
+      : false,
+    bodyLimit: 1024 * 1024,
+  });
+  const streams = new Set<ServerResponse>();
+
+  void app.register(fastifyCookie);
+  if (options.uiDir) void app.register(fastifyStatic, { root: options.uiDir });
+  app.decorateRequest('actor', null);
+
+  const allowedHosts = () => [`127.0.0.1:${options.port()}`, `localhost:${options.port()}`];
+
+  app.addHook('onRequest', async (req, reply) => {
+    const hosts = allowedHosts();
+    if (!hosts.includes(req.headers.host ?? '')) return fail(reply, 403, 'bad_host', 'this service only answers on its loopback address');
+    const origin = req.headers.origin;
+    if (origin !== undefined && !hosts.some((h) => origin === `http://${h}`)) return fail(reply, 403, 'bad_origin', 'cross-origin requests are not allowed');
+    reply.header('x-content-type-options', 'nosniff');
+    reply.header('x-frame-options', 'DENY');
+    reply.header('content-security-policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'");
+  });
+
+  app.addHook('preHandler', async (req, reply) => {
+    if (!req.url.startsWith('/api/')) return;
+    if (req.method === 'POST' && req.routeOptions.url === '/api/v1/session') return;
+    const header = req.headers.authorization;
+    if (header?.startsWith('Bearer ')) {
+      req.actor = auth.bearer(header.slice(7));
+      if (!req.actor) return fail(reply, 401, 'unauthenticated', 'invalid token');
+      return;
+    }
+    const session = req.cookies[COOKIE] ? auth.session(req.cookies[COOKIE]) : null;
+    if (!session) return fail(reply, 401, 'unauthenticated', 'open Mission Control from its launch link to sign in');
+    if (!SAFE_METHODS.has(req.method) && req.headers['x-csrf-token'] !== session.csrfToken) return fail(reply, 403, 'bad_csrf', 'missing or wrong CSRF token');
+    req.actor = session.actor;
+  });
+
+  app.setErrorHandler((error, req, reply) => {
+    if (error instanceof EngineError) return fail(reply, STATUS[error.code], error.code, error.message);
+    const status = (error as { statusCode?: number }).statusCode;
+    if (status !== undefined && status < 500) return fail(reply, status, 'invalid', (error as Error).message);
+    req.log.error(error);
+    return fail(reply, 500, 'internal', 'the request failed; see the service log');
+  });
+
+  const actorOf = (req: FastifyRequest): Actor => {
+    if (!req.actor) throw new Error('route reached without an authenticated actor');
+    return req.actor;
+  };
+  const keyOf = (req: FastifyRequest): string => {
+    const key = req.headers['idempotency-key'];
+    if (typeof key !== 'string' || !UUID.test(key)) throw new EngineError('invalid', 'the Idempotency-Key header must be a UUID');
+    return key;
+  };
+  const bodyOf = (req: FastifyRequest): Record<string, unknown> => {
+    if (typeof req.body !== 'object' || req.body === null || Array.isArray(req.body)) throw new EngineError('invalid', 'the request body must be a JSON object');
+    return req.body as Record<string, unknown>;
+  };
+  type Params = { id: string; questionId?: string; gateId?: string };
+  function command(path: string, build: (rest: Record<string, unknown>, params: Params) => unknown): void {
+    app.post<{ Params: Params }>(`/api/v1/iterations/:id/${path}`, (req, reply) => {
+      const { expected_revision, ...rest } = bodyOf(req);
+      const accepted = engine.execute(actorOf(req), req.params.id, build(rest, req.params) as Command, {
+        idempotency_key: keyOf(req),
+        expected_revision: expected_revision as number,
+      });
+      return reply.code(202).send(accepted);
+    });
+  }
+
+  app.post('/api/v1/session', (req, reply) => {
+    const token = bodyOf(req).token;
+    const result = typeof token === 'string' ? auth.exchange(token) : null;
+    if (!result) return fail(reply, 401, 'unauthenticated', 'this launch link has already been used or is not valid');
+    reply.setCookie(COOKIE, result.sessionId, { httpOnly: true, sameSite: 'strict', path: '/' });
+    return { actor: result.session.actor, csrf_token: result.session.csrfToken };
+  });
+  app.get('/api/v1/session', (req) => {
+    const session = auth.session(req.cookies[COOKIE] ?? '');
+    return { actor: actorOf(req), csrf_token: session?.csrfToken ?? null };
+  });
+
+  app.get('/api/v1/policy', () => engine.policy);
+
+  app.get('/api/v1/workspaces', () =>
+    engine.listWorkspaces().map(({ id, name, created_at }) => ({ id, name, created_at })));
+  app.post('/api/v1/workspaces', (req, reply) => {
+    const { id, name, created_at } = engine.createWorkspace(actorOf(req), bodyOf(req), { idempotency_key: keyOf(req) });
+    return reply.code(201).send({ id, name, created_at });
+  });
+  app.post('/api/v1/workspaces/preview', (req) => {
+    const name = bodyOf(req).name;
+    const slug = typeof name === 'string' ? name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') : '';
+    if (!slug) throw new EngineError('invalid', 'name must contain letters or numbers');
+    return { simulated: true, projects: ['agentic-sdlc', 'frontend', 'backend'].map((p) => `${slug}-${p}`) };
+  });
+  app.get<{ Params: { id: string } }>('/api/v1/workspaces/:id/database/readiness', (req) => engine.readiness(req.params.id));
+
+  app.get('/api/v1/iterations', () => engine.listIterations());
+  app.get<{ Params: { id: string } }>('/api/v1/iterations/:id', (req) => engine.getIteration(req.params.id));
+  app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/architecture/recommendations', (req) => {
+    const architecture = engine.getIteration(req.params.id).architecture;
+    if (!architecture) throw new EngineError('not_found', 'no architecture recommendation has been produced yet');
+    return architecture.recommendation;
+  });
+  app.post('/api/v1/iterations', (req, reply) =>
+    reply.code(202).send(engine.createIteration(actorOf(req), bodyOf(req), { idempotency_key: keyOf(req) })));
+
+  for (const type of ['start', 'pause', 'resume', 'cancel', 'unblock']) command(type, (rest) => ({ ...rest, type }));
+  command('clarifications/:questionId/answer', (rest, p) => ({ ...rest, type: 'answer', question_id: p.questionId }));
+  command('clarifications/:questionId/defer', (rest, p) => ({ ...rest, type: 'defer', question_id: p.questionId }));
+  command('architecture/selection', (selection) => ({ type: 'select_architecture', selection }));
+  command('gates/:gateId/decision', (decision, p) => ({ type: 'decide_gate', gate_id: p.gateId, decision }));
+
+  app.get<{ Querystring: { after?: string } }>('/api/v1/events', (req, reply) => {
+    const header = req.headers['last-event-id'];
+    const raw = Number(typeof header === 'string' ? header : (req.query.after ?? 0));
+    let cursor = Number.isSafeInteger(raw) && raw > 0 ? raw : 0;
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+    res.write(': connected\n\n');
+    // Always read from the journal, so replay and live delivery are the same code path.
+    const pump = () => {
+      for (const event of engine.events(cursor)) {
+        res.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`);
+        cursor = event.id;
+      }
+    };
+    const off = engine.onEvent(pump);
+    const heartbeat = setInterval(() => res.write(': keep-alive\n\n'), 15_000);
+    streams.add(res);
+    res.on('close', () => {
+      off();
+      clearInterval(heartbeat);
+      streams.delete(res);
+    });
+    pump();
+  });
+  app.addHook('preClose', async () => {
+    for (const res of streams) res.destroy();
+  });
+
+  return app;
+}

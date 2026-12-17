@@ -1,0 +1,241 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Writable } from 'node:stream';
+import { openEngine, type Engine } from '@agentic-sdlc/engine';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createAuth, type Auth } from '../src/auth.ts';
+import { buildServer } from '../src/server.ts';
+
+const PORT = 4317;
+const host = `127.0.0.1:${PORT}`;
+const origin = `http://${host}`;
+
+let dataDir: string;
+let engine: Engine;
+let auth: Auth;
+let app: ReturnType<typeof buildServer>;
+let cookie: string;
+let csrf: string;
+
+async function signIn(role: 'owner' | 'viewer') {
+  const res = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin }, payload: { token: auth.issueLaunchToken({ id: role, role }) } });
+  const setCookie = String(res.headers['set-cookie']);
+  return { res, cookie: setCookie.split(';')[0]!, csrf: res.json<{ csrf_token: string }>().csrf_token, setCookie };
+}
+function get(url: string, headers: Record<string, string> = {}) {
+  return app.inject({ method: 'GET', url, headers: { host, cookie, ...headers } });
+}
+function post(url: string, payload: object, headers: Record<string, string> = {}) {
+  return app.inject({ method: 'POST', url, payload, headers: { host, origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID(), ...headers } });
+}
+async function newIteration(): Promise<string> {
+  const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();
+  return (await post('/api/v1/iterations', { workspace_id: ws.id, title: 'Bookmarks', flow: 'feature', requirements: 'Save bookmarks.' })).json<{ iteration_id: string }>().iteration_id;
+}
+const revision = (id: string) => engine.getIteration(id).revision;
+
+beforeEach(async () => {
+  dataDir = mkdtempSync(join(tmpdir(), 'agentic-api-'));
+  engine = openEngine({ dataDir });
+  auth = createAuth();
+  app = buildServer({ engine, auth, port: () => PORT });
+  ({ cookie, csrf } = await signIn('owner'));
+});
+afterEach(async () => {
+  await app.close();
+  engine.close();
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+describe('session', () => {
+  it('exchanges a launch token for an HttpOnly, SameSite=Strict cookie', async () => {
+    const { res, setCookie } = await signIn('owner');
+    expect(res.statusCode).toBe(200);
+    expect(setCookie).toMatch(/HttpOnly/);
+    expect(setCookie).toMatch(/SameSite=Strict/);
+  });
+  it('a launch token works once', async () => {
+    const token = auth.issueLaunchToken({ id: 'x', role: 'owner' });
+    const call = () => app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin }, payload: { token } });
+    expect((await call()).statusCode).toBe(200);
+    expect((await call()).statusCode).toBe(401);
+  });
+  it.each(['/api/v1/iterations', '/api/v1/workspaces', '/api/v1/events', '/api/v1/policy', '/api/v1/session'])('GET %s needs a session', async (url) => {
+    expect((await app.inject({ method: 'GET', url, headers: { host } })).statusCode).toBe(401);
+  });
+  it('returns the signed-in actor and CSRF token after a page reload', async () => {
+    expect((await get('/api/v1/session')).json()).toEqual({ actor: { id: 'owner', role: 'owner' }, csrf_token: csrf });
+  });
+  it('accepts a bearer token without cookies or CSRF, for the CLI', async () => {
+    const bearer = auth.issueBearerToken({ id: 'cli', role: 'owner' });
+    const res = await app.inject({ method: 'POST', url: '/api/v1/workspaces', headers: { host, authorization: `Bearer ${bearer}`, 'idempotency-key': randomUUID() }, payload: { name: 'From CLI' } });
+    expect(res.statusCode).toBe(201);
+  });
+});
+
+describe('browser attacks', () => {
+  it('refuses another origin', async () => {
+    expect((await post('/api/v1/workspaces', { name: 'x' }, { origin: 'https://evil.example' })).statusCode).toBe(403);
+  });
+  it('refuses a cookie-authenticated mutation with no CSRF token', async () => {
+    expect((await post('/api/v1/workspaces', { name: 'x' }, { 'x-csrf-token': '' })).statusCode).toBe(403);
+    expect(engine.listWorkspaces()).toHaveLength(0);
+  });
+  it.each(['evil.example', `evil.example:${PORT}`, '127.0.0.1:9999'])('refuses Host %s (DNS rebinding)', async (badHost) => {
+    expect((await get('/api/v1/iterations', { host: badHost })).statusCode).toBe(403);
+  });
+  it('refuses to exchange a launch token for another origin', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin: 'https://evil.example' }, payload: { token: auth.issueLaunchToken({ id: 'x', role: 'owner' }) } });
+    expect(res.statusCode).toBe(403);
+  });
+});
+
+describe('mutations', () => {
+  it('returns 202 with a job id and the new revision', async () => {
+    const id = await newIteration();
+    const res = await post(`/api/v1/iterations/${id}/start`, { expected_revision: revision(id) });
+    expect(res.statusCode).toBe(202);
+    expect(res.json()).toEqual({ job_id: expect.any(String), iteration_id: id, revision: revision(id) });
+  });
+  it('returns 409 for a stale revision', async () => {
+    const id = await newIteration();
+    const res = await post(`/api/v1/iterations/${id}/start`, { expected_revision: 0 });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ error: { code: 'conflict' } });
+  });
+  it('returns 403 to a viewer', async () => {
+    const id = await newIteration();
+    const viewer = await signIn('viewer');
+    const res = await post(`/api/v1/iterations/${id}/start`, { expected_revision: revision(id) }, { cookie: viewer.cookie, 'x-csrf-token': viewer.csrf });
+    expect(res.statusCode).toBe(403);
+    expect(engine.getIteration(id).state).toBe('READY');
+  });
+  it('returns 422 without an Idempotency-Key', async () => {
+    expect((await post('/api/v1/workspaces', { name: 'x' }, { 'idempotency-key': '' })).statusCode).toBe(422);
+  });
+  it('returns 422 when the client tries to name the actor', async () => {
+    const id = await newIteration();
+    expect((await post(`/api/v1/iterations/${id}/start`, { expected_revision: revision(id), actor: { id: 'someone', role: 'owner' } })).statusCode).toBe(422);
+  });
+  it('returns 404 for an unknown iteration', async () => {
+    expect((await get('/api/v1/iterations/I-9999')).statusCode).toBe(404);
+  });
+  it('a retried request with the same key does not run twice (AC-45)', async () => {
+    const id = await newIteration();
+    const headers = { 'idempotency-key': randomUUID() };
+    const payload = { expected_revision: revision(id) };
+    const first = await post(`/api/v1/iterations/${id}/start`, payload, headers);
+    const second = await post(`/api/v1/iterations/${id}/start`, payload, headers);
+    expect(second.json()).toEqual(first.json());
+    expect(engine.events(0).filter((e) => e.type === 'iteration.started')).toHaveLength(1);
+  });
+  it('refusing to skip G5 comes back as 403 with the reason', async () => {
+    const id = await newIteration();
+    const step = async (path: string, body: object = {}) => {
+      expect((await post(`/api/v1/iterations/${id}/${path}`, { ...body, expected_revision: revision(id) })).statusCode, path).toBe(202);
+      await engine.runUntilIdle();
+    };
+    await step('start');
+    await step('gates/G1/decision', { action: 'APPROVE' });
+    await step('clarifications/Q1/answer', { answer: 'a' });
+    await step('clarifications/Q2/answer', { answer: 'b' });
+    await step('gates/G2/decision', { action: 'APPROVE' });
+    await step('architecture/selection', { backend: { organization: 'feature_based', topology: 'modular_monolith', optional_patterns: [] }, frontend: { organization: 'feature_based_spa' } });
+    await step('gates/G3/decision', { action: 'APPROVE' });
+    await step('gates/G4/decision', { action: 'APPROVE' });
+    const res = await post(`/api/v1/iterations/${id}/gates/G5/decision`, { action: 'SKIP', rationale: 'a', risk: 'b', compensating_control: 'c', expected_revision: revision(id) });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({ error: { code: 'policy', message: expect.stringContaining('mandatory') } });
+  });
+  it('a deferred question blocks and can be unblocked', async () => {
+    const id = await newIteration();
+    const go = async (path: string, body: object = {}) => {
+      const res = await post(`/api/v1/iterations/${id}/${path}`, { ...body, expected_revision: revision(id) });
+      await engine.runUntilIdle();
+      return res.statusCode;
+    };
+    await go('start');
+    await go('gates/G1/decision', { action: 'APPROVE' });
+    expect(await go('clarifications/Q1/defer', { reason: 'ask legal' })).toBe(202);
+    expect(engine.getIteration(id).state).toBe('BLOCKED');
+    expect(await go('unblock')).toBe(202);
+    expect(engine.getIteration(id).state).toBe('WAITING_CLARIFICATION');
+  });
+});
+
+describe('reads', () => {
+  it('serves Oracle readiness without a credential reference', async () => {
+    const ws = (await post('/api/v1/workspaces', { name: 'x', oracle_profile: { schema_version: 1, profile_id: 'dev', oracle_version: '23ai', service_name: 'FREEPDB1', environment: 'dev', schema_ref: 'APP', credential_ref: 'os-keychain:secret-entry' } })).json<{ id: string }>();
+    const res = await get(`/api/v1/workspaces/${ws.id}/database/readiness`);
+    expect(res.json()).toMatchObject({ database_engine: 'oracle', status: 'BLOCKED' });
+    expect(res.body).not.toContain('secret-entry');
+    expect((await get('/api/v1/workspaces')).body).not.toContain('secret-entry');
+    expect(JSON.stringify(engine.events(0))).not.toContain('secret-entry');
+  });
+  it('serves the gate policy the UI renders', async () => {
+    expect((await get('/api/v1/policy')).json()).toMatchObject({ gates: { G5: { skippable: false }, G1: { skippable: true } } });
+  });
+  it('previews the projects a workspace would get, marked simulated', async () => {
+    expect((await post('/api/v1/workspaces/preview', { name: 'Payments Hub' })).json()).toEqual({ simulated: true, projects: ['payments-hub-agentic-sdlc', 'payments-hub-frontend', 'payments-hub-backend'] });
+  });
+});
+
+describe('logging', () => {
+  it('never writes tokens or cookies to the log', async () => {
+    let out = '';
+    const stream = new Writable({ write(chunk, _enc, done) { out += String(chunk); done(); } });
+    const logged = buildServer({ engine, auth, port: () => PORT, logStream: stream });
+    const token = auth.issueLaunchToken({ id: 'x', role: 'owner' });
+    const bearer = auth.issueBearerToken({ id: 'cli', role: 'owner' });
+    const res = await logged.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin }, payload: { token } });
+    await logged.inject({ method: 'GET', url: '/api/v1/iterations', headers: { host, authorization: `Bearer ${bearer}`, cookie } });
+    await logged.close();
+    expect(out).toContain('/api/v1/iterations');
+    for (const secret of [token, bearer, cookie.split('=')[1]!, res.json<{ csrf_token: string }>().csrf_token]) expect(out).not.toContain(secret);
+  });
+});
+
+describe('event stream', () => {
+  async function read(headers: Record<string, string>, query: string, until: number): Promise<number[]> {
+    const address = app.server.address() as { port: number };
+    const abort = new AbortController();
+    const res = await fetch(`http://127.0.0.1:${address.port}/api/v1/events${query}`, { headers: { cookie, ...headers }, signal: abort.signal });
+    expect(res.status).toBe(200);
+    const ids: number[] = [];
+    let buffer = '';
+    const decoder = new TextDecoder();
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      buffer += decoder.decode(chunk, { stream: true });
+      ids.splice(0, ids.length, ...[...buffer.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1])));
+      if (ids.length >= until) break;
+    }
+    abort.abort();
+    return ids;
+  }
+  beforeEach(async () => {
+    await app.close();
+    let port = 0;
+    app = buildServer({ engine, auth, port: () => port });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    port = (app.server.address() as { port: number }).port;
+    const owner = { id: 'owner', role: 'owner' as const };
+    const ws = engine.createWorkspace(owner, { name: 'w' }, { idempotency_key: randomUUID() });
+    engine.createIteration(owner, { workspace_id: ws.id, title: 't', flow: 'feature', requirements: 'r' }, { idempotency_key: randomUUID() });
+    const res = await fetch(`http://127.0.0.1:${port}/api/v1/session`, { method: 'POST', headers: { origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' }, body: JSON.stringify({ token: auth.issueLaunchToken(owner) }) });
+    cookie = res.headers.get('set-cookie')!.split(';')[0]!;
+  });
+  it('replays persisted events from the start', async () => {
+    expect(await read({}, '', 3)).toEqual([1, 2, 3]);
+  });
+  it('resumes after the cursor in Last-Event-ID, with no gaps or duplicates', async () => {
+    expect(await read({ 'last-event-id': '2' }, '', 1)).toEqual([3]);
+  });
+  it('delivers events committed while connected', async () => {
+    const pending = read({}, '?after=3', 1);
+    await new Promise((r) => setTimeout(r, 300));
+    engine.execute({ id: 'owner', role: 'owner' }, 'I-0001', { type: 'start' }, { idempotency_key: randomUUID(), expected_revision: revision('I-0001') });
+    expect(await pending).toEqual([4]);
+  });
+});
