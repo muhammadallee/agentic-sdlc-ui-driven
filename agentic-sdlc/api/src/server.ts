@@ -178,6 +178,18 @@ export function buildServer(options: ServerOptions) {
     });
   }
 
+  app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/work', (req) => engine.work(req.params.id));
+  command('budget', (rest) => ({ ...rest, type: 'raise_budget' }));
+  app.post<{ Params: { id: string } }>('/api/v1/iterations/:id/handoff', (req) => {
+    keyOf(req);
+    return engine.exportHandoff(actorOf(req), req.params.id);
+  });
+  // A handoff file carries an iteration's documents, so it is allowed to be much larger than a command.
+  app.post('/api/v1/handoffs', { bodyLimit: 50 * 1024 * 1024 }, async (req, reply) => {
+    keyOf(req);
+    return reply.code(201).send(await engine.importHandoff(actorOf(req), bodyOf(req)));
+  });
+
   command('clarifications/:questionId/answer', (rest, p) => ({ ...rest, type: 'answer', question_id: p.questionId }));
   command('clarifications/:questionId/defer', (rest, p) => ({ ...rest, type: 'defer', question_id: p.questionId }));
   command('manual-fix/capture', () => ({ type: 'capture_fix' }));

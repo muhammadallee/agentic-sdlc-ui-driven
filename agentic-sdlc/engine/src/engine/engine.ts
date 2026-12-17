@@ -76,6 +76,8 @@ export interface AgentRunRecord {
 export interface IterationWork {
   budget: { limit_usd: number; spent_usd: number };
   runs: AgentRunRecord[];
+  /** Finished attempts at phases, including the ones that failed or were interrupted. */
+  attempts: JournalRows['jobs'];
 }
 
 export interface Engine {
@@ -834,7 +836,7 @@ export function openEngine(options: EngineOptions): Engine {
 
     work(iterationId) {
       const doc = load(iterationId);
-      return { budget: budgetOf(doc), runs: sql.runs.all(doc.id) };
+      return { budget: budgetOf(doc), runs: sql.runs.all(doc.id), attempts: sql.jobRows.all(doc.id) };
     },
 
     artifacts(iterationId) {
