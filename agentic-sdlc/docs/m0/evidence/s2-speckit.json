@@ -1,0 +1,168 @@
+{
+  "spike": "S2",
+  "ranAt": "2026-12-17T01:27:53.153Z",
+  "platform": "win32-x64",
+  "specKit": "0.15.0",
+  "model": "haiku",
+  "totalCostUsd": 0.0326,
+  "commandVerdicts": {
+    "constitution": "present, not exercised in M0",
+    "specify": "works headless, no shell needed",
+    "clarify": "works headless as two calls (extract, apply); engine runs the prerequisite script",
+    "plan": "present, not exercised in M0",
+    "checklist": "present, not exercised in M0",
+    "tasks": "present, not exercised in M0",
+    "analyze": "present, not exercised in M0",
+    "converge": "works headless; output must still pass the coordinator append-only check"
+  },
+  "checks": [
+    {
+      "name": "all eight required commands exist in 0.15.0",
+      "pass": true,
+      "detail": {
+        "skills": [
+          "speckit-analyze",
+          "speckit-checklist",
+          "speckit-clarify",
+          "speckit-constitution",
+          "speckit-converge",
+          "speckit-implement",
+          "speckit-plan",
+          "speckit-specify",
+          "speckit-tasks",
+          "speckit-taskstoissues"
+        ]
+      }
+    },
+    {
+      "name": "init creates no git repository",
+      "pass": true,
+      "detail": {}
+    },
+    {
+      "name": "specify writes spec.md in the directory the engine chose",
+      "pass": true,
+      "detail": {
+        "changed": [
+          "A .specify/feature.json",
+          "A specs/001-bookmark-api/checklists/requirements.md",
+          "A specs/001-bookmark-api/spec.md"
+        ],
+        "subtype": "success"
+      }
+    },
+    {
+      "name": "specify touches only the feature directory and feature.json",
+      "pass": true,
+      "detail": {
+        "changed": [
+          "A .specify/feature.json",
+          "A specs/001-bookmark-api/checklists/requirements.md",
+          "A specs/001-bookmark-api/spec.md"
+        ]
+      }
+    },
+    {
+      "name": "specify creates no git repository or branch",
+      "pass": true,
+      "detail": {}
+    },
+    {
+      "name": "engine can run check-prerequisites itself and parse the result",
+      "pass": true,
+      "detail": {
+        "keys": [
+          "REPO_ROOT",
+          "BRANCH",
+          "FEATURE_DIR",
+          "FEATURE_SPEC",
+          "IMPL_PLAN",
+          "TASKS"
+        ]
+      }
+    },
+    {
+      "name": "clarify returns questions as structured data",
+      "pass": true,
+      "detail": {
+        "count": 4,
+        "first": {
+          "id": "Q1",
+          "question": "How should a person prove who they are when making requests to the bookmark service? (FR-017)",
+          "options": [
+            {
+              "label": "A",
+              "description": "One shared API key for the whole service"
+            },
+            {
+              "label": "B",
+              "description": "A separate API token issued to each person"
+            },
+            {
+              "label": "C",
+              "description": "Username and password login"
+            },
+            {
+              "label": "D",
+              "description": "No login at all, because only one person uses the service"
+            }
+          ],
+          "recommended": "B - Per-person tokens are the only option that enforces the privacy rules (FR-015, SC-007) without a full login system, and they stay simple for a small group of users.",
+          "reason": "Authentication is unresolved and blocks the privacy and access-control tests, so it is the highest-impact gap."
+        },
+        "subtype": "success"
+      }
+    },
+    {
+      "name": "clarify extraction modifies nothing",
+      "pass": true,
+      "detail": {
+        "changed": []
+      }
+    },
+    {
+      "name": "clarify apply records the UI answer under ## Clarifications",
+      "pass": true,
+      "detail": {
+        "subtype": "success"
+      }
+    },
+    {
+      "name": "clarify apply touches only spec.md and, at most, checklist checkboxes",
+      "pass": true,
+      "detail": {
+        "changed": [
+          "M specs/001-bookmark-api/spec.md"
+        ],
+        "checklistTextUnchangedApartFromTicks": true
+      }
+    },
+    {
+      "name": "converge appends a Convergence phase to tasks.md",
+      "pass": true,
+      "detail": {
+        "subtype": "success",
+        "appendedChars": 2388
+      }
+    },
+    {
+      "name": "converge leaves the existing tasks byte-for-byte intact",
+      "pass": true,
+      "detail": {}
+    },
+    {
+      "name": "converge touches only tasks.md",
+      "pass": true,
+      "detail": {
+        "changed": [
+          "M specs/001-bookmark-api/tasks.md"
+        ]
+      }
+    },
+    {
+      "name": "staging workspace is deleted afterwards",
+      "pass": true,
+      "detail": {}
+    }
+  ]
+}
