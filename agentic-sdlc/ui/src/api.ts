@@ -1,4 +1,4 @@
-import type { Actor, ArtifactVersion, GateDecision, Iteration, OracleReadiness, Policy, ProvisionInput, ProvisionPlan, Repositories, SelectionInput, Workspace } from './types.ts';
+import type { Actor, ArtifactVersion, GateDecision, Iteration, OracleReadiness, Policy, ProvisionInput, ProvisionPlan, Release, ReleasePreview, Repositories, SelectionInput, Workspace } from './types.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -60,6 +60,10 @@ export const api = {
   repositories: (workspaceId: string) => request<Repositories>('GET', `${workspacePath(workspaceId)}/repositories`),
   gitlabPreview: (workspaceId: string, input: ProvisionInput) => request<ProvisionPlan>('POST', `${workspacePath(workspaceId)}/gitlab/preview`, input),
   gitlabApply: (workspaceId: string, input: ProvisionInput & { confirm: string }) => request<Repositories>('POST', `${workspacePath(workspaceId)}/gitlab/apply`, input),
+  releases: () => request<Release[]>('GET', '/releases'),
+  releasePreview: (workspaceId: string, acceptCommits: string[]) => request<ReleasePreview>('POST', `${workspacePath(workspaceId)}/releases/preview`, { accept_commits: acceptCommits }),
+  authorizeRelease: (workspaceId: string, input: { version: string; confirm: string; accept_commits: string[] }) => request<Release>('POST', `${workspacePath(workspaceId)}/releases`, input),
+  releaseCommand: (id: string, type: 'resume' | 'unblock' | 'cancel', revision: number) => request<Release>('POST', `/releases/${encodeURIComponent(id)}/${type}`, { expected_revision: revision }),
   control: (id: string, action: 'start' | 'pause' | 'resume' | 'cancel' | 'unblock' | 'reapprove', revision: number) =>
     request<Accepted>('POST', `${iterationPath(id)}/${action}`, { expected_revision: revision }),
   answer: (id: string, questionId: string, answer: string, revision: number) =>

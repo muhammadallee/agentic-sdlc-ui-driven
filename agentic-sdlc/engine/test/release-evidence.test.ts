@@ -33,6 +33,14 @@ describe('a required pipeline', () => {
     expect(await judge([pipeline(over)])).toMatchObject({ status: 'waiting' });
   });
 
+  it('a failed one names the jobs that failed it', async () => {
+    const jobs = [job('test'), job('security', { status: 'failed' }), job('lighthouse', { status: 'failed', allow_failure: true })];
+    expect(await judge([pipeline({ status: 'failed' })], jobs)).toEqual({ status: 'failed', reason: `frontend: pipeline 10 for ${sha.slice(0, 12)} is failed (failing job: security).` });
+  });
+  it('a failed one is still a failure when its jobs cannot be read', async () => {
+    const judged = await judgePipeline(requirement, [pipeline({ status: 'failed' })], () => Promise.reject(new Error('unreachable')));
+    expect(judged).toEqual({ status: 'failed', reason: `frontend: pipeline 10 for ${sha.slice(0, 12)} is failed.` });
+  });
   it('a newer failed run outranks an older green one', async () => {
     expect(await judge([pipeline({ id: 10 }), pipeline({ id: 11, status: 'failed' })])).toMatchObject({ status: 'failed' });
   });

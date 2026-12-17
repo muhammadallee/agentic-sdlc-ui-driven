@@ -1,10 +1,11 @@
 import type { Actor } from '../types.ts';
 
-export type View = 'home' | 'live-flow' | 'details';
+export type View = 'home' | 'live-flow' | 'details' | 'releases';
 const items: { id: View; label: string; icon: string }[] = [
   { id: 'home', label: 'Home', icon: 'home' },
   { id: 'live-flow', label: 'Live Flow', icon: 'account_tree' },
   { id: 'details', label: 'Details', icon: 'dashboard' },
+  { id: 'releases', label: 'Releases', icon: 'sell' },
 ];
 
 export function TopBar({ actor, view, onView, connected, simulated }: { actor: Actor; view: View; onView: (v: View) => void; connected: boolean; simulated: boolean }) {

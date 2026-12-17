@@ -115,3 +115,35 @@ export type GateDecision =
   | { action: 'APPROVE'; comment?: string }
   | { action: 'FIX'; comment: string; target_phase: string }
   | { action: 'SKIP'; rationale: string; risk: string; compensating_control: string };
+
+export type ReleaseState = 'DRAFT' | 'AUTHORIZED' | 'WAITING_MERGES' | 'PREPARING_DOCS' | 'WAITING_PIPELINES' | 'READY_TO_TAG' | 'TAGGING' | 'TAGGED' | 'PUBLISHING' | 'PUBLISHED' | 'BLOCKED' | 'PARTIAL_TAG' | 'PARTIAL_PUBLISH' | 'CANCELED';
+type RepositoryRole = 'frontend' | 'backend' | 'orchestration';
+export interface ReleaseComponent {
+  role: RepositoryRole;
+  baseline: string;
+  candidate: string;
+  changed: boolean;
+  commits: number;
+}
+export interface ReleasePreview {
+  version: string;
+  hash: string;
+  iterations: { id: string; title: string }[];
+  components: ReleaseComponent[];
+  unapproved: { role: RepositoryRole; sha: string }[];
+  required_jobs: Partial<Record<RepositoryRole, string[]>> | null;
+  problems: string[];
+}
+export interface Release {
+  id: string;
+  workspace_id: string;
+  version: string;
+  state: ReleaseState;
+  revision: number;
+  status: string;
+  iterations: { id: string; title: string }[];
+  components: ReleaseComponent[];
+  evidence: Partial<Record<RepositoryRole, { pipeline_id: number }>>;
+  assets: { name: string; sha256: string }[];
+  authorized_by: { id: string };
+}

@@ -44,7 +44,15 @@ export async function judgePipeline(requirement: Requirement, pipelines: readonl
     .reduce<PipelineFact | null>((best, p) => (best === null || p.id > best.id ? p : best), null);
   if (!newest) return { status: 'waiting', reason: `${role}: no ${source} pipeline on ${ref} for ${sha.slice(0, 12)} yet.` };
   if (STILL_GOING.has(newest.status)) return { status: 'waiting', reason: `${role}: pipeline ${newest.id} is ${newest.status}.` };
-  if (newest.status !== 'success') return { status: 'failed', reason: `${role}: pipeline ${newest.id} for ${sha.slice(0, 12)} is ${newest.status}.` };
+  if (newest.status !== 'success') {
+    // The verdict is already decided. The job names are only there to tell a person where to look.
+    const failing = await jobsOf(newest.id).then(
+      (jobs) => [...new Set(jobs.filter((j) => j.status === 'failed' && !j.allow_failure).map((j) => j.name))],
+      () => [],
+    );
+    const where = failing.length > 0 ? ` (failing ${failing.length === 1 ? 'job' : 'jobs'}: ${failing.join(', ')})` : '';
+    return { status: 'failed', reason: `${role}: pipeline ${newest.id} for ${sha.slice(0, 12)} is ${newest.status}${where}.` };
+  }
 
   const jobs = await jobsOf(newest.id);
   const jobIds: number[] = [];
