@@ -173,6 +173,14 @@ describe('approvals (AC-09)', () => {
     await engine.runUntilIdle();
     expect(engine.getIteration(id)).toMatchObject({ state: 'BLOCKED', blocker: expect.stringContaining('requirements') });
   });
+  it('a folder that is missing when its gate is about to open blocks too, instead of retrying forever', async () => {
+    approveG1();
+    await engine.runUntilIdle();
+    rmSync(join(dir, 'spec'), { recursive: true });
+    for (const q of engine.getIteration(id).questions?.items ?? []) run({ type: 'answer', question_id: q.id, answer: q.recommended });
+    await engine.runUntilIdle();
+    expect(engine.getIteration(id)).toMatchObject({ state: 'BLOCKED', blocker: expect.stringContaining('spec') });
+  });
   it('a Fix instruction is kept as a recorded override after it has been carried out', async () => {
     run({ type: 'decide_gate', gate_id: 'G1', decision: { action: 'FIX', comment: 'name the data owner', target_phase: 'requirements' } });
     await engine.runUntilIdle();

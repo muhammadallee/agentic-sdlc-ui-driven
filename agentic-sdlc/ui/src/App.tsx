@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, connectSession } from './api.ts';
 import { ClarifyDialog } from './components/ClarifyDialog.tsx';
 import { GateDialog } from './components/GateDialog.tsx';
+import { GitLabPanel } from './components/GitLabPanel.tsx';
 import { IterationView } from './components/IterationView.tsx';
 import { NewIterationWizard } from './components/NewIterationWizard.tsx';
 import { OracleReadinessPanel } from './components/OracleReadinessPanel.tsx';
@@ -58,8 +59,8 @@ export function App() {
   }
 }
 
-function Home({ data, onOpen, onNew, canCreate }: { data: LiveData; onOpen: (id: string) => void; onNew: () => void; canCreate: boolean }) {
-  const pending = data.iterations.filter((i) => i.state === 'WAITING_GATE' || i.state === 'WAITING_CLARIFICATION');
+function Home({ data, role, onOpen, onNew, canCreate }: { data: LiveData; role: Actor['role']; onOpen: (id: string) => void; onNew: () => void; canCreate: boolean }) {
+  const pending = data.iterations.filter((i) => ['WAITING_GATE', 'WAITING_CLARIFICATION', 'REAPPROVAL_REQUIRED'].includes(i.state));
   return (
     <div className="max-w-[1100px] mx-auto w-full p-xl flex flex-col gap-lg">
       <div className="flex flex-wrap items-center justify-between gap-md">
@@ -94,6 +95,7 @@ function Home({ data, onOpen, onNew, canCreate }: { data: LiveData; onOpen: (id:
                 <h2 className="font-h3 text-h3 text-foreground">{w.name}</h2>
                 <p className="font-label text-label text-foreground-muted">Iterations: {data.iterations.filter((i) => i.workspace_id === w.id).length}</p>
                 <OracleReadinessPanel workspaceId={w.id} />
+                <GitLabPanel workspace={w} role={role} />
               </div>
             ))}
           </div>
@@ -165,11 +167,11 @@ function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => 
             </div>
           )}
           {view === 'home' || !iteration ? (
-            <Home data={data} onOpen={open} onNew={() => setDialog({ kind: 'new' })} canCreate={canCreate} />
+            <Home data={data} role={actor.role} onOpen={open} onNew={() => setDialog({ kind: 'new' })} canCreate={canCreate} />
           ) : (
             <>
               <PhaseTimeline iteration={iteration} />
-              <IterationView key={iteration.id} view={view} iteration={iteration} events={events} role={actor.role} act={act}
+              <IterationView key={iteration.id} view={view} iteration={iteration} policy={data.policy} events={events} role={actor.role} act={act}
                 onReviewGate={() => { if (iteration.gate) setDialog({ kind: 'gate', iterationId: iteration.id, gateId: iteration.gate.id }); }}
                 onAnswerQuestion={(id) => setDialog({ kind: 'question', iterationId: iteration.id, id })} />
             </>

@@ -20,6 +20,8 @@ export interface Repositories {
   base_url: string | null;
   group_id: number | null;
   projects: { role: string; project_id: number }[];
+  /** True once an apply has run to the end. Ids alone only say how far it got. */
+  complete: boolean;
 }
 
 export interface WorkspaceGitLab {
@@ -61,9 +63,10 @@ export function workspaceGitLab(
 
   function repositories(workspaceId: string): Repositories {
     hooks.assertWorkspace(workspaceId);
-    const result: Repositories = { base_url: null, group_id: null, projects: [] };
+    const result: Repositories = { base_url: null, group_id: null, projects: [], complete: false };
     for (const { key, value } of all.all(workspaceId)) {
       if (key === 'base_url') result.base_url = value;
+      else if (key === 'complete') result.complete = true;
       else if (key === 'group') result.group_id = Number(value);
       else if (key.startsWith('project:')) result.projects.push({ role: key.slice(8), project_id: Number(value) });
     }
@@ -133,6 +136,7 @@ export function workspaceGitLab(
           if (target.origin !== origin) throw new EngineError('policy', `GitLab returned a clone URL on ${target.host}, which is not the configured host. Nothing was pushed.`);
           return push(remote, token);
         }).catch(translate);
+        put.run(workspaceId, 'complete', '1');
         hooks.record(actor, workspaceId, { base_url: input.base_url, group: `${input.parent_group}/${input.group}` });
         return repositories(workspaceId);
       } finally {

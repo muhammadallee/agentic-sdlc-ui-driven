@@ -297,3 +297,43 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Downloading Playwright's Chromium (several hundred MB for no difference in what we test now).
 - Impact: E2E needs Chrome present. CI would install it or switch the channel.
 - Revisit when: We set up CI, or need Firefox or WebKit coverage.
+
+## AUTO-ADR-030: Confirming a GitLab change
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M2
+- Question: The plan wants a preview and a confirmation before anything is created in GitLab. What exactly is being confirmed, given GitLab can change between the two clicks?
+- Context: Plan §2.2. A run can also die halfway.
+- Decision: The preview has a hash. Confirming sends that hash, the engine reads GitLab again, and it refuses to act if the plan would now be different. After a failure you preview again, see what is left, and confirm that.
+- Alternatives considered: Confirming by a yes/no flag (could create things nobody saw); locking the preview server-side (does not notice changes made in GitLab itself).
+- Impact: Occasionally you are asked to look at a preview twice. There is no separate "resume" operation to get wrong.
+- Revisit when: Real use shows the extra preview is annoying.
+
+## AUTO-ADR-031: What we are allowed to change on a GitLab project
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M2
+- Question: When a product already has repositories, should Mission Control fix their default branch or protection to match the workflow?
+- Context: Plan §2.2 says never change unrelated settings on bound projects, and to show a proposal when the default branch differs.
+- Decision: Only projects that Mission Control created get branches and protection set. A bound project is recorded and never modified; differences are shown as proposals for a person to act on. In created projects, `main` accepts merges by Maintainers and no pushes, and `master` accepts neither.
+- Alternatives considered: Offering a "fix it for me" button (one wrong click on a live repository is expensive).
+- Impact: Binding an old project may leave you with a short to-do list in GitLab.
+- Revisit when: Brownfield flow is built in M6.
+
+## AUTO-ADR-032: Where the GitLab token is entered
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M2
+- Question: Should the UI have a field for the GitLab token?
+- Context: The token must live in the OS credential store and must not reach logs or files. It is the most valuable secret this tool touches.
+- Decision: No field. `node scripts/gitlab-token.mjs <url>` stores it with hidden input. Tokens are stored per GitLab origin and only sent to that origin, including when GitLab's own responses name a clone URL.
+- Alternatives considered: A password field in the UI (puts the token through the browser and the API); an environment variable (ends up in shell history and child processes).
+- Impact: One terminal command, once per GitLab instance.
+- Revisit when: A settings screen is built in M6.
+
+## AUTO-ADR-033: What a guideline edit invalidates
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M2
+- Question: The plan says affected guideline changes invalidate approvals. Which approvals are "affected"?
+- Context: Plan §1.4, §1.5, AC-09. Every gate approves the output of specific phases, and every phase loads specific folders.
+- Decision: A gate is affected if a file in `global/` or in one of its own phases' folders changed, was added or was removed. Affected approved gates are listed together for one re-approval or a Fix. Skipped gates are not re-opened.
+- Alternatives considered: Invalidating every approval on any change (a typo in the planning guideline would reopen requirements); invalidating nothing until the next gate (work would continue under rules nobody approved).
+- Impact: Editing something in `global/` reopens every approved gate of every active iteration.
+- Revisit when: That proves too blunt for global files.

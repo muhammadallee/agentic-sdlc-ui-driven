@@ -136,9 +136,17 @@ describe('apply', () => {
     await apply();
     expect(gl.mutations).toEqual([]);
   });
-  it('records every remote id', async () => {
+  it('records every remote id, and which projects this workspace created', async () => {
     await apply();
-    expect([...ids.keys()].sort()).toEqual(['group', 'project:backend', 'project:frontend', 'project:orchestration']);
+    expect([...ids.keys()].sort()).toEqual(['created:backend', 'created:frontend', 'created:orchestration', 'group', 'project:backend', 'project:frontend', 'project:orchestration']);
+  });
+  it('a project we created is still ours after someone edits its description in GitLab', async () => {
+    await apply();
+    const project = gl.projects.get('acme/bookmarks/bookmarks-api');
+    if (project) project.description = 'REST API for the bookmarks product';
+    const plan = await preview();
+    expect(plan.blockers).toEqual([]);
+    expect(plan.items.every((i) => i.action === 'reuse')).toBe(true);
   });
   it('refuses a confirmation for a plan that no longer matches GitLab', async () => {
     const stale = (await preview()).hash;

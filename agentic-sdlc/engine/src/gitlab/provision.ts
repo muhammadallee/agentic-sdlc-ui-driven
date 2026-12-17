@@ -87,7 +87,9 @@ export async function previewProvisioning(client: GitLabClient, request: Provisi
       else items.push({ kind: 'project', path, action: 'create', steps: ['create a private project', 'push an empty commit to master', 'create main from master', 'make main the default branch', 'protect main', 'protect master'] });
       continue;
     }
-    if (wanted.bindProjectId !== undefined && !isOurs(project.description, request.workspaceId)) {
+    // The description marks a project at creation; once recorded, the recorded id is what counts.
+    const ours = isOurs(project.description, request.workspaceId) || store.get(`created:${wanted.role}`) === project.id;
+    if (wanted.bindProjectId !== undefined && !ours) {
       items.push({ kind: 'project', path: project.path_with_namespace, action: 'reuse', steps: [] });
       const where = project.path_with_namespace;
       if (project.default_branch !== 'main') proposals.push(`${where}: the default branch is ${project.default_branch ?? 'not set'}, and this workflow expects main. Nothing will be changed; decide how to reconcile it in GitLab.`);
@@ -98,7 +100,7 @@ export async function previewProvisioning(client: GitLabClient, request: Provisi
       }
       continue;
     }
-    if (!isOurs(project.description, request.workspaceId)) {
+    if (!ours) {
       blockers.push(`${path} already exists and was not created by this workspace. Bind it explicitly if it is the right project.`);
       continue;
     }
@@ -156,11 +158,13 @@ export async function applyProvisioning(
     let project = await client.project(knownId ?? path);
     project ??= await createThenVerify(() => client.createProject(namespaceId, wanted.path, marker(request.workspaceId)), () => client.project(path), path);
     store.put(key, project.id);
+    const createdKey = `created:${wanted.role}`;
     // Bound projects belong to someone already: they are recorded and otherwise left alone.
-    if (!isOurs(project.description, request.workspaceId)) {
+    if (!isOurs(project.description, request.workspaceId) && store.get(createdKey) !== project.id) {
       if (wanted.bindProjectId === undefined) throw new EngineError('conflict', `${path} was not created by this workspace`);
       continue;
     }
+    store.put(createdKey, project.id);
 
     const id = project.id;
     if (!(await client.branch(id, 'master'))) await pushMaster(project.http_url_to_repo);

@@ -263,7 +263,7 @@ describe('M2 routes', () => {
   });
   it('repositories of a new workspace are empty', async () => {
     const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();
-    expect((await get(`/api/v1/workspaces/${ws.id}/repositories`)).json()).toEqual({ base_url: null, group_id: null, projects: [] });
+    expect((await get(`/api/v1/workspaces/${ws.id}/repositories`)).json()).toEqual({ base_url: null, group_id: null, projects: [], complete: false });
   });
   it('provisioning preview without a stored token is 403 and says what to do', async () => {
     const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();

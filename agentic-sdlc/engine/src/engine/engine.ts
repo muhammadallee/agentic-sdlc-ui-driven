@@ -256,7 +256,15 @@ export function openEngine(options: EngineOptions): Engine {
         if (phase === 'specify' && !doc.questions?.items.every((q) => q.answer)) return { kind: 'ask', waitingFor: 'questions' };
         if (phase === 'architecture_assess' && !doc.architecture?.selection) return { kind: 'ask', waitingFor: 'architecture_selection' };
         const gate = GATE_AFTER[phase];
-        if (gate && !doc.gates[gate]) return { kind: 'open_gate', gate };
+        if (gate && !doc.gates[gate]) {
+          try {
+            guidelineHashes(doc, gate);
+          } catch (e) {
+            if (!(e instanceof EngineError)) throw e;
+            return { kind: 'block', reason: e.message };
+          }
+          return { kind: 'open_gate', gate };
+        }
         continue;
       }
       if (phase === 'verification') {

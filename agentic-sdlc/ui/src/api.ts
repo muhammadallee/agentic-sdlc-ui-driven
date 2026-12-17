@@ -1,4 +1,4 @@
-import type { Actor, GateDecision, Iteration, OracleReadiness, Policy, SelectionInput, Workspace } from './types.ts';
+import type { Actor, ArtifactVersion, GateDecision, Iteration, OracleReadiness, Policy, ProvisionInput, ProvisionPlan, Repositories, SelectionInput, Workspace } from './types.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -42,6 +42,7 @@ export async function connectSession(): Promise<Actor | null> {
 
 type Accepted = { job_id: string; iteration_id: string; revision: number };
 const iterationPath = (id: string) => `/iterations/${encodeURIComponent(id)}`;
+const workspacePath = (id: string) => `/workspaces/${encodeURIComponent(id)}`;
 
 export const api = {
   iterations: () => request<Iteration[]>('GET', '/iterations'),
@@ -51,7 +52,12 @@ export const api = {
   preview: (name: string) => request<{ simulated: boolean; projects: string[] }>('POST', '/workspaces/preview', { name }),
   createWorkspace: (name: string) => request<Workspace>('POST', '/workspaces', { name }),
   createIteration: (input: { workspace_id: string; title: string; flow: string; requirements: string }) => request<Accepted>('POST', '/iterations', input),
-  control: (id: string, action: 'start' | 'pause' | 'resume' | 'cancel' | 'unblock', revision: number) =>
+  artifacts: (id: string) => request<ArtifactVersion[]>('GET', `${iterationPath(id)}/artifacts`),
+  artifact: (id: string, phase: string, generation: number) => request<{ content: string }>('GET', `${iterationPath(id)}/artifacts/${encodeURIComponent(phase)}/${generation}`),
+  repositories: (workspaceId: string) => request<Repositories>('GET', `${workspacePath(workspaceId)}/repositories`),
+  gitlabPreview: (workspaceId: string, input: ProvisionInput) => request<ProvisionPlan>('POST', `${workspacePath(workspaceId)}/gitlab/preview`, input),
+  gitlabApply: (workspaceId: string, input: ProvisionInput & { confirm: string }) => request<Repositories>('POST', `${workspacePath(workspaceId)}/gitlab/apply`, input),
+  control: (id: string, action: 'start' | 'pause' | 'resume' | 'cancel' | 'unblock' | 'reapprove', revision: number) =>
     request<Accepted>('POST', `${iterationPath(id)}/${action}`, { expected_revision: revision }),
   answer: (id: string, questionId: string, answer: string, revision: number) =>
     request<Accepted>('POST', `${iterationPath(id)}/clarifications/${encodeURIComponent(questionId)}/answer`, { answer, expected_revision: revision }),

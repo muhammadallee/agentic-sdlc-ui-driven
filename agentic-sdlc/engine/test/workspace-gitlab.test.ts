@@ -57,7 +57,14 @@ afterEach(async () => {
 
 describe('workspace GitLab provisioning', () => {
   it('reports nothing bound to begin with', () => {
-    expect(engine.gitlab.repositories(ws)).toEqual({ base_url: null, group_id: null, projects: [] });
+    expect(engine.gitlab.repositories(ws)).toEqual({ base_url: null, group_id: null, projects: [], complete: false });
+  });
+  it('is complete only once a whole apply has succeeded', async () => {
+    gl.failOn('POST', /protected_branches$/);
+    await expect(apply()).rejects.toMatchObject({ code: 'policy' });
+    expect(engine.gitlab.repositories(ws)).toMatchObject({ projects: [{ role: 'backend' }], complete: false });
+    await apply();
+    expect(engine.gitlab.repositories(ws)).toMatchObject({ complete: true });
   });
   it('applies a confirmed plan and remembers the remote ids across a restart', async () => {
     const result = await apply();

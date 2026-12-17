@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { EngineError, openEngine, type Engine } from '@agentic-sdlc/engine';
 import { createAuth } from './auth.ts';
+import { gitlabTokens } from './credentials.ts';
 import { buildServer } from './server.ts';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -36,7 +37,7 @@ if (!existsSync(join(uiDir, 'index.html'))) {
 const dataDir = resolve(values['data-dir']);
 let engine: Engine;
 try {
-  engine = openEngine({ dataDir, phaseDelayMs: Number(values['phase-delay']) });
+  engine = openEngine({ dataDir, phaseDelayMs: Number(values['phase-delay']), gitlab: gitlabTokens() });
 } catch (e) {
   if (e instanceof EngineError && e.code === 'locked') {
     console.error(`Mission Control is already running for ${dataDir}. Stop that instance first.`);

@@ -1,6 +1,8 @@
 import { api } from '../api.ts';
-import type { EngineEvent, Iteration, PhaseName, PhaseStatus, Role } from '../types.ts';
+import type { EngineEvent, Iteration, PhaseName, PhaseStatus, Policy, Role } from '../types.ts';
 import { ArchitectureSelection } from './ArchitectureSelection.tsx';
+import { ArtifactExplorer } from './ArtifactExplorer.tsx';
+import { ReapprovalPanel } from './ReapprovalPanel.tsx';
 import { OracleReadinessPanel } from './OracleReadinessPanel.tsx';
 import { StatusPill } from './StatusPill.tsx';
 import { button, card, phaseLabels, sunken } from './ui.ts';
@@ -19,6 +21,7 @@ const nodeStyles: Record<PhaseStatus, string> = {
 interface Props {
   view: 'live-flow' | 'details';
   iteration: Iteration;
+  policy: Policy;
   events: EngineEvent[];
   role: Role;
   act: (fn: () => Promise<unknown>) => void;
@@ -144,12 +147,13 @@ function Details({ iteration }: { iteration: Iteration }) {
         <p className="font-body text-body-sm text-foreground"><span className="font-mono tabular-nums">{iteration.passes.used} of {iteration.passes.max}</span> used</p>
       </section>
       <OracleReadinessPanel workspaceId={iteration.workspace_id} />
+      <ArtifactExplorer iteration={iteration} />
     </div>
   );
 }
 
 export function IterationView(props: Props) {
-  const { iteration, events, view, role, act } = props;
+  const { iteration, policy, events, view, role, act } = props;
   return (
     <div className="max-w-[1100px] mx-auto w-full p-xl flex flex-col gap-lg">
       <div className="flex flex-wrap items-start justify-between gap-md">
@@ -165,6 +169,7 @@ export function IterationView(props: Props) {
       </div>
 
       <NeedsYou {...props} />
+      {iteration.state === 'REAPPROVAL_REQUIRED' && <ReapprovalPanel iteration={iteration} policy={policy} role={role} act={act} />}
 
       {iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'architecture_selection' && iteration.architecture && (
         <ArchitectureSelection recommendation={iteration.architecture.recommendation} revision={iteration.revision} role={role}

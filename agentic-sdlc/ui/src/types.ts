@@ -59,7 +59,33 @@ export interface Iteration {
   questions: { items: Question[] } | null;
   architecture: { recommendation: Recommendation; selection: unknown } | null;
   blocker: string | null;
+  reapproval?: { gates: { id: GateId; changed: string[] }[] } | null;
   updated_at: string;
+}
+export interface ArtifactVersion {
+  phase: PhaseName;
+  generation: number;
+  path: string;
+  current: boolean;
+}
+export interface Repositories {
+  base_url: string | null;
+  group_id: number | null;
+  projects: { role: string; project_id: number }[];
+  complete: boolean;
+}
+export interface ProvisionInput {
+  base_url: string;
+  parent_group: string;
+  group: string;
+  create_group_if_missing: boolean;
+  projects: { role: 'orchestration' | 'frontend' | 'backend'; path: string }[];
+}
+export interface ProvisionPlan {
+  items: { kind: 'group' | 'project'; path: string; action: 'create' | 'finish' | 'reuse'; steps: string[] }[];
+  blockers: string[];
+  proposals: string[];
+  hash: string;
 }
 export interface Workspace {
   id: string;
