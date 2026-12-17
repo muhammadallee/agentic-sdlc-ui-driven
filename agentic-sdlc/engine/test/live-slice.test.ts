@@ -141,7 +141,7 @@ beforeEach(async () => {
   service.attach(engine);
 
   const ws = engine.createWorkspace(owner, { name: 'Links' }, { idempotency_key: randomUUID() });
-  const input = { base_url: gl.url, parent_group: 'acme', group: 'links', create_group_if_missing: true, projects: [{ role: 'frontend', path: 'links-web' }] };
+  const input = { base_url: gl.url, parent_group: 'acme', group: 'links', create_group_if_missing: true, projects: [{ role: 'orchestration', path: 'agentic-sdlc' }, { role: 'frontend', path: 'links-web' }] };
   const plan = await engine.gitlab.preview(owner, ws.id, input);
   await engine.gitlab.apply(owner, ws.id, { ...input, confirm: plan.hash });
   write(dataDir, `config/workspaces/${ws.id}.json`, JSON.stringify({
@@ -240,6 +240,8 @@ it('a feature goes from intake to a merged, pipeline-verified branch', async () 
   await idle();
   expect(doc()).toMatchObject({ state: 'BLOCKED', blocker: expect.stringContaining('to be merged') });
   expect(git(remote, 'show', 'feature-agentic/i-0001:src/links.js')).toBe('export const links = [];');
+  // The repository had neither file, so both are in what the person reviews (AC-04).
+  for (const file of ['CLAUDE.md', 'AGENTS.md']) expect(git(remote, 'show', `feature-agentic/i-0001:${file}`)).toContain('`acme/links/agentic-sdlc`');
   expect(gl.mergeRequests).toMatchObject([{ source_branch: 'feature-agentic/i-0001', target_branch: 'main', state: 'opened' }]);
 
   // A person merges in GitLab, and its pipeline goes green.

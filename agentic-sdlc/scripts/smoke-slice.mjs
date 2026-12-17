@@ -83,7 +83,7 @@ const key = () => ({ idempotency_key: randomUUID() });
 let outcome = { ok: false, reached: 'setup' };
 try {
   const ws = engine.createWorkspace(owner, { name: 'Smoke' }, key());
-  const input = { base_url: gl.url, parent_group: 'acme', group: 'smoke', create_group_if_missing: true, projects: [{ role: 'frontend', path: 'smoke-web' }] };
+  const input = { base_url: gl.url, parent_group: 'acme', group: 'smoke', create_group_if_missing: true, projects: [{ role: 'orchestration', path: 'agentic-sdlc' }, { role: 'frontend', path: 'smoke-web' }] };
   const plan = await engine.gitlab.preview(owner, ws.id, input);
   await engine.gitlab.apply(owner, ws.id, { ...input, confirm: plan.hash });
   // The check is the person's, written before any model runs. The agent never sees or chooses it.
@@ -105,7 +105,7 @@ try {
     console.log(`  ${doc.state}${doc.gate ? ` ${doc.gate.id}` : ''}${doc.waiting_for ? ` (${doc.waiting_for})` : ''}, pass ${doc.passes.used}/${doc.passes.max}`);
     outcome = { ok: false, reached: `${doc.state}${doc.gate ? ` ${doc.gate.id}` : ''}` };
     if (doc.state === 'COMPLETED') {
-      outcome = { ok: true, reached: 'COMPLETED', passes: doc.passes.used, published: git(remote, 'show', 'feature-agentic/i-0001:src/format-link.ts') };
+      outcome = { ok: true, reached: 'COMPLETED', passes: doc.passes.used, files: git(remote, 'ls-tree', '-r', '--name-only', 'feature-agentic/i-0001').split('\n'), published: git(remote, 'show', 'feature-agentic/i-0001:src/format-link.ts') };
       break;
     }
     if (doc.state === 'WAITING_GATE' && doc.gate) {
