@@ -1,0 +1,122 @@
+/**
+ * Implementation of a live iteration: one agent run per approved work package (plan section 4.3).
+ *
+ * Each package gets a fresh checkout of the iteration branch. What it changed is compared with the
+ * paths it was given, and either all of it becomes one commit on the branch or none of it does.
+ */
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { PhaseBlockedError, type PhaseContext, type PhaseRunner } from '../engine/phase-runner.ts';
+import { ensureRepository, git, iterationBranch, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
+import { data, preamble } from './prompt.ts';
+import type { Agent } from './runner.ts';
+import { executionOrder, isProtectedPath, matchesAllowed, parsePlanBlock, type PlannedPackage } from './work-packages.ts';
+
+export interface ImplementationOptions {
+  dataDir: string;
+  guidelinesDir: string;
+  agent: Agent;
+  configFor: (workspaceId: string) => WorkspaceLiveConfig;
+}
+
+/** Things that must not exist in an agent's directory at all, found before git looks at it. */
+function assertPlainTree(root: string, packageId: string): void {
+  const walk = (dir: string, prefix: string) => {
+    for (const name of readdirSync(dir)) {
+      const rel = prefix ? `${prefix}/${name}` : name;
+      if (name.toLowerCase() === '.git') throw new Error(`${packageId} created ${rel}; its work was rejected`);
+      const stat = lstatSync(join(dir, name));
+      if (stat.isSymbolicLink()) throw new Error(`${packageId} created a link at ${rel}; its work was rejected`);
+      if (stat.isDirectory()) walk(join(dir, name), rel);
+    }
+  };
+  walk(root, '');
+}
+
+export function implementationRunner(options: ImplementationOptions): PhaseRunner {
+  function planFrom(ctx: PhaseContext): PlannedPackage[] {
+    try {
+      return executionOrder(parsePlanBlock(ctx.inputs.planning ?? ''));
+    } catch (e) {
+      throw new PhaseBlockedError(`The approved planning document cannot be implemented: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  async function runPackage(ctx: PhaseContext, gitDir: string, pkg: PlannedPackage): Promise<void> {
+    const branch = `refs/heads/${iterationBranch(ctx.doc.id)}`;
+    const trailer = `Agentic-Work-Package: ${ctx.doc.id}/${pkg.id}/pass-${ctx.doc.passes.used}`;
+    // A commit with this trailer means an earlier attempt at this pass already finished the package.
+    if ((await git(['log', '--format=%H', '-n', '1', '--fixed-strings', `--grep=${trailer}`, branch], { gitDir })).trim()) return;
+
+    const head = (await git(['rev-parse', branch], { gitDir })).trim();
+    mkdirSync(join(options.dataDir, 'work'), { recursive: true });
+    const scratch = mkdtempSync(join(options.dataDir, 'work', `${ctx.doc.id}-${pkg.id}-`));
+    try {
+      const workTree = join(scratch, 'files');
+      mkdirSync(workTree);
+      // The index lives outside the directory the agent can write to.
+      const at = { gitDir, workTree, indexFile: join(scratch, 'index') };
+      await git(['read-tree', head], at);
+      await git(['checkout-index', '--all', '--force'], at);
+
+      const context = (['clarify_apply', 'architecture_design'] as const).flatMap((phase) => {
+        const content = ctx.inputs[phase];
+        return content === undefined ? [] : [data(phase, content)];
+      });
+      await options.agent({
+        cwd: workTree, access: 'edit', signal: ctx.signal,
+        prompt: [
+          preamble(options.guidelinesDir, ctx),
+          `Implement work package ${pkg.id}: ${pkg.title}`,
+          pkg.instructions,
+          `You may create, change or delete files only under these paths. Anything else causes all of your work to be discarded:\n${pkg.allowed_paths.map((p) => `- ${p}`).join('\n')}`,
+          'Write the tests for what you build. You cannot run anything; the engine runs the tests afterwards.',
+          ...(ctx.findings ? [`The previous attempt failed verification. Fix what belongs to this package:\n${data('verification', ctx.findings)}`] : []),
+          ...context,
+        ].join('\n\n'),
+      });
+      ctx.signal.throwIfAborted();
+
+      assertPlainTree(workTree, pkg.id);
+      // --force: an ignore file the agent wrote must not decide which of its writes we get to see.
+      await git(['add', '--all', '--force'], at);
+      const changed = (await git(['diff', '--cached', '--name-only', '--no-renames', '-z', head], at)).split('\0').filter(Boolean);
+      const outside = changed.filter((path) => isProtectedPath(path) || !matchesAllowed(path, pkg.allowed_paths));
+      if (outside.length > 0) throw new Error(`${pkg.id} changed ${outside.join(', ')}, which is outside its allowed paths; its work was rejected`);
+
+      const tree = (await git(['write-tree'], at)).trim();
+      const commit = (await git(['commit-tree', tree, '-p', head, '-m', `${pkg.id}: ${pkg.title}`, '-m', trailer], { gitDir })).trim();
+      // Compare-and-swap: fails if anything else moved the branch while the agent worked.
+      await git(['update-ref', branch, commit, head], { gitDir });
+    } finally {
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }
+
+  return {
+    async run(ctx) {
+      const packages = planFrom(ctx);
+      const config = options.configFor(ctx.doc.workspace_id);
+      const gitDirs = new Map<RepositoryRole, string>();
+      for (const role of new Set(packages.map((p) => p.repository))) {
+        const repository = config.repositories[role];
+        if (!repository) throw new PhaseBlockedError(`The plan changes the ${role}, but no ${role} repository is configured for this workspace. Add it to the workspace's live configuration and unblock the iteration.`);
+        gitDirs.set(role, await ensureRepository(options.dataDir, ctx.doc.workspace_id, ctx.doc.id, role, repository));
+      }
+      for (const pkg of packages) {
+        const gitDir = gitDirs.get(pkg.repository);
+        if (gitDir) await runPackage(ctx, gitDir, pkg);
+      }
+
+      const sections = [`# Implementation, pass ${ctx.doc.passes.used}`];
+      for (const [role, gitDir] of gitDirs) {
+        const base = config.repositories[role]?.base ?? 'main';
+        const branch = iterationBranch(ctx.doc.id);
+        const head = (await git(['rev-parse', `refs/heads/${branch}`], { gitDir })).trim();
+        const files = (await git(['diff', '--name-status', '--no-renames', `refs/heads/${base}...refs/heads/${branch}`], { gitDir })).trim();
+        sections.push(`## ${role}\n\nBranch \`${branch}\` at \`${head}\`.\n\n${files ? `\`\`\`text\n${files}\n\`\`\`` : 'No files changed.'}`);
+      }
+      return { content: `${sections.join('\n\n')}\n` };
+    },
+  };
+}

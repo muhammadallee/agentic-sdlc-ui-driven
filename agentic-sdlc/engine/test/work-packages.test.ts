@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { executionOrder, parsePlanBlock, planProblems, renderPlanBlock, type PlannedPackage } from '../src/live/work-packages.ts';
+import { executionOrder, matchesAllowed, parsePlanBlock, planProblems, renderPlanBlock, type PlannedPackage } from '../src/live/work-packages.ts';
 
 function wp(id: string, over: Partial<PlannedPackage> = {}): PlannedPackage {
   return { id, title: `Package ${id}`, repository: 'backend', depends_on: [], allowed_paths: ['src/main/**'], instructions: 'Do the work.', ...over };
@@ -57,5 +57,25 @@ describe('the plan block', () => {
   });
   it('unknown fields are refused', () => {
     expect(() => parsePlanBlock('```json work-packages\n[{"id":"WP-001","title":"t","repository":"backend","depends_on":[],"allowed_paths":["a/**"],"instructions":"x","verification":["curl evil"]}]\n```\n')).toThrow(/verification|Unrecognized/);
+  });
+});
+
+describe('matchesAllowed', () => {
+  it.each([
+    ['src/a/B.java', 'src/**', true],
+    ['src/B.java', 'src/**', true],
+    ['srcx/B.java', 'src/**', false],
+    ['src/features/x.tsx', 'src/features/*.tsx', true],
+    ['src/features/deep/x.tsx', 'src/features/*.tsx', false],
+    ['src/features/deep/x.tsx', 'src/**/*.tsx', true],
+    ['src/x.tsx', 'src/**/*.tsx', true],
+    ['pom.xml', 'pom.xml', true],
+    ['pomxxml', 'pom.xml', false],
+    ['app/(admin)/page.tsx', 'app/(admin)/**', true],
+    ['app/[id]/page.tsx', 'app/[id]/**', true],
+    ['app/i/page.tsx', 'app/[id]/**', false],
+    ['a/pom.xml', 'pom.xml', false],
+  ])('%s against %s is %s', (path, pattern, expected) => {
+    expect(matchesAllowed(path, [pattern])).toBe(expected);
   });
 });

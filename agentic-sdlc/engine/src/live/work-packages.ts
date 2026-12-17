@@ -21,7 +21,30 @@ export const PlannedPackage = z.strictObject({
 export type PlannedPackage = z.output<typeof PlannedPackage>;
 
 // Files that control git, the agent or the pipeline that judges the agent's work.
-const PROTECTED_SEGMENTS = new Set(['.git', '.claude', '.mcp.json', '.gitlab-ci.yml', '.gitattributes', '.gitmodules']);
+const PROTECTED_SEGMENTS = new Set(['.git', '.claude', '.mcp.json', '.gitlab-ci.yml', '.gitattributes', '.gitmodules', '.gitignore']);
+
+/** True for a path that no work package may touch, whatever it was allowed. */
+export function isProtectedPath(path: string): boolean {
+  return path.split('/').some((segment) => PROTECTED_SEGMENTS.has(segment.toLowerCase()));
+}
+
+/** Whether a repository-relative file path is covered by one of the allowed patterns. */
+export function matchesAllowed(path: string, patterns: readonly string[]): boolean {
+  return patterns.some((pattern) => {
+    let source = '';
+    for (let i = 0; i < pattern.length; i++) {
+      if (pattern.startsWith('**/', i)) {
+        source += '(?:.*/)?';
+        i += 2;
+      } else if (pattern.startsWith('**', i)) {
+        source += '.*';
+        i += 1;
+      } else if (pattern[i] === '*') source += '[^/]*';
+      else source += (pattern[i] ?? '').replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+    }
+    return new RegExp('^' + source + '$').test(path);
+  });
+}
 
 function isSafePattern(path: string): boolean {
   if (/[\\\0:]/.test(path) || path.startsWith('/')) return false;

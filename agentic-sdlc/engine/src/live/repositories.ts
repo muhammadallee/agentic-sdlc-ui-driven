@@ -1,0 +1,78 @@
+/**
+ * The engine's own copies of the application repositories for one iteration.
+ *
+ * They are bare. An agent never sees a `.git`: it gets a plain checkout in a temporary directory, and
+ * the engine reads back what changed. A repository config or hook therefore cannot be planted by an agent.
+ */
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, renameSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { resolveInside } from '../platform/paths.ts';
+
+const exec = promisify(execFile);
+
+export type RepositoryRole = 'backend' | 'frontend';
+
+export interface RepositoryConfig {
+  /** Anything `git clone` accepts. */
+  remote: string;
+  /** The branch work starts from and merge requests target. */
+  base: string;
+  /** Commands that decide whether the code is acceptable, each as [program, ...arguments]. Written by a person. */
+  checks: string[][];
+}
+
+export interface WorkspaceLiveConfig {
+  repositories: Partial<Record<RepositoryRole, RepositoryConfig>>;
+}
+
+export function iterationBranch(iterationId: string): string {
+  return `feature-agentic/${iterationId.toLowerCase()}`;
+}
+
+interface GitContext {
+  gitDir?: string;
+  workTree?: string;
+  indexFile?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+export async function git(args: string[], context: GitContext = {}): Promise<string> {
+  const { stdout } = await exec('git', [
+    '-c', 'core.autocrlf=false', '-c', 'core.symlinks=false', '-c', 'core.fsmonitor=false', '-c', 'commit.gpgsign=false',
+    ...(context.gitDir ? [`--git-dir=${context.gitDir}`] : []),
+    ...(context.workTree ? [`--work-tree=${context.workTree}`] : []),
+    ...args,
+  ], {
+    ...(context.workTree ? { cwd: context.workTree } : {}),
+    maxBuffer: 64 * 1024 * 1024,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_AUTHOR_NAME: 'Agentic SDLC', GIT_AUTHOR_EMAIL: 'agentic-sdlc@localhost',
+      GIT_COMMITTER_NAME: 'Agentic SDLC', GIT_COMMITTER_EMAIL: 'agentic-sdlc@localhost',
+      ...(context.indexFile ? { GIT_INDEX_FILE: context.indexFile } : {}),
+      ...context.env,
+    },
+  });
+  return stdout;
+}
+
+/** Returns the bare clone for this iteration and repository, creating it and the iteration branch if needed. */
+export async function ensureRepository(dataDir: string, workspaceId: string, iterationId: string, role: RepositoryRole, config: RepositoryConfig, env: NodeJS.ProcessEnv = {}): Promise<string> {
+  mkdirSync(join(dataDir, 'repositories'), { recursive: true });
+  const gitDir = resolveInside(join(dataDir, 'repositories'), `${workspaceId}/${iterationId}/${role}.git`);
+  if (!existsSync(gitDir)) {
+    mkdirSync(dirname(gitDir), { recursive: true });
+    // Cloned beside its final place and moved, so an interrupted clone is never mistaken for a repository.
+    const partial = `${gitDir}.partial-${randomUUID()}`;
+    await git(['clone', '--quiet', '--bare', '--', config.remote, partial], { env });
+    renameSync(partial, gitDir);
+  }
+  const branch = iterationBranch(iterationId);
+  const exists = await git(['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { gitDir }).then(() => true, () => false);
+  if (!exists) await git(['branch', branch, `refs/heads/${config.base}`], { gitDir });
+  return gitDir;
+}
