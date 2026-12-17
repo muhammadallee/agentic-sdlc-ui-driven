@@ -11,3 +11,4 @@ export { createLiveService, type LiveService } from './live/service.ts';
 export { assertSpecKitVersion, initSpecKit } from './speckit/adapter.ts';
 export type { OracleReadiness } from './oracle/readiness.ts';
 export type { Recommendation, Option, Selection } from './architecture/catalogue.ts';
+export type { ReleaseDoc, ReleasePreview, ReleaseService } from './release/service.ts';

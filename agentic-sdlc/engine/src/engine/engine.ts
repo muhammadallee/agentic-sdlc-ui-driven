@@ -18,6 +18,8 @@ import { oracleReadiness, type OracleReadiness } from '../oracle/readiness.ts';
 import { writeFileAtomic } from '../platform/atomic-write.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { parsePolicy, type Policy } from '../policy/policy.ts';
+import { releaseService, type ReleaseService } from '../release/service.ts';
+import { releaseConnector, releaseProfileReader } from '../release/workspace.ts';
 import { resolveTransition, TransitionError } from '../state/machine.ts';
 import type { Role } from '../state/states.ts';
 import { iterationTransitions, phaseTransitions } from '../state/transitions.ts';
@@ -57,6 +59,8 @@ export interface ArtifactVersion {
 
 export interface Engine {
   readonly gitlab: WorkspaceGitLab;
+  /** Coordinated releases. They move only when `releases.tick()` is called: that is network work. */
+  readonly releases: ReleaseService;
   /** Whether this engine can run live iterations. */
   readonly live: boolean;
   artifacts(iterationId: string): ArtifactVersion[];
@@ -670,16 +674,30 @@ export function openEngine(options: EngineOptions): Engine {
     }
   }
 
+  const gitlab = workspaceGitLab(db, options.gitlab, {
+    assertWorkspace: (id) => {
+      if (!sql.getWorkspace.get(id)) throw new EngineError('not_found', `workspace ${id} does not exist`);
+    },
+    record: (actor, workspaceId, data) => atomically(() => emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'gitlab.provisioned', actor, data, false)),
+  });
+  const releases = releaseService({
+    db,
+    iterations: () => sql.listIterations.all().map((r) => JSON.parse(r.doc) as IterationDoc),
+    profileFor: releaseProfileReader(options.dataDir),
+    connect: releaseConnector((id) => gitlab.repositories(id), options.gitlab),
+    emit: (type, workspaceId, actor, revision, data) => emit({ id: null, workspace_id: workspaceId, revision }, type, actor, data, false),
+    committed: () => {
+      const committed = pending;
+      pending = [];
+      for (const event of committed) for (const listener of listeners) listener(event);
+    },
+  });
+
   const engine: Engine = {
     policy,
+    gitlab,
+    releases,
     live: options.liveRunner !== undefined,
-    gitlab: workspaceGitLab(db, options.gitlab, {
-      assertWorkspace: (id) => {
-        if (!sql.getWorkspace.get(id)) throw new EngineError('not_found', `workspace ${id} does not exist`);
-      },
-      record: (actor, workspaceId, data) => atomically(() => emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'gitlab.provisioned', actor, data, false)),
-    }),
-
     artifacts(iterationId) {
       const doc = load(iterationId);
       const dir = resolveInside(options.dataDir, `artifacts/${doc.id}`);

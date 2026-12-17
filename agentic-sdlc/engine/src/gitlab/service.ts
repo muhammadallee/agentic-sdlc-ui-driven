@@ -13,6 +13,8 @@ import { applyProvisioning, previewProvisioning, type IdStore, type ProvisionPla
 export interface GitLabOptions {
   /** The stored token for a GitLab origin (scheme, host and port), or null if there is none. */
   tokenFor(origin: string): Promise<string | null>;
+  /** The token used to tag and publish releases. Kept apart from the provisioning token. */
+  releaseTokenFor?(origin: string): Promise<string | null>;
   pushMaster?(remote: string, token: string): Promise<void>;
 }
 
