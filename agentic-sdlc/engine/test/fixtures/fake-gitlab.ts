@@ -11,7 +11,18 @@ interface FakeProject {
   protections: Map<string, { push: number; merge: number; force: boolean }>;
 }
 
+interface FakeMergeRequest {
+  iid: number;
+  project_id: number;
+  source_branch: string;
+  target_branch: string;
+  title: string;
+  state: 'opened' | 'closed' | 'locked' | 'merged';
+}
+
 export interface FakeGitLab {
+  mergeRequests: FakeMergeRequest[];
+  pipelines: { id: number; project_id: number; sha: string; status: string }[];
   url: string;
   token: string;
   scopes: string[];
@@ -46,6 +57,8 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
   };
 
   const fake: FakeGitLab = {
+    mergeRequests: [],
+    pipelines: [],
     url: '',
     token: 'glpat-fake-token-for-tests',
     scopes: ['api'],
@@ -125,6 +138,20 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
           project.branches.set(name, from);
           return [201, { name, commit: { id: from } }];
         }
+      }
+      if (a === 'merge_requests') {
+        if (method === 'GET') {
+          const found = fake.mergeRequests.filter((mr) => mr.project_id === project.id && mr.source_branch === url.searchParams.get('source_branch') && mr.target_branch === url.searchParams.get('target_branch'));
+          return [200, found.map((mr) => ({ ...mr, web_url: `${fake.url}/${project.path_with_namespace}/-/merge_requests/${mr.iid}` })).reverse()];
+        }
+        if (method === 'POST') {
+          const mr: FakeMergeRequest = { iid: fake.mergeRequests.filter((m) => m.project_id === project.id).length + 1, project_id: project.id, source_branch: String(body.source_branch), target_branch: String(body.target_branch), title: String(body.title), state: 'opened' };
+          fake.mergeRequests.push(mr);
+          return [201, mr];
+        }
+      }
+      if (a === 'pipelines' && method === 'GET') {
+        return [200, fake.pipelines.filter((p) => p.project_id === project.id && p.sha === url.searchParams.get('sha')).reverse()];
       }
       if (a === 'protected_branches') {
         if (method === 'GET' && b) {

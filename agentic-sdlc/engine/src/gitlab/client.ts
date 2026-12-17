@@ -31,6 +31,8 @@ const Branch = z.object({ name: z.string(), commit: z.object({ id: z.string().re
 const Levels = z.array(z.object({ access_level: z.int().nullable() }));
 const Protection = z.object({ push_access_levels: Levels, merge_access_levels: Levels, allow_force_push: z.boolean() });
 const Token = z.object({ active: z.boolean(), scopes: z.array(z.string()) });
+const MergeRequests = z.array(z.object({ iid: z.int(), state: z.enum(['opened', 'closed', 'locked', 'merged']), web_url: z.string() }));
+const Pipelines = z.array(z.object({ id: z.int(), status: z.string(), sha: z.string() }));
 
 export type GitLabProject = z.infer<typeof Project>;
 export type GitLabGroup = z.infer<typeof Group>;
@@ -52,6 +54,11 @@ export interface GitLabClient {
   protection(projectId: number, branch: string): Promise<BranchProtection | null>;
   protect(projectId: number, branch: string, levels: { push: number; merge: number }): Promise<void>;
   unprotect(projectId: number, branch: string): Promise<void>;
+  /** Merge requests from `source` into `target` in any state, newest first. */
+  mergeRequests(projectId: number, source: string, target: string): Promise<z.infer<typeof MergeRequests>>;
+  createMergeRequest(projectId: number, request: { source: string; target: string; title: string; description: string }): Promise<void>;
+  /** The newest pipeline that ran for exactly this commit, or null. */
+  latestPipeline(projectId: number, sha: string): Promise<{ id: number; status: string } | null>;
   /** Given to git for HTTPS pushes. Kept behind a method so it is not an enumerable field. */
   pushToken(): string;
 }
@@ -141,6 +148,20 @@ export function createGitLabClient(options: { baseUrl: string; token: string; ti
     },
     async unprotect(projectId, branch) {
       await request('DELETE', `/projects/${projectId}/protected_branches/${enc(branch)}`);
+    },
+    async mergeRequests(projectId, source, target) {
+      const query = new URLSearchParams({ source_branch: source, target_branch: target, state: 'all', order_by: 'created_at', sort: 'desc' });
+      return (await get(MergeRequests, `/projects/${projectId}/merge_requests?${query.toString()}`)) ?? [];
+    },
+    async createMergeRequest(projectId, { source, target, title, description }) {
+      await request('POST', `/projects/${projectId}/merge_requests`, { source_branch: source, target_branch: target, title, description });
+    },
+    async latestPipeline(projectId, sha) {
+      const query = new URLSearchParams({ sha, order_by: 'id', sort: 'desc' });
+      const found = (await get(Pipelines, `/projects/${projectId}/pipelines?${query.toString()}`)) ?? [];
+      // The filter is applied by the server. Check it anyway: a green pipeline for another commit proves nothing.
+      const match = found.find((p) => p.sha === sha);
+      return match ? { id: match.id, status: match.status } : null;
     },
     pushToken: () => options.token,
   };
