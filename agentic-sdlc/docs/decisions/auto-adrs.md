@@ -462,3 +462,69 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: A DOCX library (large dependency, stamps the current time by default). Pandoc (another program to install and pin).
 - Impact: No tables or images in release documents for now.
 - Revisit when: A document needs formatting the writer does not have.
+
+## AUTO-ADR-046: Work packages run in parallel only when their allowed paths cannot overlap
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M5
+- Question: When is it safe to let two coding agents work at the same time on one iteration?
+- Context: Every work package already declares the paths it may write, and the engine already rejects work outside them (plan §4.3). Nothing told the engine whether two declarations could meet.
+- Decision: Compare the fixed leading folders of the declared patterns. If one is a prefix of the other, the packages take turns. Otherwise they may run together, three at most per iteration. Agents work in their own scratch checkouts and the engine commits their results one at a time.
+- Alternatives considered:
+  - Exact glob intersection: more parallelism, but hard to get right, and a mistake means two agents editing one file.
+  - A git worktree and merge per package: merge conflicts would then need an agent or a person to resolve them.
+- Impact: Some packages that would have been safe together will wait for each other. A plan that splits work by folder gets the most out of it. The worker count is one option on the implementation runner.
+- Revisit when: Real plans show packages waiting often for no good reason.
+
+## AUTO-ADR-047: An iteration may spend $10 on agents before a person is asked
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M5
+- Question: What bounds the total cost of one iteration, now that several agents can run for it?
+- Context: There was a cap per agent run (`--live-budget`) but none on how many runs an iteration could have. The plan requires bounded budgets.
+- Decision: Record the cost of every run. Before starting an agent, compare the iteration's total with its limit ($10 by default, `--iteration-budget`). At or over the limit the iteration blocks. Only an owner or approver can raise it, the same people who can approve a gate.
+- Alternatives considered:
+  - Kill running agents when the limit is crossed: throws away work that is already paid for.
+  - Let operators raise the limit: spending more money is an approval, and operators cannot approve.
+- Impact: The limit can be overshot by the runs already going. Raising it is in the audit log.
+- Revisit when: There is real data on what a normal feature costs.
+
+## AUTO-ADR-048: The same failure twice in a row ends the retries
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M5
+- Question: A phase may be tried three times. Is the third try worth paying for when the first two failed identically?
+- Context: AC-44 asks for bounded retries. In live mode every retry can cost money.
+- Decision: If the last two attempts of a live phase failed with the same message, block and show the message. Different failures still get all three attempts. Unblocking starts a fresh set.
+- Alternatives considered:
+  - Always use all three: simpler, and pays a third time for a failure that is very likely permanent.
+  - Classify errors as transient or permanent: needs a list that will always be incomplete.
+- Impact: A transient error that happens to repeat word for word needs one click to continue.
+- Revisit when: People report unblocking the same transient error often.
+
+## AUTO-ADR-049: The writer lease is a branch on the shared remote, and it does not expire
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M5
+- Question: How do two computers agree which of them may write to a workspace, when there is no shared server besides GitLab?
+- Context: AC-47 says a second writer host must not mutate a workspace without a verified handoff or lease. The only thing both computers can reach is the workspace's git remote.
+- Decision: Keep the lease as the newest commit on `agentic-lease/<workspace>`, advanced only by fast-forward push. Git servers apply that atomically, so of two computers asking at once only one succeeds. If the remote cannot be read, treat the lease as not held by us. There is no timeout.
+- Alternatives considered:
+  - A lock file or a journal row: each computer has its own, so they would never see each other's.
+  - A lease with a timeout: a slow or sleeping laptop could wake up and write after another computer had taken over.
+- Impact: A lost computer leaves a stuck lease, which a person clears by deleting the branch. The token needs permission to push that branch.
+- Revisit when: The target GitLab's push rules refuse the branch, or a shared coordination service exists.
+
+## AUTO-ADR-050: A handoff is a file plus a branch, and only the owner can import one
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M5
+- Question: What exactly moves when an iteration changes computers, and who may bring it in?
+- Context: AC-24 asks for import and resume through the UI without transferring private session data. Code is not published to the feature branch before G5.
+- Decision: Code is pushed to `agentic-handoff/<iteration>`. State, documents, attempts and spending go in a JSON file, which records the exact commit and carries no remote URLs or credentials. The file includes gate approvals and nothing in it proves who gave them, so importing is owner only and the UI says so.
+- Alternatives considered:
+  - Sign the file: needs key distribution between the computers, which is more setup than v1 justifies.
+  - Drop all approvals on import: safe, but a person would have to re-approve G1 to G4 for work they already reviewed.
+  - Allow operators to import: they could give themselves approvals by editing the file.
+- Impact: The owner trusts the file they import. If handoffs between people who do not trust each other become a need, the file has to be signed.
+- Revisit when: Handoffs cross teams, or remote multi-user mode is built.
