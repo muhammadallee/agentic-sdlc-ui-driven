@@ -407,3 +407,58 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Telling the model not to write contracts (fights the pinned tool); allowing the whole feature directory (gives up the allowlist).
 - Impact: New Spec Kit outputs still have to be added deliberately.
 - Revisit when: The pinned Spec Kit version changes.
+
+## AUTO-ADR-041: Releases use their own GitLab token
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M4
+- Question: Can the token that provisions projects also create tags and publish releases?
+- Context: The plan keeps GitLab identities separated by what they may do, and agents must never hold a release token.
+- Decision: A second credential-store entry, `gitlab-release:<origin>`, stored with `gitlab-token.mjs --release`. There is no fallback to the provisioning token.
+- Alternatives considered: One token for everything (simpler, but a leak of the everyday token could publish a release). Falling back when the release token is missing (the separation would silently disappear).
+- Impact: One more setup step before the first release. To reverse, point `releaseTokenFor` at the other entry.
+- Revisit when: The target GitLab offers project access tokens scoped finely enough to issue per role automatically.
+
+## AUTO-ADR-042: The release profile is a file, frozen when the release is authorized
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M4
+- Question: Where does "which pipeline jobs must pass" come from, and what if it changes mid-release?
+- Context: Plan 7.2 requires a versioned profile shown before authorization, and forbids dropping a failing job by relabeling it optional.
+- Decision: A person writes `config/releases/<workspace>.json`. Its contents are shown to the approver, included in the hash they confirm, and copied into the release when it is authorized. Later edits apply to later releases.
+- Alternatives considered: Reading it live (an edit could unblock a red release). Inferring jobs from `.gitlab-ci.yml` (whoever edits CI would also define what counts as proof).
+- Impact: Fixing a wrong profile means canceling the release and authorizing a new one.
+- Revisit when: Mission Control gets an editor for workspace settings that records who changed what.
+
+## AUTO-ADR-043: Each release gets its own documents branch
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M4
+- Question: What happens to the documents of a canceled release when the same version is authorized again?
+- Context: A canceled release does not use up its version, and it may already have opened or merged a documents merge request. Nothing is deleted automatically.
+- Decision: The branch is `feature-agentic/release-<version>-<release id>`. Commits merged from a canceled release's branch are recognised as the engine's own, but do not by themselves count as something to release.
+- Alternatives considered: One branch per version (blocked forever on the old documents). Deleting the old branch on cancel (destructive, and does nothing once it is merged).
+- Impact: A canceled release can leave an open merge request behind for a person to close.
+- Revisit when: Cancellation grows a step that closes the merge requests it opened.
+
+## AUTO-ADR-044: A first release is measured from `master`
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M4
+- Question: What is the baseline of a repository that has never been in a published release?
+- Context: Plan 7.1 says the approved initial or brownfield baseline. Provisioning creates `master` as an empty anchor commit and `main` from it.
+- Decision: Head of `master`. After that, the commit recorded for that repository by the last published release.
+- Alternatives considered: The root commit of `main` (wrong for adopted repositories). Asking the approver to type a SHA (easy to get wrong, and unnecessary for provisioned projects).
+- Impact: Adopted repositories need `master` to point at their approved baseline.
+- Revisit when: Brownfield intake records an approved baseline commit of its own.
+
+## AUTO-ADR-045: DOCX files are written by a small in-repo writer
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M4
+- Question: How are the release documents turned into DOCX deterministically?
+- Context: Published checksums only mean something if the same facts give the same bytes. The documents use headings, paragraphs and bullets only.
+- Decision: About 90 lines over `node:zlib`, with fixed part order and no timestamps.
+- Alternatives considered: A DOCX library (large dependency, stamps the current time by default). Pandoc (another program to install and pin).
+- Impact: No tables or images in release documents for now.
+- Revisit when: A document needs formatting the writer does not have.
