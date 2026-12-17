@@ -136,6 +136,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
             preamble(options.guidelinesDir, ctx),
             `The engine has already run this skill's prerequisite script. Its output is: ${JSON.stringify({ FEATURE_DIR: join(dir, featureDir), FEATURE_SPEC: at('spec.md'), IMPL_PLAN: at('plan.md'), TASKS: at('tasks.md'), AVAILABLE_DOCS: ['tasks.md'] })}.`,
             `The implemented code is under code/ (${all.map((t) => `code/${t.role}`).join(', ')}). Read it, change none of it. If work remains, append it to tasks.md as the skill describes. If nothing remains, change nothing.`,
+            'The engine has already run the owner\'s build and test commands, and they passed. You have no shell and neither does the implementation agent. Running a command, or recording that one ran, is never missing work: do not append it or return it. Judge only what is in the files.',
             'Then return in `remaining` every piece of work the specification still needs from this code. Include work that an earlier convergence section already lists, unless the code now does it. Return an empty list only if nothing is missing.',
           ].join('\n\n'),
         });

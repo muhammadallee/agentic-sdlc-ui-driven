@@ -201,6 +201,13 @@ describe('convergence', () => {
     expect(requests[0]?.prompt).toMatch(/^\/speckit-converge/);
     expect(sawCode).toBe(true);
   });
+  it('is told that the checks already ran, so running things is not counted as missing work', async () => {
+    implemented('frontend', {});
+    configure([node('process.exit(0)')]);
+    await run();
+    expect(requests[0]?.prompt).toContain('has already run the owner\'s build and test commands, and they passed');
+    expect(requests[0]?.prompt).toContain('Running a command, or recording that one ran, is never missing work');
+  });
   it('remaining work it appends fails verification and becomes the findings', async () => {
     implemented('frontend', {});
     configure([node('process.exit(0)')]);

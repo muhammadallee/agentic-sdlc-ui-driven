@@ -93,7 +93,7 @@ try {
   }));
   const { iteration_id: id } = engine.createIteration(owner, {
     workspace_id: ws.id, title: 'Link formatter', flow: 'feature', mode: 'live',
-    requirements: "Frontend only: no backend, no database, no components, no dependencies. Add one TypeScript module at src/format-link.ts in the frontend repository with a named export formatLink(title: string, url: string): string that returns the title, a space, and the url in angle brackets. Example: formatLink('Docs', 'https://x.dev') returns 'Docs <https://x.dev>'. package.json already sets type to module. The file must run under Node's built-in type stripping, so use only erasable TypeScript syntax. One work package is enough.",
+    requirements: "Frontend only: no backend, no database, no components, no dependencies. Add one TypeScript module at src/format-link.ts in the frontend repository with a named export formatLink(title: string, url: string): string that returns the title, a space, and the url in angle brackets. Example: formatLink('Docs', 'https://x.dev') returns 'Docs <https://x.dev>'. package.json already sets type to module. The file must run under Node's built-in type stripping, so use only erasable TypeScript syntax. Both values are joined exactly as given, including empty strings and the characters < and >: no escaping, no validation, no trimming. The owner has decided this and accepts that the result is not safe to render as HTML. The whole change is that one file in one work package. Tests, a tsconfig, dev dependencies, documentation and any other file are explicitly out of scope: the owner runs their own check.",
   }, key());
   const run = (command) => engine.execute(owner, id, command, { ...key(), expected_revision: engine.getIteration(id).revision });
 
