@@ -9,7 +9,6 @@ import { crc32, deflateRawSync } from 'node:zlib';
 const escape = (text: string): string =>
   text
     // XML 1.0 has no way to carry these, escaped or not.
-    // eslint-disable-next-line no-control-regex
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
     .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 

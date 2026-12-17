@@ -102,6 +102,11 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
       mr.merge_commit_sha = sha;
       for (const c of mr.commits ?? []) fake.commit(projectId, c, tree);
       fake.commit(projectId, sha, tree);
+      const prefix = `${projectId}/${mr.source_branch}/`;
+      for (const [key, content] of [...fake.files]) {
+        if (!key.startsWith(prefix)) continue;
+        for (const ref of [sha, mr.target_branch]) fake.files.set(`${projectId}/${ref}/${key.slice(prefix.length)}`, content);
+      }
     },
     url: '',
     token: 'glpat-fake-token-for-tests',

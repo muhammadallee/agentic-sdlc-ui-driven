@@ -1,0 +1,454 @@
+/**
+ * Coordinated releases (plan section 7).
+ *
+ * A person authorizes a release once. From then on `tick` moves it forward one step at a time:
+ * documents through a merge request, then the pipeline gate, then tags, then publication. Each step
+ * re-reads GitLab and persists its outcome before the next one, so a restart carries on where the
+ * journal says it was.
+ */
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { EngineError } from '../engine/errors.ts';
+import type { Actor, IterationDoc } from '../engine/types.ts';
+import { GitLabError, type GitLabClient } from '../gitlab/client.ts';
+import type { ReleaseClient } from '../gitlab/release-client.ts';
+import type { Db } from '../journal/db.ts';
+import { iterationBranch } from '../live/repositories.ts';
+import { resolveTransition, TransitionError } from '../state/machine.ts';
+import type { ReleaseState, Role as ActorRole } from '../state/states.ts';
+import { releaseTransitions } from '../state/transitions.ts';
+import { markdownToDocx } from './docx.ts';
+import { releaseDocuments } from './documents.ts';
+import { judgePipeline } from './evidence.ts';
+import { publishRelease, tagRelease, type PublishedAsset, type ReleaseIntent } from './execute.ts';
+import { nextVersion, planScope, versionProblem, type ComponentFacts, type Role } from './scope.ts';
+
+/** Which jobs must have passed, per repository. Written by a person. */
+export interface ReleaseProfile {
+  jobs: Partial<Record<Role, string[]>>;
+}
+
+export interface ReleaseConnection {
+  projects: Partial<Record<Role, number>>;
+  release: ReleaseClient;
+  gitlab: GitLabClient;
+}
+
+export interface ReleaseComponent {
+  role: Role;
+  project_id: number;
+  baseline: string;
+  candidate: string;
+  changed: boolean;
+  commits: number;
+}
+
+type IterationRef = Pick<IterationDoc, 'id' | 'title' | 'flow'>;
+
+export interface ReleasePreview {
+  version: string;
+  /** Identifies what was shown. Authorization must quote it back. */
+  hash: string;
+  iterations: IterationRef[];
+  components: ReleaseComponent[];
+  unapproved: { role: Role; sha: string }[];
+  problems: string[];
+}
+
+export interface ReleaseDoc {
+  id: string;
+  workspace_id: string;
+  version: string;
+  state: ReleaseState;
+  revision: number;
+  /** What the release is waiting for or why it stopped, in words for a person. */
+  status: string;
+  iterations: IterationRef[];
+  /** As the approver saw them. */
+  authorized: ReleaseComponent[];
+  /** As they will be tagged. Differs from `authorized` only by the merged release documents. */
+  components: ReleaseComponent[];
+  accepted_commits: string[];
+  evidence: Partial<Record<Role, { pipeline_id: number; job_ids: number[] }>>;
+  assets: PublishedAsset[];
+  intent: ReleaseIntent | null;
+  authorized_by: { id: string; role: ActorRole; at: string };
+}
+
+const AuthorizeInput = z.strictObject({
+  version: z.string(),
+  confirm: z.string(),
+  accept_commits: z.array(z.string()).default([]),
+});
+const ReleaseCommand = z.strictObject({
+  type: z.enum(['resume', 'unblock', 'cancel']),
+  expected_revision: z.int(),
+});
+
+export interface ReleaseService {
+  preview(workspaceId: string, acceptCommits?: readonly string[]): Promise<ReleasePreview>;
+  authorize(actor: Actor, workspaceId: string, input: unknown): Promise<ReleaseDoc>;
+  command(actor: Actor, releaseId: string, command: unknown): ReleaseDoc;
+  get(releaseId: string): ReleaseDoc;
+  list(): ReleaseDoc[];
+  /** Advances every release by at most one step. Resolves to true if anything changed. */
+  tick(): Promise<boolean>;
+}
+
+export interface ReleaseServiceOptions {
+  db: Db;
+  iterations: () => IterationDoc[];
+  profileFor: (workspaceId: string) => ReleaseProfile | null;
+  connect: (workspaceId: string) => Promise<ReleaseConnection>;
+  /** Called inside the transaction that changes the release. */
+  emit: (type: string, workspaceId: string, actor: Actor, revision: number, data: Record<string, unknown>) => void;
+  /** Called after that transaction has committed. */
+  committed?: () => void;
+}
+
+const ROLES: readonly Role[] = ['frontend', 'backend', 'orchestration'];
+const ENGINE_ACTOR: Actor = { id: 'engine', role: 'engine' };
+/** States in which the next step is the engine's to take. The others wait for a person, or are over. */
+const ADVANCING: ReadonlySet<ReleaseState> = new Set(['AUTHORIZED', 'WAITING_MERGES', 'PREPARING_DOCS', 'WAITING_PIPELINES', 'READY_TO_TAG', 'TAGGING', 'TAGGED', 'PUBLISHING']);
+const FINISHED: ReadonlySet<ReleaseState> = new Set(['PUBLISHED', 'CANCELED']);
+
+const short = (sha: string) => sha.slice(0, 12);
+const docsBranch = (version: string) => `feature-agentic/release-${version}`;
+const same = (a: Uint8Array | null, b: Uint8Array) => a !== null && Buffer.from(a).equals(Buffer.from(b));
+
+export function releaseService(options: ReleaseServiceOptions): ReleaseService {
+  const { db } = options;
+  const sql = {
+    all: db.prepare<[], { doc: string }>('SELECT doc FROM releases ORDER BY id'),
+    get: db.prepare<[string], { doc: string }>('SELECT doc FROM releases WHERE id = ?'),
+    put: db.prepare<[string, string]>('INSERT INTO releases (id, doc) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET doc = excluded.doc'),
+  };
+  let ticking = false;
+
+  const list = (): ReleaseDoc[] => sql.all.all().map((row) => JSON.parse(row.doc) as ReleaseDoc);
+  function get(id: string): ReleaseDoc {
+    const row = sql.get.get(id);
+    if (!row) throw new EngineError('not_found', `release ${id} does not exist`);
+    return JSON.parse(row.doc) as ReleaseDoc;
+  }
+
+  function move(doc: ReleaseDoc, command: string, actor: Actor, satisfied: readonly string[], status: string): void {
+    let result;
+    try {
+      result = resolveTransition(releaseTransitions, { command, state: doc.state, previous: null, role: actor.role, satisfied: new Set(satisfied) });
+    } catch (e) {
+      if (e instanceof TransitionError) throw new EngineError(e.code === 'forbidden_role' ? 'forbidden' : 'conflict', e.message);
+      throw e;
+    }
+    doc.state = result.to;
+    doc.status = status;
+    doc.revision += 1;
+    options.emit(result.event, doc.workspace_id, actor, doc.revision, { release_id: doc.id, version: doc.version, status });
+  }
+
+  /** Persists the result of one step, unless a person changed the release while the step was talking to GitLab. */
+  function commitStep(before: ReleaseDoc, change: (doc: ReleaseDoc) => void): boolean {
+    const changed = db.transaction(() => {
+      const doc = get(before.id);
+      if (doc.revision !== before.revision || doc.state !== before.state) return false;
+      change(doc);
+      const text = JSON.stringify(doc);
+      if (text === JSON.stringify(before)) return false;
+      sql.put.run(doc.id, text);
+      return true;
+    }).immediate();
+    if (changed) options.committed?.();
+    return changed;
+  }
+  const step = (doc: ReleaseDoc, command: string, satisfied: readonly string[], status: string, also?: (doc: ReleaseDoc) => void) =>
+    commitStep(doc, (d) => {
+      also?.(d);
+      move(d, command, ENGINE_ACTOR, satisfied, status);
+    });
+  const note = (doc: ReleaseDoc, status: string) => commitStep(doc, (d) => void (d.status = status));
+  const block = (doc: ReleaseDoc, reason: string) => step(doc, 'block', ['no_tag_created'], reason);
+
+  async function headOf(connection: ReleaseConnection, projectId: number, branch: string): Promise<string | null> {
+    return (await connection.gitlab.branch(projectId, branch))?.sha ?? null;
+  }
+
+  async function preview(workspaceId: string, acceptCommits: readonly string[] = []): Promise<ReleasePreview> {
+    const connection = await options.connect(workspaceId);
+    const releases = list().filter((r) => r.workspace_id === workspaceId);
+    const published = releases.filter((r) => r.state === 'PUBLISHED');
+    const last = published.at(-1);
+    const taken = new Set(releases.filter((r) => r.state !== 'CANCELED').flatMap((r) => r.iterations.map((i) => i.id)));
+    const iterations = options.iterations()
+      .filter((i) => i.workspace_id === workspaceId && i.mode === 'live' && i.state === 'COMPLETED' && !taken.has(i.id))
+      .map(({ id, title, flow }) => ({ id, title, flow }));
+
+    const components: ReleaseComponent[] = [];
+    const facts: ComponentFacts[] = [];
+    const approved = new Set<string>();
+    const problems: string[] = [];
+    if (connection.projects.orchestration === undefined) problems.push('No orchestration project is bound to this workspace. Release documents are kept there, so a release needs one.');
+    for (const role of ROLES) {
+      const projectId = connection.projects[role];
+      if (projectId === undefined) continue;
+      const baseline = last?.components.find((c) => c.role === role)?.candidate ?? await headOf(connection, projectId, 'master');
+      const candidate = await headOf(connection, projectId, 'main');
+      if (!baseline || !candidate) {
+        problems.push(`${role}: the ${baseline ? 'main' : 'master'} branch was not found, so there is nothing to compare.`);
+        continue;
+      }
+      const diff = baseline === candidate ? { treeChanged: false, commits: [] } : await connection.release.compare(projectId, baseline, candidate);
+      components.push({ role, project_id: projectId, baseline, candidate, changed: diff.treeChanged, commits: diff.commits.length });
+      facts.push({ role, baseline, candidate, ...diff });
+      for (const iteration of iterations) {
+        for (const commit of (await connection.release.mergedCommits(projectId, iterationBranch(iteration.id), 'main')) ?? []) approved.add(commit);
+      }
+    }
+    const scope = planScope(facts, approved, new Set(acceptCommits));
+    if (problems.length === 0 || scope.unapproved.length > 0) problems.push(...scope.problems);
+
+    return {
+      version: nextVersion(published.map((r) => r.version)),
+      hash: createHash('sha256').update(JSON.stringify({ iterations, components })).digest('hex'),
+      iterations, components, unapproved: scope.unapproved, problems,
+    };
+  }
+
+  function documentFiles(doc: ReleaseDoc) {
+    const documents = releaseDocuments({
+      version: doc.version, release_id: doc.id, iterations: doc.iterations,
+      components: doc.authorized.map(({ role, baseline, candidate, changed, commits }) => ({ role, baseline, candidate, commits, changed: changed || role === 'orchestration' })),
+    });
+    return documents.map((d) => ({ name: d.name, markdown: d.markdown, docx: markdownToDocx(d.markdown) }));
+  }
+  const repositoryFiles = (doc: ReleaseDoc) => documentFiles(doc).flatMap((d) => [
+    { path: `artifacts/releases/${doc.version}/${d.name}.md`, content: new TextEncoder().encode(d.markdown) },
+    { path: `artifacts/releases/${doc.version}/${d.name}.docx`, content: d.docx },
+  ]);
+
+  /** Why the candidates can no longer be released as they are, or null. */
+  async function drift(connection: ReleaseConnection, components: readonly ReleaseComponent[]): Promise<string | null> {
+    for (const component of components) {
+      const head = await headOf(connection, component.project_id, 'main');
+      if (head !== component.candidate) return `${component.role}: main is at ${head ? short(head) : 'nothing'}, but this release was prepared for ${short(component.candidate)}. Cancel it and authorize a new one for the current state.`;
+    }
+    return null;
+  }
+
+  async function judge(connection: ReleaseConnection, doc: ReleaseDoc) {
+    const profile = options.profileFor(doc.workspace_id);
+    if (!profile) return { failed: ['This workspace has no release profile, so there is no definition of which pipeline jobs must pass.'], waiting: [], evidence: {} };
+    const failed: string[] = [];
+    const waiting: string[] = [];
+    const evidence: ReleaseDoc['evidence'] = {};
+    for (const component of doc.components.filter((c) => c.changed)) {
+      const result = await judgePipeline(
+        { role: component.role, sha: component.candidate, ref: 'main', source: 'push', jobs: profile.jobs[component.role] ?? [] },
+        await connection.release.pipelines(component.project_id, component.candidate),
+        (pipelineId) => connection.release.jobs(component.project_id, pipelineId),
+      );
+      if (result.status === 'failed') failed.push(result.reason);
+      else if (result.status === 'waiting') waiting.push(result.reason);
+      else evidence[component.role] = { pipeline_id: result.pipeline_id, job_ids: result.job_ids };
+    }
+    return { failed, waiting, evidence };
+  }
+
+  async function advance(doc: ReleaseDoc): Promise<boolean> {
+    if (doc.state === 'AUTHORIZED') return step(doc, 'await_merges', [], 'Checking that every selected iteration is merged.');
+    if (doc.state === 'TAGGED') return step(doc, 'begin_publishing', [], 'Publishing.');
+
+    const connection = await options.connect(doc.workspace_id);
+    const orchestration = doc.authorized.find((c) => c.role === 'orchestration');
+    if (!orchestration) return block(doc, 'No orchestration project is part of this release.');
+    const branch = docsBranch(doc.version);
+
+    switch (doc.state) {
+      case 'WAITING_MERGES': {
+        for (const iteration of doc.iterations) {
+          let merged = false;
+          for (const component of doc.authorized) {
+            if (await connection.release.mergedCommits(component.project_id, iterationBranch(iteration.id), 'main')) merged = true;
+          }
+          if (!merged) return note(doc, `Waiting for ${iteration.id} to be merged.`);
+        }
+        const moved = await drift(connection, doc.authorized.filter((c) => c.role !== 'orchestration'));
+        if (moved) return block(doc, moved);
+        return step(doc, 'prepare_docs', ['all_selected_iterations_merged', 'no_partial_merges'], 'Preparing the release documents.');
+      }
+
+      case 'PREPARING_DOCS': {
+        const project = orchestration.project_id;
+        const merged = await connection.release.mergedCommits(project, branch, 'main');
+        if (!merged) {
+          if (!(await connection.gitlab.branch(project, branch))) {
+            await connection.release.commitFiles(project, { branch, startSha: orchestration.candidate, message: `docs: release documents for ${doc.version}`, files: repositoryFiles(doc) });
+          }
+          let request = (await connection.gitlab.mergeRequests(project, branch, 'main')).find((mr) => mr.state === 'opened');
+          if (!request) {
+            await connection.gitlab.createMergeRequest(project, { source: branch, target: 'main', title: `Release documents ${doc.version}`, description: `Release notes and transition plan for ${doc.version} (${doc.id}).` });
+            request = (await connection.gitlab.mergeRequests(project, branch, 'main')).find((mr) => mr.state === 'opened');
+          }
+          return note(doc, `Waiting for ${request?.web_url ?? 'the release documents merge request'} to be merged.`);
+        }
+        const head = await headOf(connection, project, 'main');
+        if (!head) return block(doc, 'orchestration: the main branch was not found.');
+        const added = await connection.release.compare(project, orchestration.candidate, head);
+        const stranger = added.commits.find((commit) => !merged.includes(commit));
+        if (stranger) return block(doc, `orchestration: main contains commit ${short(stranger)}, which did not come with the release documents. Cancel this release and authorize a new one that takes it into account.`);
+        for (const file of repositoryFiles(doc)) {
+          if (!same(await connection.release.file(project, file.path, head), file.content)) return block(doc, `orchestration: ${file.path} on main is not the document that was generated for this release.`);
+        }
+        const moved = await drift(connection, doc.authorized.filter((c) => c.role !== 'orchestration'));
+        if (moved) return block(doc, moved);
+        const components = doc.authorized.map((c) => (c.role === 'orchestration' ? { ...c, candidate: head, changed: true, commits: c.commits + added.commits.length } : c));
+        return step(doc, 'await_pipelines', ['docs_merged_via_mr'], 'Waiting for the required pipelines.', (d) => void (d.components = components));
+      }
+
+      case 'WAITING_PIPELINES': {
+        const moved = await drift(connection, doc.components);
+        if (moved) return block(doc, moved);
+        const { failed, waiting, evidence } = await judge(connection, doc);
+        if (failed.length > 0) return block(doc, failed.join('\n'));
+        if (waiting.length > 0) return note(doc, waiting.join('\n'));
+        return step(doc, 'pipelines_succeeded', ['all_required_pipelines_succeeded', 'integration_checks_succeeded'], 'Every required pipeline has passed.', (d) => void (d.evidence = evidence));
+      }
+
+      case 'READY_TO_TAG': {
+        // Looked at again, immediately before the first tag.
+        const moved = await drift(connection, doc.components);
+        if (moved) return block(doc, moved);
+        const { failed, waiting, evidence } = await judge(connection, doc);
+        if (failed.length > 0) return block(doc, failed.join('\n'));
+        if (waiting.length > 0) return step(doc, 'invalidate_readiness', ['candidate_or_evidence_changed'], waiting.join('\n'));
+        const intent: ReleaseIntent = {
+          release_id: doc.id, version: doc.version,
+          components: doc.components.filter((c) => c.changed).map(({ role, project_id, candidate }) => ({ role, project_id, sha: candidate })),
+        };
+        return step(doc, 'begin_tagging', ['all_required_pipelines_succeeded', 'candidate_heads_unchanged', 'approvals_valid', 'no_conflicting_tags', 'release_intent_persisted', 'release_lease_held'], 'Creating tags.', (d) => {
+          d.intent = intent;
+          d.evidence = evidence;
+        });
+      }
+
+      case 'TAGGING': {
+        if (!doc.intent) return false;
+        const result = await tagRelease(connection.release, doc.intent);
+        if (result.status === 'tagged') return step(doc, 'tags_verified', ['all_intended_tags_verified_remotely'], 'All tags are in place.');
+        if (result.status === 'partial') return step(doc, 'partial_tag', ['some_but_not_all_tags_created'], `Created for ${result.done.join(', ')}; not yet for ${result.missing.join(', ')}. ${result.reason}`);
+        // Whether this is a clean stop depends on whether an earlier run already tagged something.
+        let existing = 0;
+        for (const component of doc.intent.components) {
+          const tag = await connection.release.tag(component.project_id, `v${doc.version}`);
+          if (tag?.sha === component.sha && tag.message.includes(doc.id)) existing += 1;
+        }
+        if (existing > 0) return step(doc, 'partial_tag', ['some_but_not_all_tags_created'], result.reason);
+        return block(doc, result.reason);
+      }
+
+      case 'PUBLISHING': {
+        if (!doc.intent) return false;
+        const documents = documentFiles(doc);
+        const result = await publishRelease(connection.release, doc.intent, {
+          hostProjectId: orchestration.project_id,
+          description: documents.find((d) => d.name === 'release-notes')?.markdown ?? '',
+          assets: documents.map((d) => ({ name: `${d.name}.docx`, content: d.docx })),
+        });
+        if (result.status === 'published') return step(doc, 'published', ['all_tags_releases_and_assets_verified'], 'Published.', (d) => void (d.assets = result.assets));
+        return step(doc, 'partial_publish', ['some_publish_operations_failed'], result.reason);
+      }
+
+      default:
+        return false;
+    }
+  }
+
+  return {
+    preview,
+    get,
+    list,
+
+    async authorize(actor, workspaceId, raw) {
+      if (!releaseTransitions.some((t) => t.command === 'authorize' && t.roles.includes(actor.role))) throw new EngineError('forbidden', `role ${actor.role} may not authorize a release`);
+      const parsed = AuthorizeInput.safeParse(raw);
+      if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      const { version, confirm, accept_commits } = parsed.data;
+      const assertNoneActive = () => {
+        const active = list().find((r) => r.workspace_id === workspaceId && !FINISHED.has(r.state));
+        if (active) throw new EngineError('conflict', `${active.id} is still ${active.state}. Finish or cancel it before authorizing another release.`);
+      };
+      assertNoneActive();
+
+      const seen = await preview(workspaceId, accept_commits);
+      if (seen.hash !== confirm) throw new EngineError('conflict', 'The repositories have changed since you looked at this release. Review it again.');
+      const used = list().filter((r) => r.workspace_id === workspaceId && r.state === 'PUBLISHED').map((r) => r.version);
+      const problem = versionProblem(version, used);
+      if (problem) throw new EngineError('invalid', problem);
+      if (seen.problems.length > 0) throw new EngineError('policy', seen.problems.join(' '));
+
+      const doc = db.transaction(() => {
+        assertNoneActive();
+        const created: ReleaseDoc = {
+          id: `R-${String(list().length + 1).padStart(4, '0')}`,
+          workspace_id: workspaceId, version, state: 'DRAFT', revision: 0, status: '',
+          iterations: seen.iterations, authorized: seen.components, components: seen.components,
+          accepted_commits: accept_commits, evidence: {}, assets: [], intent: null,
+          authorized_by: { id: actor.id, role: actor.role, at: new Date().toISOString() },
+        };
+        move(created, 'authorize', actor, ['version_valid_and_unused', 'scope_approved'], 'Authorized.');
+        sql.put.run(created.id, JSON.stringify(created));
+        return created;
+      }).immediate();
+      options.committed?.();
+      return doc;
+    },
+
+    command(actor, releaseId, raw) {
+      const parsed = ReleaseCommand.safeParse(raw);
+      if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      const doc = db.transaction(() => {
+        const current = get(releaseId);
+        if (current.revision !== parsed.data.expected_revision) throw new EngineError('conflict', `this release has changed since you loaded it (expected revision ${parsed.data.expected_revision}, now ${current.revision})`);
+        switch (parsed.data.type) {
+          case 'cancel':
+            move(current, 'cancel', actor, ['no_tag_created'], `Canceled by ${actor.id}.`);
+            break;
+          case 'unblock':
+            move(current, 'unblock', actor, ['blocker_resolved', 'no_tag_created'], 'Checking everything again.');
+            current.components = current.authorized;
+            current.evidence = {};
+            current.intent = null;
+            break;
+          case 'resume':
+            if (current.state === 'PARTIAL_PUBLISH') move(current, 'resume_publishing', actor, ['frozen_intent_verified'], 'Publishing.');
+            else move(current, 'resume_tagging', actor, ['frozen_intent_verified', 'existing_tags_match_intent', 'all_required_pipelines_succeeded'], 'Creating the remaining tags.');
+            break;
+        }
+        sql.put.run(current.id, JSON.stringify(current));
+        return current;
+      }).immediate();
+      options.committed?.();
+      return doc;
+    },
+
+    async tick() {
+      if (ticking) return false;
+      ticking = true;
+      try {
+        let changed = false;
+        for (const doc of list()) {
+          if (!ADVANCING.has(doc.state)) continue;
+          try {
+            if (await advance(doc)) changed = true;
+          } catch (e) {
+            // GitLab being unreachable is not a verdict about the release. Say so and try again later.
+            if (!(e instanceof GitLabError) && !(e instanceof EngineError)) throw e;
+            note(doc, `Could not continue yet: ${e.message}`);
+          }
+        }
+        return changed;
+      } finally {
+        ticking = false;
+      }
+    },
+  };
+}
