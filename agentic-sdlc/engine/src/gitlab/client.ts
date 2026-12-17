@@ -63,7 +63,7 @@ export interface GitLabClient {
   pushToken(): string;
 }
 
-function parseBaseUrl(raw: string): string {
+export function parseBaseUrl(raw: string): string {
   const bad = (why: string) => new GitLabError('malformed_url', `the GitLab base URL ${why}`);
   let url: URL;
   try {

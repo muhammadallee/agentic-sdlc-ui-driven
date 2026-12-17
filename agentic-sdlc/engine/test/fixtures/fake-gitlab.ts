@@ -18,11 +18,31 @@ interface FakeMergeRequest {
   target_branch: string;
   title: string;
   state: 'opened' | 'closed' | 'locked' | 'merged';
+  commits?: string[];
+  merge_commit_sha?: string | null;
+}
+interface FakeTag {
+  sha: string;
+  message: string;
 }
 
 export interface FakeGitLab {
   mergeRequests: FakeMergeRequest[];
-  pipelines: { id: number; project_id: number; sha: string; status: string }[];
+  pipelines: { id: number; project_id: number; sha: string; status: string; ref?: string; source?: string }[];
+  jobs: { id: number; pipeline_id: number; name: string; status: string; allow_failure: boolean }[];
+  /** Keyed by "<project id>/<tag name>". */
+  tags: Map<string, FakeTag>;
+  /** Keyed by "<project id>/<tag name>". */
+  releases: Map<string, { name: string; description: string; links: { name: string; url: string }[] }>;
+  /** Keyed by "<project id>/<package>/<version>/<file>". */
+  packages: Map<string, Uint8Array>;
+  /** Keyed by "<project id>/<branch>/<path>". */
+  files: Map<string, Uint8Array>;
+  /** Appends a commit to the project's main branch. Two commits with the same tree have the same files. */
+  commit(projectId: number, sha: string, tree: string): void;
+  openMergeRequest(projectId: number, source: string, target: string, commits: string[]): number;
+  /** Merges a merge request with the given merge commit, which becomes the head of main. */
+  mergeInto(projectId: number, iid: number, sha: string, tree: string): void;
   url: string;
   token: string;
   scopes: string[];
@@ -39,14 +59,15 @@ export interface FakeGitLab {
   close(): Promise<void>;
 }
 
-async function bodyOf(req: IncomingMessage): Promise<Record<string, unknown>> {
-  let raw = '';
-  for await (const chunk of req) raw += String(chunk);
-  return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+async function bodyOf(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks);
 }
 
 export async function startFakeGitLab(): Promise<FakeGitLab> {
   let nextId = 100;
+  const history = new Map<number, { sha: string; tree: string }[]>();
   const drops: { method: string; path: RegExp }[] = [];
   const failures: { method: string; path: RegExp }[] = [];
   const take = (list: typeof drops, method: string, path: string): boolean => {
@@ -59,6 +80,29 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
   const fake: FakeGitLab = {
     mergeRequests: [],
     pipelines: [],
+    jobs: [],
+    tags: new Map(),
+    releases: new Map(),
+    packages: new Map(),
+    files: new Map(),
+    commit(projectId, sha, tree) {
+      const commits = history.get(projectId) ?? [];
+      history.set(projectId, [...commits, { sha, tree }]);
+      findProject(String(projectId))?.branches.set('main', sha);
+    },
+    openMergeRequest(projectId, source, target, commits) {
+      const iid = fake.mergeRequests.filter((m) => m.project_id === projectId).length + 1;
+      fake.mergeRequests.push({ iid, project_id: projectId, source_branch: source, target_branch: target, title: source, state: 'opened', commits });
+      return iid;
+    },
+    mergeInto(projectId, iid, sha, tree) {
+      const mr = fake.mergeRequests.find((m) => m.project_id === projectId && m.iid === iid);
+      if (!mr) throw new Error(`no merge request ${iid} in project ${projectId}`);
+      mr.state = 'merged';
+      mr.merge_commit_sha = sha;
+      for (const c of mr.commits ?? []) fake.commit(projectId, c, tree);
+      fake.commit(projectId, sha, tree);
+    },
     url: '',
     token: 'glpat-fake-token-for-tests',
     scopes: ['api'],
@@ -90,7 +134,9 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
     empty_repo: p.branches.size === 0, http_url_to_repo: `${fake.url}/${p.path_with_namespace}.git`,
   });
 
-  function route(method: string, url: URL, body: Record<string, unknown>): [number, unknown] {
+  function route(method: string, url: URL, raw: Buffer): [number, unknown] {
+    const isPackage = /\/packages\/generic\//.test(url.pathname);
+    const body = raw.length > 0 && !isPackage ? (JSON.parse(raw.toString('utf8')) as Record<string, unknown>) : {};
     const parts = url.pathname.replace(/^\/api\/v4\//, '').split('/').map(decodeURIComponent);
     const [root, ref, a, b, c] = parts;
     if (root === 'personal_access_tokens' && ref === 'self') return [200, { active: true, scopes: fake.scopes }];
@@ -139,6 +185,68 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
           return [201, { name, commit: { id: from } }];
         }
       }
+      if (a === 'repository' && b === 'compare' && method === 'GET') {
+        const commits = history.get(project.id) ?? [];
+        const from = commits.findIndex((x) => x.sha === url.searchParams.get('from'));
+        const to = commits.findIndex((x) => x.sha === url.searchParams.get('to'));
+        if (from < 0 || to < 0) return [404, {}];
+        const changed = commits[from]?.tree !== commits[to]?.tree;
+        return [200, { commits: commits.slice(from + 1, to + 1).map((x) => ({ id: x.sha })), diffs: changed ? [{ new_path: 'changed' }] : [], compare_timeout: false }];
+      }
+      if (a === 'repository' && b === 'commits' && method === 'POST') {
+        const branch = String(body.branch);
+        if (project.branches.has(branch)) return [400, { message: 'A branch with that name already exists' }];
+        const sha = String(nextId++).padStart(40, '0');
+        project.branches.set(branch, sha);
+        for (const action of body.actions as { file_path: string; content: string }[]) fake.files.set(`${project.id}/${branch}/${action.file_path}`, new Uint8Array(Buffer.from(action.content, 'base64')));
+        return [201, { id: sha }];
+      }
+      if (a === 'repository' && b === 'files' && c && parts[5] === 'raw' && method === 'GET') {
+        const found = fake.files.get(`${project.id}/${url.searchParams.get('ref') ?? ''}/${c}`);
+        return found ? [200, found] : [404, {}];
+      }
+      if (a === 'repository' && b === 'tags') {
+        if (method === 'GET' && c) {
+          const tag = fake.tags.get(`${project.id}/${c}`);
+          return tag ? [200, { name: c, message: tag.message, commit: { id: tag.sha } }] : [404, {}];
+        }
+        if (method === 'POST') {
+          const key = `${project.id}/${String(body.tag_name)}`;
+          if (fake.tags.has(key)) return [400, { message: 'Tag already exists' }];
+          fake.tags.set(key, { sha: String(body.ref), message: String(body.message ?? '') });
+          return [201, {}];
+        }
+      }
+      if (a === 'releases') {
+        if (method === 'GET' && b) {
+          const release = fake.releases.get(`${project.id}/${b}`);
+          return release ? [200, { description: release.description, assets: { links: release.links } }] : [404, {}];
+        }
+        if (method === 'POST') {
+          const key = `${project.id}/${String(body.tag_name)}`;
+          if (fake.releases.has(key)) return [409, {}];
+          fake.releases.set(key, { name: String(body.name), description: String(body.description), links: (body.assets as { links: { name: string; url: string }[] }).links });
+          return [201, {}];
+        }
+      }
+      if (a === 'packages' && b === 'generic') {
+        const key = `${project.id}/${parts.slice(4).join('/')}`;
+        if (method === 'GET') {
+          const found = fake.packages.get(key);
+          return found ? [200, found] : [404, {}];
+        }
+        if (method === 'PUT') {
+          fake.packages.set(key, new Uint8Array(raw));
+          return [201, {}];
+        }
+      }
+      if (a === 'merge_requests' && b && c === 'commits' && method === 'GET') {
+        const mr = fake.mergeRequests.find((m) => m.project_id === project.id && m.iid === Number(b));
+        return mr ? [200, (mr.commits ?? []).map((id) => ({ id }))] : [404, {}];
+      }
+      if (a === 'pipelines' && b && c === 'jobs' && method === 'GET') {
+        return [200, fake.jobs.filter((j) => j.pipeline_id === Number(b)).map(({ id, name, status, allow_failure }) => ({ id, name, status, allow_failure }))];
+      }
       if (a === 'merge_requests') {
         if (method === 'GET') {
           const found = fake.mergeRequests.filter((mr) => mr.project_id === project.id && mr.source_branch === url.searchParams.get('source_branch') && mr.target_branch === url.searchParams.get('target_branch'));
@@ -151,7 +259,7 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
         }
       }
       if (a === 'pipelines' && method === 'GET') {
-        return [200, fake.pipelines.filter((p) => p.project_id === project.id && p.sha === url.searchParams.get('sha')).reverse()];
+        return [200, fake.pipelines.filter((p) => p.project_id === project.id && p.sha === url.searchParams.get('sha')).map((p) => ({ ref: 'main', source: 'push', ...p })).reverse()];
       }
       if (a === 'protected_branches') {
         if (method === 'GET' && b) {
@@ -187,6 +295,10 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
       const [status, json] = route(method, url, body);
       if (take(drops, method, url.pathname)) {
         req.socket.destroy();
+        return;
+      }
+      if (json instanceof Uint8Array) {
+        res.writeHead(status, { 'content-type': 'application/octet-stream', connection: 'close' }).end(Buffer.from(json));
         return;
       }
       res.writeHead(status, { 'content-type': 'application/json', connection: 'close' }).end(json === null ? '' : JSON.stringify(json));
