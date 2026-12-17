@@ -151,6 +151,54 @@ afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
+it('after three failed passes, only what a person really pushed gets verified and published', async () => {
+  const ws = doc().workspace_id;
+  write(dataDir, `config/workspaces/${ws}.json`, JSON.stringify({
+    repositories: { frontend: { remote, base: 'main', checks: [[process.execPath, '-e', "process.exit(require('fs').readFileSync('src/links.js', 'utf8').includes('docs') ? 0 : 1)"]] } },
+  }));
+  run({ type: 'start' });
+  await idle();
+  approve('G1');
+  await idle();
+  run({ type: 'answer', question_id: 'Q1', answer: 'Private' });
+  await idle();
+  approve('G2');
+  await idle();
+  run({ type: 'select_architecture', selection: { backend: { organization: 'feature_based', topology: 'modular_monolith', optional_patterns: [] }, frontend: { organization: 'feature_based_spa' } } });
+  await idle();
+  approve('G3');
+  await idle();
+  approve('G4');
+  await idle();
+  expect(doc()).toMatchObject({ state: 'MANUAL_FIX_REQUIRED', passes: { used: 3, max: 3 } });
+  expect(agentCalls.filter((c) => c === 'implement')).toHaveLength(3);
+  expect(agentCalls).not.toContain('converge');
+
+  // Saying a fix was pushed does not make it so.
+  run({ type: 'capture_fix' });
+  await idle();
+  expect(doc()).toMatchObject({ state: 'MANUAL_FIX_REQUIRED', passes: { used: 3 } });
+  expect(agentCalls.filter((c) => c === 'implement')).toHaveLength(3);
+
+  // A person clones the iteration's repository, fixes the code and pushes it back.
+  const work = join(tmp, 'person');
+  git(tmp, 'clone', '-q', '--branch', 'feature-agentic/i-0001', join(dataDir, 'repositories', ws, id, 'frontend.git'), work);
+  write(work, 'src/links.js', "export const links = ['docs'];\n");
+  git(work, 'commit', '-q', '-am', 'fix: show the docs link');
+  git(work, 'push', '-q', 'origin', 'feature-agentic/i-0001');
+  const fix = git(work, 'rev-parse', 'HEAD');
+
+  run({ type: 'capture_fix' });
+  await idle();
+  expect(doc()).toMatchObject({ state: 'WAITING_GATE', gate: { id: 'G5' }, passes: { used: 3 } });
+  expect(agentCalls.filter((c) => c === 'implement')).toHaveLength(3);
+
+  approve('G5');
+  await idle();
+  expect(doc()).toMatchObject({ state: 'BLOCKED', blocker: expect.stringContaining('to be merged') });
+  expect(git(remote, 'rev-parse', 'feature-agentic/i-0001')).toBe(fix);
+}, 180_000);
+
 it('a feature goes from intake to a merged, pipeline-verified branch', async () => {
   run({ type: 'start' });
   await idle();
