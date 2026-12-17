@@ -22,7 +22,7 @@ export const GATE_AFTER: Partial<Record<PhaseName, GateId>> = {
 export interface PhaseRecord {
   status: PhaseState;
   generation: number;
-  error_class: 'infrastructure' | 'interrupted' | 'verification_failed' | null;
+  error_class: 'infrastructure' | 'interrupted' | 'verification_failed' | 'needs_person' | null;
   error: string | null;
 }
 
@@ -63,6 +63,10 @@ export interface IterationDoc {
   workspace_id: string;
   title: string;
   flow: 'feature' | 'defect_fix' | 'brownfield';
+  /** Live iterations use models and tools. Iterations stored before M3 have no mode and are simulated. */
+  mode: 'simulated' | 'live';
+  /** What the last verification found wrong, for the next implementation pass. */
+  findings?: string | null;
   requirements: string;
   state: IterationState;
   previous_state: IterationState | null;
@@ -106,6 +110,7 @@ export const CreateIterationInput = z.strictObject({
   title: text.max(200),
   flow: z.enum(['feature', 'defect_fix', 'brownfield']),
   requirements: text,
+  mode: z.enum(['simulated', 'live']).default('simulated'),
   simulation: z.strictObject({ verify_failures: z.int().nonnegative().default(0) }).default({ verify_failures: 0 }),
 });
 

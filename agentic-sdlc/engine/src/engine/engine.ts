@@ -22,6 +22,7 @@ import { resolveTransition, TransitionError } from '../state/machine.ts';
 import type { Role } from '../state/states.ts';
 import { iterationTransitions, phaseTransitions } from '../state/transitions.ts';
 import { EngineError } from './errors.ts';
+import { parsePhaseOutput, PhaseBlockedError, type PhaseRunner } from './phase-runner.ts';
 import {
   Command, CreateIterationInput, CreateWorkspaceInput, GATE_AFTER, PHASES,
   type Accepted, type Actor, type EngineEvent, type GateId, type IterationDoc, type PhaseName,
@@ -35,6 +36,8 @@ export interface EngineOptions {
   policyPath?: string;
   guidelinesDir?: string;
   gitlab?: GitLabOptions;
+  /** Does the work of live iterations. Without it only simulated iterations can run. */
+  liveRunner?: PhaseRunner;
   /** Artificial duration of each simulated phase, so a person can watch the UI move. */
   phaseDelayMs?: number;
   /** Fault-injection points for tests. */
@@ -71,6 +74,13 @@ export interface Engine {
   readonly policy: Policy;
   close(): void;
 }
+
+const NO_LIVE_RUNNER = 'live mode is not available on this service';
+
+type Produced = ReturnType<typeof parsePhaseOutput>;
+type Outcome =
+  | { path: string; sha256: string; side_effect: 'written' | 'reconciled'; output: Produced | null }
+  | { error: string; needsPerson: boolean };
 
 const ENGINE_ACTOR: Actor = { id: 'engine', role: 'engine' };
 const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
@@ -119,6 +129,8 @@ export function openEngine(options: EngineOptions): Engine {
   const listeners = new Set<(event: EngineEvent) => void>();
   let pending: EngineEvent[] = [];
   let closed = false;
+  /** Iteration id -> the controller of the phase attempt in progress. */
+  const running = new Map<string, AbortController>();
 
   const sql = {
     getIteration: db.prepare<[string], { doc: string }>('SELECT doc FROM iterations WHERE id = ?'),
@@ -148,7 +160,7 @@ export function openEngine(options: EngineOptions): Engine {
     return JSON.parse(row.doc) as IterationDoc;
   }
 
-  function emit(doc: Pick<IterationDoc, 'workspace_id' | 'revision'> & { id: string | null }, type: string, actor: Actor, data: Record<string, unknown> = {}, simulated = true): void {
+  function emit(doc: Pick<IterationDoc, 'workspace_id' | 'revision'> & { id: string | null; mode?: IterationDoc['mode'] }, type: string, actor: Actor, data: Record<string, unknown> = {}, simulated = doc.mode !== 'live'): void {
     const occurred_at = now();
     const info = sql.addEvent.run(type, occurred_at, doc.workspace_id, doc.id, actor.id, actor.role, doc.revision, simulated ? 1 : 0, JSON.stringify(data));
     pending.push({ schema_version: 1, id: Number(info.lastInsertRowid), type, occurred_at, workspace_id: doc.workspace_id, iteration_id: doc.id, actor, revision: doc.revision, simulated, data });
@@ -271,7 +283,9 @@ export function openEngine(options: EngineOptions): Engine {
         if (doc.state === 'RUNNING') return { kind: 'begin_verification' };
         if (record.status === 'FAILED' && record.error_class === 'verification_failed') return { kind: 'verification_failed' };
       }
+      if (doc.mode === 'live' && !options.liveRunner) return { kind: 'block', reason: NO_LIVE_RUNNER };
       if (record.status === 'FAILED') {
+        if (record.error_class === 'needs_person') return { kind: 'block', reason: record.error ?? `${phase} needs a person to look at it` };
         const used = sql.attempts.get(doc.id, phase, record.generation)?.n ?? 0;
         if (used >= policy.limits.max_job_attempts) return { kind: 'block', reason: `${phase} failed ${used} times: ${record.error ?? 'unknown error'}` };
       }
@@ -369,6 +383,68 @@ export function openEngine(options: EngineOptions): Engine {
     });
   }
 
+  async function simulatePhase(id: string, phase: PhaseName, generation: number, title: string): Promise<Outcome> {
+    if (options.phaseDelayMs) await new Promise((r) => setTimeout(r, options.phaseDelayMs));
+    await options.hooks?.beforeSideEffect?.(phase);
+    const path = `artifacts/${id}/${phase}.g${generation}.md`;
+    const content = `# ${phase} (simulated)\n\nIteration ${id}: ${title}\nGeneration ${generation}\n\nNo model or tool produced this file. M3 replaces simulated phases with real ones.\n`;
+    const hash = sha256(content);
+    // Reconcile before acting: an earlier attempt may have done this and died before committing.
+    let sideEffect: 'written' | 'reconciled' = 'reconciled';
+    if (!artifactUnchanged(path, hash)) {
+      const absolute = resolveInside(options.dataDir, path);
+      mkdirSync(dirname(absolute), { recursive: true });
+      await writeFileAtomic(absolute, content);
+      sideEffect = 'written';
+    }
+    await options.hooks?.afterSideEffect?.(phase);
+    return { path, sha256: hash, side_effect: sideEffect, output: null };
+  }
+
+  /** The output an earlier attempt at this generation already saved, if it is complete and untouched. */
+  function savedOutput(phase: PhaseName, path: string, sidecar: string): Produced | null {
+    const file = resolveInside(options.dataDir, sidecar);
+    if (!existsSync(file)) return null;
+    try {
+      const output = parsePhaseOutput(phase, JSON.parse(readFileSync(file, 'utf8')));
+      return artifactUnchanged(path, sha256(output.content)) ? output : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function runLivePhase(doc: IterationDoc, phase: PhaseName, generation: number, signal: AbortSignal): Promise<Outcome> {
+    const runner = options.liveRunner;
+    if (!runner) throw new PhaseBlockedError(NO_LIVE_RUNNER);
+    await options.hooks?.beforeSideEffect?.(phase);
+    const base = `artifacts/${doc.id}/${phase}.g${generation}`;
+    const path = `${base}.md`;
+    const sidecar = `${base}.result.json`;
+    let output = savedOutput(phase, path, sidecar);
+    const sideEffect = output ? 'reconciled' : 'written';
+    if (!output) {
+      const inputs: Partial<Record<PhaseName, string>> = {};
+      for (const [name, artifact] of Object.entries(doc.artifacts) as [PhaseName, { path: string; sha256: string }][]) {
+        inputs[name] = readFileSync(resolveInside(options.dataDir, artifact.path), 'utf8');
+      }
+      output = parsePhaseOutput(phase, await runner.run({ doc, phase, generation, inputs, findings: doc.findings ?? null, signal }));
+      if (closed) throw new Error('the engine closed while this phase was running');
+      const absolute = resolveInside(options.dataDir, path);
+      mkdirSync(dirname(absolute), { recursive: true });
+      await writeFileAtomic(absolute, output.content);
+      // Written last: its presence means the document above is complete.
+      await writeFileAtomic(resolveInside(options.dataDir, sidecar), JSON.stringify(output));
+    }
+    await options.hooks?.afterSideEffect?.(phase);
+    return { path, sha256: sha256(output.content), side_effect: sideEffect, output };
+  }
+
+  function verdictOf(doc: IterationDoc, phase: PhaseName, output: Produced | null): { passed: boolean; findings: string } {
+    if (phase !== 'verification') return { passed: true, findings: '' };
+    if (output?.verification) return output.verification;
+    return { passed: doc.passes.used > doc.simulation.verify_failures, findings: 'simulated verification failure' };
+  }
+
   async function runPhase(id: string, phase: PhaseName): Promise<void> {
     const jobId = randomUUID();
     const started = atomically(() => {
@@ -383,29 +459,21 @@ export function openEngine(options: EngineOptions): Engine {
       }
       sql.addJob.run(jobId, id, phase, record.generation, now());
       save(doc);
-      return { generation: record.generation, title: doc.title };
+      return { generation: record.generation, doc };
     });
     if (!started) return;
 
-    let outcome: { path: string; sha256: string; side_effect: 'written' | 'reconciled' } | { error: string };
+    const controller = new AbortController();
+    running.set(id, controller);
+    let outcome: Outcome;
     try {
-      if (options.phaseDelayMs) await new Promise((r) => setTimeout(r, options.phaseDelayMs));
-      await options.hooks?.beforeSideEffect?.(phase);
-      const path = `artifacts/${id}/${phase}.g${started.generation}.md`;
-      const content = `# ${phase} (simulated)\n\nIteration ${id}: ${started.title}\nGeneration ${started.generation}\n\nNo model or tool produced this file. M3 replaces simulated phases with real ones.\n`;
-      const hash = sha256(content);
-      // Reconcile before acting: an earlier attempt may have done this and died before committing.
-      let sideEffect: 'written' | 'reconciled' = 'reconciled';
-      if (!artifactUnchanged(path, hash)) {
-        const absolute = resolveInside(options.dataDir, path);
-        mkdirSync(dirname(absolute), { recursive: true });
-        await writeFileAtomic(absolute, content);
-        sideEffect = 'written';
-      }
-      await options.hooks?.afterSideEffect?.(phase);
-      outcome = { path, sha256: hash, side_effect: sideEffect };
+      outcome = started.doc.mode === 'live'
+        ? await runLivePhase(started.doc, phase, started.generation, controller.signal)
+        : await simulatePhase(id, phase, started.generation, started.doc.title);
     } catch (e) {
-      outcome = { error: e instanceof Error ? e.message : String(e) };
+      outcome = { error: e instanceof Error ? e.message : String(e), needsPerson: e instanceof PhaseBlockedError };
+    } finally {
+      running.delete(id);
     }
     if (closed) return;
 
@@ -416,22 +484,29 @@ export function openEngine(options: EngineOptions): Engine {
       const record = doc.phases[phase];
       const attempt = sql.attempts.get(id, phase, record.generation)?.n ?? 0;
       if ('error' in outcome) {
-        record.error_class = 'infrastructure';
+        record.error_class = outcome.needsPerson ? 'needs_person' : 'infrastructure';
         record.error = outcome.error;
-        movePhase(doc, phase, 'fail', [], { attempt, error_class: 'infrastructure' });
+        movePhase(doc, phase, 'fail', [], { attempt, error_class: record.error_class });
         sql.endJob.run('failed', outcome.error, now(), jobId);
-      } else if (phase === 'verification' && doc.passes.used <= doc.simulation.verify_failures) {
+        save(doc);
+        return;
+      }
+      const verdict = verdictOf(doc, phase, outcome.output);
+      if (!verdict.passed) {
         record.error_class = 'verification_failed';
-        record.error = 'simulated verification failure';
+        record.error = verdict.findings;
+        doc.findings = verdict.findings;
         movePhase(doc, phase, 'fail', [], { attempt, error_class: 'verification_failed' });
-        sql.endJob.run('succeeded', null, now(), jobId);
       } else {
         record.error_class = null;
         record.error = null;
+        if (phase === 'verification') doc.findings = null;
+        if (phase === 'specify' && outcome.output?.questions) doc.questions = { items: outcome.output.questions.map((q) => ({ ...q, answer: null })) };
+        if (phase === 'architecture_assess' && outcome.output?.recommendation) doc.architecture = { recommendation: outcome.output.recommendation, selection: null };
         doc.artifacts[phase] = { path: outcome.path, sha256: outcome.sha256 };
         movePhase(doc, phase, 'succeed', ['outputs_validated'], { attempt, side_effect: outcome.side_effect });
-        sql.endJob.run('succeeded', null, now(), jobId);
       }
+      sql.endJob.run('succeeded', null, now(), jobId);
       save(doc);
     });
   }
@@ -469,7 +544,10 @@ export function openEngine(options: EngineOptions): Engine {
         // A person looked at it and chose to continue: failed phases get a fresh set of attempts.
         for (const phase of PHASES) {
           const record = doc.phases[phase];
-          if (record.status === 'FAILED' && record.error_class !== 'verification_failed') record.generation += 1;
+          if (record.status === 'FAILED' && record.error_class !== 'verification_failed') {
+            record.generation += 1;
+            record.error_class = null;
+          }
         }
         break;
       }
@@ -615,6 +693,7 @@ export function openEngine(options: EngineOptions): Engine {
       requireRole(actor, 'provision');
       const parsed = CreateIterationInput.safeParse(input);
       if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      if (parsed.data.mode === 'live' && !options.liveRunner) throw new EngineError('invalid', NO_LIVE_RUNNER);
       return once(meta.idempotency_key, ['createIteration', actor, parsed.data], () => {
         if (!sql.getWorkspace.get(parsed.data.workspace_id)) throw new EngineError('not_found', `workspace ${parsed.data.workspace_id} does not exist`);
         const at = now();
@@ -643,13 +722,15 @@ export function openEngine(options: EngineOptions): Engine {
       const envelope = MutationEnvelope.safeParse(meta);
       if (!envelope.success) throw new EngineError('invalid', envelope.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
       const { idempotency_key, expected_revision } = envelope.data;
-      return once(idempotency_key, ['execute', actor, iterationId, parsed.data, expected_revision], () => {
+      const accepted = once(idempotency_key, ['execute', actor, iterationId, parsed.data, expected_revision], () => {
         const doc = load(iterationId);
         if (doc.revision !== expected_revision) throw new EngineError('conflict', `this iteration has changed since you loaded it (expected revision ${expected_revision}, now ${doc.revision})`);
         apply(actor, doc, parsed.data);
         save(doc);
         return { job_id: randomUUID(), iteration_id: doc.id, revision: doc.revision };
       });
+      if (parsed.data.type === 'cancel') running.get(iterationId)?.abort();
+      return accepted;
     },
 
     getIteration: load,
@@ -688,6 +769,7 @@ export function openEngine(options: EngineOptions): Engine {
     },
     close() {
       closed = true;
+      for (const controller of running.values()) controller.abort();
       listeners.clear();
       db.close();
     },

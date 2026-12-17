@@ -1,5 +1,6 @@
 export { openEngine, type Engine, type EngineOptions } from './engine/engine.ts';
 export { EngineError, type EngineErrorCode } from './engine/errors.ts';
+export { PhaseBlockedError, type PhaseContext, type PhaseOutput, type PhaseRunner } from './engine/phase-runner.ts';
 export * from './engine/types.ts';
 export type { Policy } from './policy/policy.ts';
 export type { GitLabOptions, Repositories, WorkspaceGitLab } from './gitlab/service.ts';

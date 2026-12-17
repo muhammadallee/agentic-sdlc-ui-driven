@@ -1,0 +1,249 @@
+/** How the engine drives a live iteration. The phase runner is scripted here; the real one has its own tests. */
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { simulatedRecommendation } from '../src/architecture/catalogue.ts';
+import {
+  openEngine, PhaseBlockedError,
+  type Actor, type Command, type Engine, type EngineOptions, type PhaseContext, type PhaseName, type PhaseOutput,
+} from '../src/index.ts';
+
+const owner: Actor = { id: 'ali', role: 'owner' };
+
+let dataDir: string;
+let engine: Engine;
+let id: string;
+let calls: PhaseContext[];
+let script: Partial<Record<PhaseName, (ctx: PhaseContext) => PhaseOutput | Promise<PhaseOutput>>>;
+
+function defaultOutput(ctx: PhaseContext): PhaseOutput {
+  const content = `# ${ctx.phase} by the runner, generation ${ctx.generation}\n`;
+  if (ctx.phase === 'specify') return { content, questions: [] };
+  if (ctx.phase === 'architecture_assess') return { content, recommendation: { ...simulatedRecommendation('rev'), simulated: false } };
+  if (ctx.phase === 'verification') return { content, verification: { passed: true, findings: '' } };
+  return { content };
+}
+const liveRunner = {
+  run: async (ctx: PhaseContext): Promise<PhaseOutput> => {
+    calls.push(ctx);
+    return (script[ctx.phase] ?? defaultOutput)(ctx);
+  },
+};
+
+function open(options: Partial<EngineOptions> = {}): void {
+  engine = openEngine({ dataDir, liveRunner, ...options });
+}
+function create(mode?: 'live' | 'simulated'): string {
+  const ws = engine.createWorkspace(owner, { name: 'Payments' }, { idempotency_key: randomUUID() });
+  return engine.createIteration(owner, { workspace_id: ws.id, title: 'Bookmarks', flow: 'feature', requirements: 'Save and list bookmarks.', ...(mode ? { mode } : {}) }, { idempotency_key: randomUUID() }).iteration_id;
+}
+function run(command: Command) {
+  return engine.execute(owner, id, command, { idempotency_key: randomUUID(), expected_revision: engine.getIteration(id).revision });
+}
+const approve = (gate: 'G1' | 'G2' | 'G3' | 'G4' | 'G5') => run({ type: 'decide_gate', gate_id: gate, decision: { action: 'APPROVE' } });
+const idle = () => engine.runUntilIdle();
+const doc = () => engine.getIteration(id);
+const called = (phase: PhaseName) => calls.filter((c) => c.phase === phase);
+const select = () => run({ type: 'select_architecture', selection: { backend: { organization: 'feature_based', topology: 'modular_monolith', optional_patterns: [] }, frontend: { organization: 'feature_based_spa' } } });
+
+async function toG1() {
+  run({ type: 'start' });
+  await idle();
+}
+async function toG4() {
+  await toG1();
+  approve('G1'); await idle();
+  approve('G2'); await idle();
+  select(); await idle();
+  approve('G3'); await idle();
+}
+
+beforeEach(() => {
+  dataDir = mkdtempSync(join(tmpdir(), 'agentic-live-'));
+  calls = [];
+  script = {};
+  open();
+  id = create('live');
+});
+afterEach(() => {
+  engine.close();
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+describe('choosing the runner', () => {
+  it('an iteration is simulated unless live is asked for, and a simulated one never calls the runner', async () => {
+    id = create();
+    expect(doc().mode).toBe('simulated');
+    await toG1();
+    expect(calls).toEqual([]);
+  });
+  it('a live iteration cannot be created when no runner is configured', () => {
+    engine.close();
+    engine = openEngine({ dataDir });
+    expect(() => create('live')).toThrow(/live mode is not available/);
+  });
+  it('a live iteration found by an engine without a runner is blocked rather than simulated', async () => {
+    run({ type: 'start' });
+    engine.close();
+    engine = openEngine({ dataDir });
+    await idle();
+    expect(doc()).toMatchObject({ state: 'BLOCKED', blocker: expect.stringContaining('live mode is not available') });
+    expect(doc().artifacts).toEqual({});
+  });
+});
+
+describe('what the runner is given and what is kept', () => {
+  it("the runner's document is the artifact the gate is opened on", async () => {
+    await toG1();
+    const artifact = doc().artifacts.requirements;
+    expect(readFileSync(join(dataDir, artifact?.path ?? ''), 'utf8')).toBe('# requirements by the runner, generation 1\n');
+    expect(doc().gate?.artifact_hashes[artifact?.path ?? '']).toBe(artifact?.sha256);
+  });
+  it('later phases receive the current upstream documents', async () => {
+    await toG1();
+    approve('G1'); await idle();
+    expect(called('specify')[0]?.inputs.requirements).toBe('# requirements by the runner, generation 1\n');
+  });
+  it('a Fix instruction reaches the phase that has to carry it out', async () => {
+    await toG1();
+    run({ type: 'decide_gate', gate_id: 'G1', decision: { action: 'FIX', target_phase: 'requirements', comment: 'Bookmarks must be private.' } });
+    await idle();
+    const second = called('requirements')[1];
+    expect(second?.generation).toBe(2);
+    expect(second?.doc.overrides?.at(-1)?.comment).toBe('Bookmarks must be private.');
+  });
+  it('events from a live iteration are not marked as simulated', async () => {
+    await toG1();
+    const events = engine.events(0).filter((e) => e.iteration_id === id);
+    expect(events.length).toBeGreaterThan(3);
+    expect(events.filter((e) => e.simulated)).toEqual([]);
+  });
+});
+
+describe('questions and recommendations', () => {
+  it('the person is asked the questions the specify phase raised', async () => {
+    script.specify = () => ({ content: 'spec', questions: [{ id: 'Q1', question: 'Private or shared?', context: 'Not stated.', options: ['Private', 'Shared'], recommended: 'Private' }] });
+    await toG1();
+    approve('G1'); await idle();
+    expect(doc()).toMatchObject({ state: 'WAITING_CLARIFICATION', waiting_for: 'questions' });
+    expect(doc().questions?.items).toEqual([{ id: 'Q1', question: 'Private or shared?', context: 'Not stated.', options: ['Private', 'Shared'], recommended: 'Private', answer: null }]);
+    run({ type: 'answer', question_id: 'Q1', answer: 'Shared' });
+    await idle();
+    expect(called('clarify_apply')[0]?.doc.questions?.items[0]?.answer?.text).toBe('Shared');
+  });
+  it('no questions means nobody is asked anything', async () => {
+    await toG1();
+    approve('G1'); await idle();
+    expect(doc()).toMatchObject({ state: 'WAITING_GATE', gate: { id: 'G2' } });
+  });
+  it('the architecture choice offered is the one the runner recommended', async () => {
+    script.architecture_assess = () => {
+      const rec = simulatedRecommendation('rev');
+      return { content: 'assessment', recommendation: { ...rec, simulated: false, backend: { ...rec.backend, rationale: 'Few workflows, one team.' } } };
+    };
+    await toG1();
+    approve('G1'); await idle();
+    approve('G2'); await idle();
+    expect(doc()).toMatchObject({ waiting_for: 'architecture_selection', architecture: { recommendation: { simulated: false, backend: { rationale: 'Few workflows, one team.' } } } });
+  });
+  it('an assessment without a recommendation is a failed attempt, never a made-up recommendation', async () => {
+    script.architecture_assess = () => ({ content: 'assessment' });
+    await toG1();
+    approve('G1'); await idle();
+    approve('G2'); await idle();
+    expect(doc().state).toBe('BLOCKED');
+    expect(doc().architecture).toBeNull();
+  });
+});
+
+describe('verification', () => {
+  it('a failed verification starts another counted pass, and that pass is told what failed', async () => {
+    script.verification = (ctx) => ctx.generation === 1
+      ? { content: 'report 1', verification: { passed: false, findings: 'BookmarkServiceTest.savesDuplicate fails' } }
+      : { content: 'report 2', verification: { passed: true, findings: '' } };
+    await toG4();
+    approve('G4'); await idle();
+    expect(doc()).toMatchObject({ state: 'WAITING_GATE', gate: { id: 'G5' }, passes: { used: 2 } });
+    expect(called('implementation').map((c) => c.findings)).toEqual([null, 'BookmarkServiceTest.savesDuplicate fails']);
+  });
+  it('a verification phase that reports no verdict is a failed attempt, not a pass', async () => {
+    script.verification = () => ({ content: 'looks fine to me' });
+    await toG4();
+    approve('G4'); await idle();
+    expect(doc().state).toBe('BLOCKED');
+    expect(doc().gate).toBeNull();
+  });
+});
+
+describe('failures', () => {
+  it('a problem only a person can solve blocks at once, without retrying', async () => {
+    script.requirements = () => {
+      throw new PhaseBlockedError('The agent reached its spending limit of $2.');
+    };
+    await toG1();
+    expect(doc()).toMatchObject({ state: 'BLOCKED', blocker: expect.stringContaining('spending limit') });
+    expect(called('requirements')).toHaveLength(1);
+  });
+  it('after a person unblocks it, the phase runs again', async () => {
+    script.requirements = () => {
+      throw new PhaseBlockedError('The agent reached its spending limit of $2.');
+    };
+    await toG1();
+    script = {};
+    run({ type: 'unblock' });
+    await idle();
+    expect(doc()).toMatchObject({ state: 'WAITING_GATE', gate: { id: 'G1' } });
+  });
+  it('an ordinary error is retried only up to the attempt limit', async () => {
+    script.requirements = () => {
+      throw new Error('connection reset');
+    };
+    await toG1();
+    expect(doc().state).toBe('BLOCKED');
+    expect(called('requirements')).toHaveLength(engine.policy.limits.max_job_attempts);
+  });
+  it('output that was saved before the engine failed is reused, so the model is not paid twice', async () => {
+    engine.close();
+    let failures = 0;
+    open({ hooks: { afterSideEffect: () => {
+      if (failures++ === 0) throw new Error('died before the commit');
+    } } });
+    await toG1();
+    expect(doc()).toMatchObject({ state: 'WAITING_GATE', gate: { id: 'G1' } });
+    expect(called('requirements')).toHaveLength(1);
+  });
+});
+
+describe('stopping', () => {
+  it('canceling the iteration aborts the run in progress', async () => {
+    let aborted = false;
+    script.requirements = (ctx) => new Promise((_, reject) => {
+      ctx.signal.addEventListener('abort', () => {
+        aborted = true;
+        reject(new Error('aborted'));
+      });
+    });
+    run({ type: 'start' });
+    const running = idle();
+    await new Promise((r) => setTimeout(r, 100));
+    run({ type: 'cancel' });
+    await running;
+    expect(aborted).toBe(true);
+    expect(doc().state).toBe('CANCELED');
+  });
+  it('pausing lets the run in progress finish and keeps its output', async () => {
+    let release: () => void = () => undefined;
+    script.requirements = (ctx) => new Promise((resolve) => {
+      release = () => resolve(defaultOutput(ctx));
+    });
+    run({ type: 'start' });
+    const running = idle();
+    await new Promise((r) => setTimeout(r, 100));
+    run({ type: 'pause' });
+    release();
+    await running;
+    expect(doc()).toMatchObject({ state: 'PAUSED', phases: { requirements: { status: 'SUCCEEDED' } } });
+  });
+});
