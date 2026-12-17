@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import type { Workspace } from '../types.ts';
 import { Modal } from './Modal.tsx';
@@ -10,6 +10,11 @@ const flows = [
   { id: 'brownfield', label: 'Brownfield', hint: 'Recorded as brownfield. Discovery of an existing codebase arrives in M6.' },
 ];
 
+const modes = [
+  { id: 'simulated', label: 'Simulated', hint: 'Walk through the gates with placeholder documents. Nothing is called and nothing costs anything.' },
+  { id: 'live', label: 'Live', hint: 'Claude writes the documents and the code, in the repositories configured for this workspace. This costs money.' },
+] as const;
+
 export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspaces: Workspace[]; onCreated: (iterationId: string) => void; onClose: () => void }) {
   const [step, setStep] = useState(0);
   const [workspaceId, setWorkspaceId] = useState(workspaces[0]?.id ?? '');
@@ -20,7 +25,16 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
   const [requirements, setRequirements] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [liveAvailable, setLiveAvailable] = useState(false);
+  const [mode, setMode] = useState<'simulated' | 'live'>('simulated');
   const creating = workspaceId === '';
+
+  useEffect(() => {
+    let current = true;
+    // If this cannot be read, the choice is simply not offered.
+    api.capabilities().then((c) => { if (current) setLiveAvailable(c.live); }, () => undefined);
+    return () => { current = false; };
+  }, []);
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -50,7 +64,7 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
         // If the next call fails, a retry must not create a second workspace.
         setWorkspaceId(id);
       }
-      onCreated((await api.createIteration({ workspace_id: id, title: title.trim(), flow, requirements: requirements.trim() })).iteration_id);
+      onCreated((await api.createIteration({ workspace_id: id, title: title.trim(), flow, requirements: requirements.trim(), ...(mode === 'live' ? { mode } : {}) })).iteration_id);
     });
   }
 
@@ -119,6 +133,20 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
             Or load them from a text or Markdown file
             <input type="file" accept=".md,.txt,text/plain,text/markdown" className="font-body text-body-sm" onChange={(e) => void upload(e.target.files?.[0])} />
           </label>
+          {liveAvailable && (
+            <fieldset className="flex flex-col gap-sm">
+              <legend className="font-label text-label text-foreground mb-xs">How it runs</legend>
+              {modes.map((m) => (
+                <label key={m.id} className={`flex items-start gap-sm rounded-md p-md cursor-pointer border ${mode === m.id ? 'bg-primary-muted border-primary' : 'bg-surface-sunken border-border hover:border-border-strong'}`}>
+                  <input type="radio" name="mode" className="mt-xs" checked={mode === m.id} onChange={() => setMode(m.id)} />
+                  <span className="flex flex-col">
+                    <span className="font-label text-label text-foreground">{m.label}</span>
+                    <span className="font-body text-body-sm text-foreground-muted">{m.hint}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
         </>
       )}
       {error && <p role="alert" className="font-label text-label text-on-danger-muted">{error}</p>}

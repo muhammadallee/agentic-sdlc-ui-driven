@@ -156,7 +156,7 @@ function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => 
 
   return (
     <div className="min-h-screen flex flex-col">
-      <TopBar actor={actor} view={view} onView={changeView} connected={connected} />
+      <TopBar actor={actor} view={view} onView={changeView} connected={connected} simulated={iteration?.mode !== 'live'} />
       <div className="flex-1 flex flex-col md:flex-row">
         <WorkQueueSidebar iterations={data.iterations} selectedId={view === 'home' ? null : (iteration?.id ?? null)} onSelect={open} onNew={() => setDialog({ kind: 'new' })} canCreate={canCreate} />
         <main className="flex-1 min-w-0">

@@ -7,7 +7,7 @@ const items: { id: View; label: string; icon: string }[] = [
   { id: 'details', label: 'Details', icon: 'dashboard' },
 ];
 
-export function TopBar({ actor, view, onView, connected }: { actor: Actor; view: View; onView: (v: View) => void; connected: boolean }) {
+export function TopBar({ actor, view, onView, connected, simulated }: { actor: Actor; view: View; onView: (v: View) => void; connected: boolean; simulated: boolean }) {
   return (
     <header className="sticky top-0 z-30 min-h-14 bg-surface border-b border-border px-lg flex flex-wrap items-center justify-between gap-lg">
       <div className="flex flex-wrap items-center gap-md min-w-0">
@@ -28,7 +28,7 @@ export function TopBar({ actor, view, onView, connected }: { actor: Actor; view:
         </nav>
       </div>
       <div className="flex items-center gap-sm shrink-0">
-        <span className="bg-warning-muted text-on-warning-muted font-label text-label px-sm py-xs rounded-full" title="Phases are simulated in this milestone. No model, GitLab or Oracle calls are made.">Simulated</span>
+        {simulated && <span className="bg-warning-muted text-on-warning-muted font-label text-label px-sm py-xs rounded-full" title="Phases of this iteration are simulated. No model is called and no code is written.">Simulated</span>}
         <span role="status" className="font-label text-label text-foreground-muted">{connected ? 'Live' : 'Disconnected, retrying'}</span>
         <span className="inline-flex items-center justify-center h-7 px-sm rounded-full bg-surface-sunken border border-border-strong font-label text-label text-foreground font-semibold" title={actor.role}>{actor.id}</span>
       </div>

@@ -2,6 +2,7 @@ import { api } from '../api.ts';
 import type { EngineEvent, Iteration, PhaseName, PhaseStatus, Policy, Role } from '../types.ts';
 import { ArchitectureSelection } from './ArchitectureSelection.tsx';
 import { ArtifactExplorer } from './ArtifactExplorer.tsx';
+import { ManualFixPanel } from './ManualFixPanel.tsx';
 import { ReapprovalPanel } from './ReapprovalPanel.tsx';
 import { OracleReadinessPanel } from './OracleReadinessPanel.tsx';
 import { StatusPill } from './StatusPill.tsx';
@@ -74,10 +75,7 @@ function NeedsYou({ iteration, onReviewGate, onAnswerQuestion }: Pick<Props, 'it
     );
   }
   if (iteration.state === 'BLOCKED') {
-    return <div role="status" className="bg-danger-muted text-on-danger-muted rounded-lg p-lg font-body text-body">Blocked: {iteration.blocker}</div>;
-  }
-  if (iteration.state === 'MANUAL_FIX_REQUIRED') {
-    return <div role="status" className="bg-accent-muted text-on-accent-muted rounded-lg p-lg font-body text-body">Verification failed on all {iteration.passes.max} passes. A person needs to fix this. Capturing a manual fix from the UI arrives in M3.</div>;
+    return <div role="status" className="bg-danger-muted text-on-danger-muted rounded-lg p-lg font-body text-body whitespace-pre-wrap break-words">Blocked: {iteration.blocker}</div>;
   }
   return null;
 }
@@ -161,6 +159,7 @@ export function IterationView(props: Props) {
           <div className="flex items-center gap-sm">
             <span className="font-mono text-mono text-foreground-muted">{iteration.id}</span>
             <StatusPill state={iteration.state} />
+            {iteration.mode === 'live' && <span className="font-label text-label text-on-primary-muted bg-primary-muted rounded-full px-sm py-xs">Live run</span>}
             {iteration.state === 'PAUSED' && iteration.previous_state && <span className="font-label text-label text-foreground-muted">was {iteration.previous_state.replaceAll('_', ' ')}</span>}
           </div>
           <h1 className="font-h1 text-h1 text-foreground mt-xs">{iteration.title}</h1>
@@ -169,6 +168,7 @@ export function IterationView(props: Props) {
       </div>
 
       <NeedsYou {...props} />
+      {iteration.state === 'MANUAL_FIX_REQUIRED' && <ManualFixPanel iteration={iteration} role={role} act={act} />}
       {iteration.state === 'REAPPROVAL_REQUIRED' && <ReapprovalPanel iteration={iteration} policy={policy} role={role} act={act} />}
 
       {iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'architecture_selection' && iteration.architecture && (

@@ -54,6 +54,8 @@ export interface Iteration {
   waiting_for: 'questions' | 'architecture_selection' | null;
   phases: Record<PhaseName, { status: PhaseStatus; generation: number; error: string | null }>;
   passes: { used: number; max: number };
+  mode?: 'simulated' | 'live';
+  findings?: string | null;
   gate: { id: GateId; opened_at: string; artifact_hashes: Record<string, string> } | null;
   gates: Partial<Record<GateId, { status: 'APPROVED' | 'SKIPPED'; actor_id: string; timestamp: string; comment: string | null }>>;
   questions: { items: Question[] } | null;
