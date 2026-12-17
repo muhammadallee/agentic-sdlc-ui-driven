@@ -11,7 +11,7 @@ import { TopBar, type View } from './components/TopBar.tsx';
 import { WorkQueueSidebar } from './components/WorkQueueSidebar.tsx';
 import { button, card, sunken } from './components/ui.ts';
 import { useLiveData, type LiveData } from './useLiveData.ts';
-import type { Actor } from './types.ts';
+import type { Actor, GateId } from './types.ts';
 
 type SessionState =
   | { kind: 'loading' }
@@ -103,7 +103,12 @@ function Home({ data, onOpen, onNew, canCreate }: { data: LiveData; onOpen: (id:
   );
 }
 
-type DialogState = { kind: 'gate' } | { kind: 'question'; id: string } | { kind: 'new' } | null;
+// A dialog is bound to the iteration (and gate) it was opened for. What is on screen behind it may change.
+type DialogState =
+  | { kind: 'gate'; iterationId: string; gateId: GateId }
+  | { kind: 'question'; iterationId: string; id: string }
+  | { kind: 'new' }
+  | null;
 
 function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => void }) {
   const { data, events, connected, failure, refresh } = useLiveData(onSessionLost);
@@ -118,8 +123,9 @@ function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => 
       () => { setDialog(null); void refresh(); },
       (e: unknown) => {
         if (e instanceof ApiError && e.status === 401) return onSessionLost();
+        // Close the dialog so the explanation is not hidden behind it.
+        if (e instanceof ApiError) setDialog(null);
         if (e instanceof ApiError && e.status === 409) {
-          setDialog(null);
           setNotice(`Nothing was changed: ${e.message}. The latest version is shown below. Review it and try again.`);
         } else {
           setNotice(e instanceof Error ? e.message : String(e));
@@ -138,11 +144,17 @@ function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => 
     setDialog(null);
     if (view === 'home') setView('live-flow');
   };
-  const question = dialog?.kind === 'question' ? iteration?.questions?.items.find((q) => q.id === dialog.id) : undefined;
+  const dialogIteration = dialog && dialog.kind !== 'new' ? data.iterations.find((i) => i.id === dialog.iterationId) : undefined;
+  const question = dialog?.kind === 'question' ? dialogIteration?.questions?.items.find((q) => q.id === dialog.id) : undefined;
+  const changeView = (next: View) => {
+    // Once an iteration is on screen it stays there, even if a newer one arrives.
+    if (next !== 'home' && iteration) setSelectedId(iteration.id);
+    setView(next);
+  };
 
   return (
     <div className="min-h-screen flex flex-col">
-      <TopBar actor={actor} view={view} onView={setView} connected={connected} />
+      <TopBar actor={actor} view={view} onView={changeView} connected={connected} />
       <div className="flex-1 flex flex-col md:flex-row">
         <WorkQueueSidebar iterations={data.iterations} selectedId={view === 'home' ? null : (iteration?.id ?? null)} onSelect={open} onNew={() => setDialog({ kind: 'new' })} canCreate={canCreate} />
         <main className="flex-1 min-w-0">
@@ -158,7 +170,8 @@ function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => 
             <>
               <PhaseTimeline iteration={iteration} />
               <IterationView key={iteration.id} view={view} iteration={iteration} events={events} role={actor.role} act={act}
-                onReviewGate={() => setDialog({ kind: 'gate' })} onAnswerQuestion={(id) => setDialog({ kind: 'question', id })} />
+                onReviewGate={() => { if (iteration.gate) setDialog({ kind: 'gate', iterationId: iteration.id, gateId: iteration.gate.id }); }}
+                onAnswerQuestion={(id) => setDialog({ kind: 'question', iterationId: iteration.id, id })} />
             </>
           )}
         </main>
@@ -167,14 +180,14 @@ function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => 
         <NewIterationWizard workspaces={data.workspaces} onClose={() => setDialog(null)}
           onCreated={(id) => { setSelectedId(id); setView('live-flow'); setDialog(null); void refresh(); }} />
       )}
-      {dialog?.kind === 'gate' && iteration?.gate && (
-        <GateDialog iteration={iteration} policy={data.policy} role={actor.role} onClose={() => setDialog(null)}
-          onDecide={(decision, revision) => { const gateId = iteration.gate?.id ?? ''; act(() => api.decide(iteration.id, gateId, decision, revision)); }} />
+      {dialog?.kind === 'gate' && dialogIteration && (
+        <GateDialog iteration={dialogIteration} policy={data.policy} role={actor.role} onClose={() => setDialog(null)}
+          onDecide={(decision, revision) => act(() => api.decide(dialog.iterationId, dialog.gateId, decision, revision))} />
       )}
-      {question && iteration && (
-        <ClarifyDialog key={question.id} iteration={iteration} question={question} role={actor.role} onClose={() => setDialog(null)}
-          onAnswer={(answer, revision) => act(() => api.answer(iteration.id, question.id, answer, revision))}
-          onDefer={(reason, revision) => act(() => api.defer(iteration.id, question.id, reason, revision))} />
+      {question && dialogIteration && (
+        <ClarifyDialog key={question.id} iteration={dialogIteration} question={question} role={actor.role} onClose={() => setDialog(null)}
+          onAnswer={(answer, revision) => act(() => api.answer(dialogIteration.id, question.id, answer, revision))}
+          onDefer={(reason, revision) => act(() => api.defer(dialogIteration.id, question.id, reason, revision))} />
       )}
     </div>
   );

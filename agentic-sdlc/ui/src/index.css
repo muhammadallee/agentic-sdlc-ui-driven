@@ -4,7 +4,7 @@
 @import "@fontsource/plus-jakarta-sans/700.css";
 @import "@fontsource/jetbrains-mono/400.css";
 @import "@fontsource/jetbrains-mono/500.css";
-@import "material-symbols/outlined.css";
+@import "material-symbols/outlined.css" layer(base);
 @import "tailwindcss";
 
 @theme {

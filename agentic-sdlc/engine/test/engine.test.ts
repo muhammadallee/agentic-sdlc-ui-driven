@@ -277,6 +277,14 @@ describe('budgets', () => {
     await toG(5);
     expect(engine.getIteration(id)).toMatchObject({ state: 'MANUAL_FIX_REQUIRED', passes: { used: 3, max: 3 } });
   });
+  it('refuses a Fix that would need a fourth pass, instead of accepting it and blocking forever', async () => {
+    id = create({ verify_failures: 2 });
+    await toG(5);
+    expect(engine.getIteration(id)).toMatchObject({ gate: { id: 'G5' }, passes: { used: 3, max: 3 } });
+    const before = engine.getIteration(id);
+    expect(errorOf(() => run({ type: 'decide_gate', gate_id: 'G5', decision: { action: 'FIX', comment: 'one more try', target_phase: 'implementation' } }))).toMatchObject({ code: 'policy', message: expect.stringContaining('implementation passes') });
+    expect(engine.getIteration(id)).toEqual(before);
+  });
   it('infrastructure failures retry without spending a pass', async () => {
     let failures = 2;
     engine.close();

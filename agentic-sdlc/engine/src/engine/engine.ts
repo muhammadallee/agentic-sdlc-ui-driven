@@ -451,6 +451,8 @@ export function openEngine(options: EngineOptions): Engine {
         break;
       case 'FIX': {
         if (!rules.fix_targets.includes(decision.target_phase)) throw new EngineError('invalid', `${decision.target_phase} is not a valid Fix target for ${gateId}; choose one of ${rules.fix_targets.join(', ')}`);
+        const rerunsImplementation = PHASES.indexOf(decision.target_phase as PhaseName) <= PHASES.indexOf('implementation');
+        if (rerunsImplementation && doc.passes.used >= doc.passes.max) throw new EngineError('policy', `All ${doc.passes.max} implementation passes have been used, and this Fix would need another. Approve what is here or cancel the iteration.`);
         move(doc, 'gate_fix', actor, [...verified, 'comment_present', 'target_phase_valid'], { gate_id: gateId, target_phase: decision.target_phase, comment: decision.comment });
         doc.fix = { gate: gateId, target_phase: decision.target_phase as PhaseName, comment: decision.comment };
         break;

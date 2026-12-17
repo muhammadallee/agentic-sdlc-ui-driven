@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": "./src/server.ts",
+  "exports": {
+    ".": "./src/server.ts",
+    "./auth": "./src/auth.ts"
+  },
   "scripts": {
     "test": "vitest run",
     "lint": "eslint .",

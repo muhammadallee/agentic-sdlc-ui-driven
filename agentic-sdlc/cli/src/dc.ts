@@ -1,0 +1,177 @@
+#!/usr/bin/env node
+/**
+ * `dc`: a thin client for a running Mission Control. It has no rules of its own; every
+ * command goes through the same API as the UI.
+ *
+ * Exit codes: 0 ok, 10 awaiting a human decision, 20 blocked, 1 failure, 2 invalid input.
+ */
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const USAGE = `usage: dc <command> [options]
+
+  status [iteration]                         show all iterations, or one
+  new-workspace <name>
+  new-iteration --workspace <id> --title <t> (--requirements <text> | --requirements-file <path>) [--flow feature]
+  start|pause|resume|cancel|unblock <iteration>
+  answer <iteration> <question> --text <answer>
+  defer <iteration> <question> --reason <text>
+  select <iteration> --file <selection.json>
+  gate <iteration> <G1..G5> approve [--comment <text>]
+  gate <iteration> <G1..G5> fix --comment <text> --target <phase>
+  gate <iteration> <G1..G5> skip --rationale <text> --risk <text> --control <text>
+
+options: --json  --revision <n>  --data-dir <path>`;
+
+const EXIT = { ok: 0, failure: 1, invalid: 2, awaiting: 10, blocked: 20 } as const;
+
+class Exit extends Error {
+  readonly code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+const usage = (message = USAGE) => new Exit(EXIT.invalid, message);
+
+function parse() {
+  try {
+    return parseArgs({
+      allowPositionals: true,
+      options: {
+        json: { type: 'boolean', default: false },
+        revision: { type: 'string' },
+        'data-dir': { type: 'string', default: fileURLToPath(new URL('../../runtime/mission-control', import.meta.url)) },
+        workspace: { type: 'string' }, title: { type: 'string' }, flow: { type: 'string', default: 'feature' },
+        requirements: { type: 'string' }, 'requirements-file': { type: 'string' },
+        text: { type: 'string' }, reason: { type: 'string' }, file: { type: 'string' },
+        comment: { type: 'string' }, target: { type: 'string' },
+        rationale: { type: 'string' }, risk: { type: 'string' }, control: { type: 'string' },
+      },
+    });
+  } catch (e) {
+    throw usage(`${(e as Error).message}\n\n${USAGE}`);
+  }
+}
+
+interface Iteration {
+  id: string;
+  title: string;
+  state: string;
+  revision: number;
+  blocker: string | null;
+  gate: { id: string } | null;
+  waiting_for: string | null;
+}
+
+function exitFor(state: string): number {
+  if (state === 'BLOCKED') return EXIT.blocked;
+  if (['WAITING_GATE', 'WAITING_CLARIFICATION', 'REAPPROVAL_REQUIRED', 'MANUAL_FIX_REQUIRED'].includes(state)) return EXIT.awaiting;
+  return EXIT.ok;
+}
+function describe(it: Iteration): string {
+  const detail = it.blocker ?? (it.gate ? `gate ${it.gate.id}` : (it.waiting_for?.replaceAll('_', ' ') ?? ''));
+  return [it.id, it.state, it.title, detail].filter(Boolean).join('  ');
+}
+
+async function main(): Promise<number> {
+  const { values, positionals } = parse();
+  const [command, ...args] = positionals;
+
+  let server: { port: number; token: string };
+  function connect(): void {
+    try {
+      server = JSON.parse(readFileSync(join(resolve(values['data-dir']), 'server.json'), 'utf8')) as typeof server;
+    } catch {
+      throw new Exit(EXIT.blocked, 'Mission Control is not running. Start it with scripts/mission-control.');
+    }
+  }
+  async function api<T>(path: string, body?: unknown): Promise<T> {
+    const res = await fetch(`http://127.0.0.1:${server.port}/api/v1${path}`, {
+      headers: { authorization: `Bearer ${server.token}`, ...(body === undefined ? {} : { 'content-type': 'application/json', 'idempotency-key': randomUUID() }) },
+      ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+    }).catch(() => {
+      throw new Exit(EXIT.blocked, 'Mission Control is not running (its last instance did not answer).');
+    });
+    const json = (await res.json()) as T & { error?: { message: string } };
+    if (!res.ok) throw new Exit(res.status === 422 ? EXIT.invalid : EXIT.failure, json.error?.message ?? res.statusText);
+    return json;
+  }
+  const need = (value: string | undefined): string => {
+    if (!value) throw usage();
+    return value;
+  };
+  const print = (value: unknown, human: string) => console.log(values.json ? JSON.stringify(value) : human);
+  const iterationPath = (id: string) => `/iterations/${encodeURIComponent(id)}`;
+  /** Sends an iteration command. Without --revision it acts on the current revision. */
+  async function send(id: string, path: string, body: Record<string, unknown>): Promise<number> {
+    connect();
+    const revision = values.revision === undefined ? (await api<Iteration>(iterationPath(id))).revision : Number(values.revision);
+    const accepted = await api<{ revision: number }>(`${iterationPath(id)}/${path}`, { ...body, expected_revision: revision });
+    print(accepted, `accepted (${id} is now at revision ${accepted.revision})`);
+    return EXIT.ok;
+  }
+
+  switch (command) {
+    case 'status': {
+      connect();
+      if (args[0]) {
+        const it = await api<Iteration>(iterationPath(args[0]));
+        print(it, describe(it));
+        return exitFor(it.state);
+      }
+      const all = await api<Iteration[]>('/iterations');
+      print(all, all.length ? all.map(describe).join('\n') : 'no iterations');
+      return EXIT.ok;
+    }
+    case 'new-workspace': {
+      const name = need(args[0]);
+      connect();
+      const workspace = await api<{ id: string; name: string }>('/workspaces', { name });
+      print(workspace, `created workspace ${workspace.name} (${workspace.id})`);
+      return EXIT.ok;
+    }
+    case 'new-iteration': {
+      const file = values['requirements-file'];
+      const requirements = file ? readFileSync(file, 'utf8') : need(values.requirements);
+      const input = { workspace_id: need(values.workspace), title: need(values.title), flow: values.flow, requirements };
+      connect();
+      const accepted = await api<{ iteration_id: string }>('/iterations', input);
+      print(accepted, `created ${accepted.iteration_id}`);
+      return EXIT.ok;
+    }
+    case 'start': case 'pause': case 'resume': case 'cancel': case 'unblock':
+      return send(need(args[0]), command, {});
+    case 'answer':
+      return send(need(args[0]), `clarifications/${encodeURIComponent(need(args[1]))}/answer`, { answer: need(values.text) });
+    case 'defer':
+      return send(need(args[0]), `clarifications/${encodeURIComponent(need(args[1]))}/defer`, { reason: need(values.reason) });
+    case 'select': {
+      const selection = JSON.parse(readFileSync(need(values.file), 'utf8')) as Record<string, unknown>;
+      return send(need(args[0]), 'architecture/selection', selection);
+    }
+    case 'gate': {
+      const [id, gate, action] = [need(args[0]), need(args[1]), need(args[2])];
+      const path = `gates/${encodeURIComponent(gate)}/decision`;
+      switch (action) {
+        case 'approve': return send(id, path, { action: 'APPROVE', ...(values.comment ? { comment: values.comment } : {}) });
+        case 'fix': return send(id, path, { action: 'FIX', comment: need(values.comment), target_phase: need(values.target) });
+        case 'skip': return send(id, path, { action: 'SKIP', rationale: need(values.rationale), risk: need(values.risk), compensating_control: need(values.control) });
+        default: throw usage();
+      }
+    }
+    default:
+      throw usage();
+  }
+}
+
+try {
+  process.exitCode = await main();
+} catch (e) {
+  if (!(e instanceof Exit)) throw e;
+  console.error(e.message);
+  process.exitCode = e.code;
+}

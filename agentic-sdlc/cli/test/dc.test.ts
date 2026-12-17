@@ -1,0 +1,127 @@
+import { execFile } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openEngine, type Engine } from '@agentic-sdlc/engine';
+import { buildServer } from '@agentic-sdlc/api';
+import { createAuth } from '@agentic-sdlc/api/auth';
+import { writeFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+const bin = fileURLToPath(new URL('../src/dc.ts', import.meta.url));
+let dataDir: string;
+let engine: Engine;
+let app: ReturnType<typeof buildServer>;
+let port = 0;
+const auth = createAuth();
+
+function dc(...args: string[]): Promise<{ code: number; out: string; err: string }> {
+  return new Promise((resolve) => {
+    execFile(process.execPath, [bin, ...args, '--data-dir', dataDir], (error, out, err) => {
+      resolve({ code: error ? Number(error.code) : 0, out, err });
+    });
+  });
+}
+function writeServerFile(role: 'owner' | 'viewer') {
+  writeFileSync(join(dataDir, 'server.json'), JSON.stringify({ port, pid: process.pid, token: auth.issueBearerToken({ id: role, role }) }));
+}
+async function newIteration(): Promise<string> {
+  const ws = JSON.parse((await dc('new-workspace', 'Payments', '--json')).out) as { id: string };
+  return (JSON.parse((await dc('new-iteration', '--workspace', ws.id, '--title', 'Bookmarks', '--requirements', 'Save bookmarks.', '--json')).out) as { iteration_id: string }).iteration_id;
+}
+
+beforeEach(async () => {
+  dataDir = mkdtempSync(join(tmpdir(), 'agentic-cli-'));
+  engine = openEngine({ dataDir });
+  app = buildServer({ engine, auth, port: () => port });
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  port = (app.server.address() as { port: number }).port;
+  writeServerFile('owner');
+});
+afterEach(async () => {
+  await app.close();
+  engine.close();
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+describe('dc', () => {
+  it('exit 0 for an accepted command', async () => {
+    const id = await newIteration();
+    expect((await dc('start', id)).code).toBe(0);
+    expect(engine.getIteration(id).state).toBe('RUNNING');
+  });
+  it('status exits 10 while a human decision is pending', async () => {
+    const id = await newIteration();
+    await dc('start', id);
+    await engine.runUntilIdle();
+    const res = await dc('status', id, '--json');
+    expect(res.code).toBe(10);
+    expect(JSON.parse(res.out)).toMatchObject({ state: 'WAITING_GATE', gate: { id: 'G1' } });
+  });
+  it('status exits 20 when blocked', async () => {
+    const id = await newIteration();
+    await dc('start', id);
+    await engine.runUntilIdle();
+    await dc('gate', id, 'G1', 'approve');
+    await engine.runUntilIdle();
+    expect((await dc('defer', id, 'Q1', '--reason', 'ask legal')).code).toBe(0);
+    expect((await dc('status', id)).code).toBe(20);
+  });
+  it('exits 1 for a stale revision', async () => {
+    const id = await newIteration();
+    const res = await dc('start', id, '--revision', '0');
+    expect(res.code).toBe(1);
+    expect(res.err).toContain('changed since you loaded it');
+  });
+  it('exits 2 for invalid input', async () => {
+    expect((await dc('gate')).code).toBe(2);
+    expect((await dc('frobnicate')).code).toBe(2);
+  });
+  it('exits 20 when Mission Control is not running', async () => {
+    rmSync(join(dataDir, 'server.json'));
+    const res = await dc('status');
+    expect(res.code).toBe(20);
+    expect(res.err).toContain('not running');
+  });
+  it('never prints its token', async () => {
+    const res = await dc('status', '--json');
+    expect(res.out + res.err).not.toMatch(/[A-Za-z0-9_-]{43}/);
+  });
+});
+
+describe('parity with the UI (AC-45)', () => {
+  it('is refused a G5 skip by the same policy, with the same message', async () => {
+    const id = await newIteration();
+    const owner = { id: 'owner', role: 'owner' as const };
+    const run = async (command: Parameters<Engine['execute']>[2]) => {
+      engine.execute(owner, id, command, { idempotency_key: crypto.randomUUID(), expected_revision: engine.getIteration(id).revision });
+      await engine.runUntilIdle();
+    };
+    const approve = (gate_id: 'G1' | 'G2' | 'G3' | 'G4') => run({ type: 'decide_gate', gate_id, decision: { action: 'APPROVE' } });
+    await run({ type: 'start' });
+    await approve('G1');
+    await run({ type: 'answer', question_id: 'Q1', answer: 'a' });
+    await run({ type: 'answer', question_id: 'Q2', answer: 'b' });
+    await approve('G2');
+    await run({ type: 'select_architecture', selection: { backend: { organization: 'feature_based', topology: 'modular_monolith', optional_patterns: [] }, frontend: { organization: 'feature_based_spa' } } });
+    await approve('G3');
+    await approve('G4');
+    const res = await dc('gate', id, 'G5', 'skip', '--rationale', 'a', '--risk', 'b', '--control', 'c');
+    expect(res.code).toBe(1);
+    expect(res.err).toContain(engine.policy.gates.G5.skip_forbidden_reason);
+    expect(engine.getIteration(id).gate?.id).toBe('G5');
+  }, 60_000);
+  it('is refused as a viewer, and leaves no event behind', async () => {
+    const id = await newIteration();
+    const before = engine.events(0).length;
+    writeServerFile('viewer');
+    expect((await dc('start', id)).code).toBe(1);
+    expect(engine.events(0)).toHaveLength(before);
+  });
+  it('writes the same audit event as any other client', async () => {
+    const id = await newIteration();
+    await dc('start', id);
+    expect(engine.events(0).at(-1)).toMatchObject({ type: 'iteration.started', actor: { id: 'owner', role: 'owner' }, iteration_id: id });
+  });
+});

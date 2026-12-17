@@ -247,3 +247,53 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Keeping the stops (directly against the instruction).
 - Impact: You review after the fact instead of before. Each milestone sits on its own branch, so any of them can be rejected or reworked. Things that could not be verified stay marked blocked; this waiver does not turn them into passes.
 - Revisit when: You want a stop back at any point.
+
+## AUTO-ADR-025: Which gates can be skipped
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M1
+- Question: The plan names G5 as non-skippable and allows Skip "conditionally" elsewhere. Which of G1 to G4 can be skipped?
+- Context: AC-52 says no implementation may start before a human has confirmed and approved the architecture.
+- Decision: G1, G2 and G4 can be skipped with a rationale, a risk and a compensating control. G3 and G5 cannot. `policy.yaml` carries this, and the engine refuses to load a policy file that makes G3 or G5 skippable.
+- Alternatives considered: Making G3 skippable (would let implementation start without an approved architecture); making every gate mandatory (the plan explicitly wants a conditional Skip).
+- Impact: The Skip button is disabled on G3 and G5, with the reason shown.
+- Revisit when: Defect-fix flows are built in M6, which may omit design review after a recorded impact assessment.
+
+## AUTO-ADR-026: Waiting for the architecture choice
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M1
+- Question: Choosing the architecture is a human step between two gates. The plan's 17 iteration states have no state named for it.
+- Context: The plan lists the states explicitly (§1.6).
+- Decision: Use `WAITING_CLARIFICATION` with `waiting_for: architecture_selection`.
+- Alternatives considered: Adding an 18th state (changes a list the contract fixes); treating the choice as part of G3 (G3 approves the design that follows from the choice, so the choice has to come first).
+- Impact: CLI and UI show "waiting clarification" at that point, and the UI shows the selection screen.
+- Revisit when: It proves confusing in use.
+
+## AUTO-ADR-027: How the browser and the CLI sign in
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M1
+- Question: The API needs authentication, but this is a single-user tool on one machine. What is the least that is still safe?
+- Context: Plan §1.1 requires loopback binding, a session token, origin restriction and CSRF defence.
+- Decision: The service prints a link that works once and becomes an HttpOnly cookie. Sessions live in memory, so a restart signs everyone out. The CLI reads a token from `server.json` in the git-ignored runtime folder; the token dies with the process.
+- Alternatives considered: A password (something to store and forget, for no gain locally); persistent sessions (a credential at rest); no auth on loopback (any web page could drive it).
+- Impact: After restarting the service you use the new link. Anything that can read your files as your OS user can act as you; this is already a stated limit of local mode.
+- Revisit when: Anyone wants to run Mission Control for more than one person.
+
+## AUTO-ADR-028: A Fix request when no implementation passes are left
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M1
+- Question: At G5 a reviewer can request a Fix, which runs implementation again. What if all three passes are already used?
+- Context: The three-pass limit is an immutable control. Accepting the Fix produced an iteration that blocked, and blocked again after every unblock.
+- Decision: Refuse the Fix at the moment it is requested, and say why. The reviewer can approve or cancel.
+- Alternatives considered: Granting an extra pass automatically (quietly breaks the limit); accepting and blocking (a dead end).
+- Impact: Small. M3 adds manual-fix capture, which gives a third way out.
+- Revisit when: M3.
+
+## AUTO-ADR-029: End-to-end tests use the installed Chrome
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M1
+- Question: Playwright normally downloads its own browsers. Disk space on this machine is tight (about 3.4 GB free on D:).
+- Context: Chrome is already installed, and Playwright can drive it.
+- Decision: Run E2E with `channel: 'chrome'`.
+- Alternatives considered: Downloading Playwright's Chromium (several hundred MB for no difference in what we test now).
+- Impact: E2E needs Chrome present. CI would install it or switch the channel.
+- Revisit when: We set up CI, or need Firefox or WebKit coverage.
