@@ -1,0 +1,148 @@
+/**
+ * Runs Claude Code headlessly (plan section 4.1, ADR-SYS-003).
+ *
+ * The model can read, and optionally edit, files inside `cwd`. It has no shell; anything that needs
+ * to execute is run by the engine. Its final answer is validated here, independently of the CLI.
+ */
+import { execFile, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { z } from 'zod';
+
+export type ClaudeErrorKind = 'unavailable' | 'unsafe_workspace' | 'timeout' | 'canceled' | 'budget' | 'failed' | 'invalid_output';
+
+export class ClaudeError extends Error {
+  readonly kind: ClaudeErrorKind;
+  constructor(kind: ClaudeErrorKind, message: string) {
+    super(message);
+    this.name = 'ClaudeError';
+    this.kind = kind;
+  }
+}
+
+export interface ClaudeRequest<T> {
+  cwd: string;
+  prompt: string;
+  access: 'read' | 'edit';
+  model: string;
+  budgetUsd: number;
+  timeoutMs: number;
+  /** When given, the run must end with structured output of this shape. */
+  schema?: z.ZodType<T>;
+  signal?: AbortSignal;
+  /** The executable and any leading arguments. Tests substitute a fake. */
+  command?: { file: string; args: string[] };
+  env?: NodeJS.ProcessEnv;
+}
+
+export interface ClaudeResult<T> {
+  output: T | undefined;
+  costUsd: number;
+  durationMs: number;
+  version: string | null;
+}
+
+export type RunClaude = typeof runClaude;
+
+const Event = z.object({
+  type: z.string(),
+  subtype: z.string().optional(),
+  is_error: z.boolean().optional(),
+  total_cost_usd: z.number().optional(),
+  structured_output: z.unknown().optional(),
+  claude_code_version: z.string().optional(),
+});
+type Event = z.infer<typeof Event>;
+
+// Files in a workspace that can make Claude Code run commands or connect to servers.
+const UNSAFE_FILES = ['.claude/settings.json', '.claude/settings.local.json', '.mcp.json'];
+
+function killTree(pid: number): void {
+  if (process.platform === 'win32') {
+    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], () => undefined);
+    return;
+  }
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    // Already gone.
+  }
+}
+
+export function runClaude<T = undefined>(request: ClaudeRequest<T>): Promise<ClaudeResult<T>> {
+  const unsafe = UNSAFE_FILES.find((file) => existsSync(join(request.cwd, file)));
+  if (unsafe) return Promise.reject(new ClaudeError('unsafe_workspace', `${unsafe} exists in the workspace. It could make Claude Code run commands, so no agent was started.`));
+  if (request.signal?.aborted) return Promise.reject(new ClaudeError('canceled', 'the run was canceled before it started'));
+
+  const edit = request.access === 'edit';
+  const tools = ['Read', 'Glob', 'Grep', 'Skill', ...(edit ? ['Write', 'Edit'] : [])];
+  // Path-scoped: a bare Read or Write rule would reach outside the workspace (see spike S1).
+  const allowed = ['Skill', 'Read(./**)', ...(edit ? ['Edit(./**)'] : [])];
+  const args = [
+    ...(request.command?.args ?? []),
+    '-p', '--model', request.model,
+    '--output-format', 'stream-json', '--verbose',
+    '--max-budget-usd', String(request.budgetUsd),
+    '--setting-sources', 'project', '--strict-mcp-config',
+    '--permission-mode', 'dontAsk',
+    '--tools', tools.join(','), '--allowedTools', allowed.join(','),
+    '--no-session-persistence',
+    ...(request.schema ? ['--json-schema', JSON.stringify(z.toJSONSchema(request.schema, { io: 'input' }))] : []),
+  ];
+  const env = Object.fromEntries(Object.entries(request.env ?? process.env).filter(([key]) => !/^CLAUDE(CODE|_CODE_|_PID)/i.test(key)));
+
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const child = spawn(request.command?.file ?? 'claude', args, {
+      cwd: request.cwd, env, stdio: ['pipe', 'pipe', 'ignore'], detached: process.platform !== 'win32', windowsHide: true,
+    });
+    let version: string | null = null;
+    let result: Event | null = null;
+    let stopped: ClaudeError | null = null;
+    const stop = (error: ClaudeError) => {
+      stopped ??= error;
+      if (child.pid !== undefined) killTree(child.pid);
+    };
+    const timer = setTimeout(() => stop(new ClaudeError('timeout', `the agent did not finish within ${Math.round(request.timeoutMs / 1000)}s and was stopped`)), request.timeoutMs);
+    const onAbort = () => stop(new ClaudeError('canceled', 'the run was canceled'));
+    request.signal?.addEventListener('abort', onAbort, { once: true });
+    const finish = () => {
+      clearTimeout(timer);
+      request.signal?.removeEventListener('abort', onAbort);
+    };
+
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      let event: Event;
+      try {
+        event = Event.parse(JSON.parse(line));
+      } catch {
+        return;
+      }
+      if (event.type === 'system' && event.claude_code_version) version = event.claude_code_version;
+      if (event.type === 'result') result = event;
+    });
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(request.prompt);
+
+    child.once('error', () => {
+      finish();
+      reject(new ClaudeError('unavailable', 'Claude Code could not be started. Check that `claude` is installed and on the PATH.'));
+    });
+    child.once('close', () => {
+      finish();
+      if (stopped) return reject(stopped);
+      const end = result as Event | null;
+      if (!end) return reject(new ClaudeError('failed', 'the agent process ended without reporting a result'));
+      if (end.subtype === 'error_max_budget_usd') return reject(new ClaudeError('budget', `the agent reached its spending limit of $${request.budgetUsd}`));
+      if (end.subtype !== 'success' || end.is_error) return reject(new ClaudeError('failed', `the agent reported ${end.subtype ?? 'an error'}`));
+      let output: T | undefined;
+      if (request.schema) {
+        const parsed = request.schema.safeParse(end.structured_output);
+        if (!parsed.success) return reject(new ClaudeError('invalid_output', `the agent's answer did not match the required format: ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`));
+        output = parsed.data;
+      }
+      resolve({ output, costUsd: end.total_cost_usd ?? 0, durationMs: Date.now() - started, version });
+    });
+  });
+}
