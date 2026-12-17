@@ -1,0 +1,70 @@
+{
+  "spike": "S5",
+  "ranAt": "2026-12-17T01:38:03.169Z",
+  "platform": "win32-x64",
+  "node": "v22.23.3",
+  "checks": [
+    {
+      "name": "path containment and atomic write tests",
+      "pass": true,
+      "detail": "engine/test/platform.test.ts passed"
+    },
+    {
+      "name": "launcher: node",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "host": "127.0.0.1"
+      }
+    },
+    {
+      "name": "launcher: cmd.exe",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "host": "127.0.0.1"
+      }
+    },
+    {
+      "name": "launcher: PowerShell 7",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "host": "127.0.0.1"
+      }
+    },
+    {
+      "name": "launcher: Git Bash",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "host": "127.0.0.1"
+      }
+    },
+    {
+      "name": "line endings pinned by .gitattributes",
+      "pass": true,
+      "detail": [
+        "scripts/mission-control.sh: eol: lf",
+        "scripts/mission-control.cmd: eol: crlf",
+        "scripts/mission-control.ps1: eol: crlf"
+      ]
+    },
+    {
+      "name": "file symlink support (observation, not a requirement)",
+      "pass": true,
+      "detail": {
+        "fileSymlink": "unsupported (EPERM)",
+        "coreSymlinks": "false"
+      }
+    },
+    {
+      "name": "OS credential store round-trip via @napi-rs/keyring",
+      "pass": true,
+      "detail": {
+        "roundTrip": true,
+        "deleted": true
+      }
+    }
+  ]
+}
