@@ -6,6 +6,7 @@ import { ManualFixPanel } from './ManualFixPanel.tsx';
 import { ReapprovalPanel } from './ReapprovalPanel.tsx';
 import { OracleReadinessPanel } from './OracleReadinessPanel.tsx';
 import { StatusPill } from './StatusPill.tsx';
+import { WorkPanel } from './WorkPanel.tsx';
 import { button, card, phaseLabels, sunken } from './ui.ts';
 
 const phaseOrder: PhaseName[] = ['requirements', 'specify', 'clarify_apply', 'architecture_assess', 'architecture_design', 'planning', 'implementation', 'verification', 'merge'];
@@ -20,7 +21,7 @@ const nodeStyles: Record<PhaseStatus, string> = {
 };
 
 interface Props {
-  view: 'live-flow' | 'details';
+  view: 'live-flow' | 'details' | 'work';
   iteration: Iteration;
   policy: Policy;
   events: EngineEvent[];
@@ -164,19 +165,27 @@ export function IterationView(props: Props) {
           </div>
           <h1 className="font-h1 text-h1 text-foreground mt-xs">{iteration.title}</h1>
         </div>
-        <Controls iteration={iteration} role={role} act={act} />
+        {!iteration.handed_off_at && <Controls iteration={iteration} role={role} act={act} />}
       </div>
 
-      <NeedsYou {...props} />
-      {iteration.state === 'MANUAL_FIX_REQUIRED' && <ManualFixPanel iteration={iteration} role={role} act={act} />}
-      {iteration.state === 'REAPPROVAL_REQUIRED' && <ReapprovalPanel iteration={iteration} policy={policy} role={role} act={act} />}
+      {iteration.handed_off_at ? (
+        <div role="status" data-testid="handed-off" className="bg-warning-muted text-on-warning-muted rounded-lg p-lg font-body text-body">
+          This iteration was handed off to another computer on {new Date(iteration.handed_off_at).toLocaleString()}. It will not change here unless you import a handoff back.
+        </div>
+      ) : (
+        <>
+          <NeedsYou {...props} />
+          {iteration.state === 'MANUAL_FIX_REQUIRED' && <ManualFixPanel iteration={iteration} role={role} act={act} />}
+          {iteration.state === 'REAPPROVAL_REQUIRED' && <ReapprovalPanel iteration={iteration} policy={policy} role={role} act={act} />}
+        </>
+      )}
 
-      {iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'architecture_selection' && iteration.architecture && (
+      {!iteration.handed_off_at && iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'architecture_selection' && iteration.architecture && (
         <ArchitectureSelection recommendation={iteration.architecture.recommendation} revision={iteration.revision} role={role}
           onSelect={(selection, revision) => act(() => api.select(iteration.id, selection, revision))} />
       )}
 
-      {view === 'live-flow' ? <LiveFlow iteration={iteration} events={events} /> : <Details iteration={iteration} />}
+      {view === 'work' ? <WorkPanel iteration={iteration} role={role} act={act} /> : view === 'live-flow' ? <LiveFlow iteration={iteration} events={events} /> : <Details iteration={iteration} />}
     </div>
   );
 }

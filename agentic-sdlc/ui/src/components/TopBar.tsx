@@ -1,10 +1,11 @@
 import type { Actor } from '../types.ts';
 
-export type View = 'home' | 'live-flow' | 'details' | 'releases';
+export type View = 'home' | 'live-flow' | 'details' | 'work' | 'releases';
 const items: { id: View; label: string; icon: string }[] = [
   { id: 'home', label: 'Home', icon: 'home' },
   { id: 'live-flow', label: 'Live Flow', icon: 'account_tree' },
   { id: 'details', label: 'Details', icon: 'dashboard' },
+  { id: 'work', label: 'Agents & recovery', icon: 'smart_toy' },
   { id: 'releases', label: 'Releases', icon: 'sell' },
 ];
 

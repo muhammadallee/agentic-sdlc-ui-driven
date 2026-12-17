@@ -60,7 +60,24 @@ export function App() {
   }
 }
 
-function Home({ data, role, onOpen, onNew, canCreate }: { data: LiveData; role: Actor['role']; onOpen: (id: string) => void; onNew: () => void; canCreate: boolean }) {
+function ImportHandoff({ onImport }: { onImport: (file: File) => void }) {
+  return (
+    <section className={`${card} flex flex-col gap-sm`}>
+      <h2 className="font-h3 text-h3 text-foreground">Continue work from another computer</h2>
+      <p className="font-body text-body-sm text-foreground-muted">The file records which gates were approved, and importing it accepts those approvals. Only import a file you exported yourself or got from someone you trust.</p>
+      <label className="flex flex-col gap-xs font-label text-label text-foreground">
+        Import a handoff file
+        <input type="file" accept="application/json,.json" className="font-body text-body-sm" onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) onImport(file);
+        }} />
+      </label>
+    </section>
+  );
+}
+
+function Home({ data, role, onOpen, onNew, onImport, canCreate }: { data: LiveData; role: Actor['role']; onOpen: (id: string) => void; onNew: () => void; onImport: (file: File) => void; canCreate: boolean }) {
   const pending = data.iterations.filter((i) => ['WAITING_GATE', 'WAITING_CLARIFICATION', 'REAPPROVAL_REQUIRED'].includes(i.state));
   return (
     <div className="max-w-[1100px] mx-auto w-full p-xl flex flex-col gap-lg">
@@ -102,6 +119,7 @@ function Home({ data, role, onOpen, onNew, canCreate }: { data: LiveData; role: 
           </div>
         </>
       )}
+      {role === 'owner' && <ImportHandoff onImport={onImport} />}
     </div>
   );
 }
@@ -149,9 +167,21 @@ function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => 
   };
   const dialogIteration = dialog && dialog.kind !== 'new' ? data.iterations.find((i) => i.id === dialog.iterationId) : undefined;
   const question = dialog?.kind === 'question' ? dialogIteration?.questions?.items.find((q) => q.id === dialog.id) : undefined;
+  const importFile = (file: File) => act(async () => {
+    let bundle: unknown;
+    try {
+      bundle = JSON.parse(await file.text());
+    } catch {
+      throw new Error(`${file.name} is not a handoff file.`);
+    }
+    const { iteration_id } = await api.importHandoff(bundle);
+    await refresh();
+    setSelectedId(iteration_id);
+    setView('live-flow');
+  });
   const changeView = (next: View) => {
     // Once an iteration is on screen it stays there, even if a newer one arrives.
-    if ((next === 'live-flow' || next === 'details') && iteration) setSelectedId(iteration.id);
+    if ((next === 'live-flow' || next === 'details' || next === 'work') && iteration) setSelectedId(iteration.id);
     setView(next);
   };
 
@@ -170,7 +200,7 @@ function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => 
           {view === 'releases' ? (
             <ReleaseCenter workspaces={data.workspaces} role={actor.role} />
           ) : view === 'home' || !iteration ? (
-            <Home data={data} role={actor.role} onOpen={open} onNew={() => setDialog({ kind: 'new' })} canCreate={canCreate} />
+            <Home data={data} role={actor.role} onOpen={open} onNew={() => setDialog({ kind: 'new' })} onImport={importFile} canCreate={canCreate} />
           ) : (
             <>
               <PhaseTimeline iteration={iteration} />

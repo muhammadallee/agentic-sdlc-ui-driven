@@ -62,7 +62,13 @@ export interface Iteration {
   architecture: { recommendation: Recommendation; selection: unknown } | null;
   blocker: string | null;
   reapproval?: { gates: { id: GateId; changed: string[] }[] } | null;
+  handed_off_at?: string | null;
   updated_at: string;
+}
+export interface IterationWork {
+  budget: { limit_usd: number; spent_usd: number };
+  runs: { id: string; phase: PhaseName; label: string; status: 'running' | 'succeeded' | 'failed' | 'interrupted'; cost_usd: number; error: string | null }[];
+  attempts: { id: string; phase: PhaseName; status: 'succeeded' | 'failed' | 'interrupted'; error: string | null; started_at: string }[];
 }
 export interface ArtifactVersion {
   phase: PhaseName;

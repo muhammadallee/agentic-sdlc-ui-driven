@@ -1,4 +1,4 @@
-import type { Actor, ArtifactVersion, GateDecision, Iteration, OracleReadiness, Policy, ProvisionInput, ProvisionPlan, Release, ReleasePreview, Repositories, SelectionInput, Workspace } from './types.ts';
+import type { Actor, ArtifactVersion, GateDecision, Iteration, IterationWork, OracleReadiness, Policy, ProvisionInput, ProvisionPlan, Release, ReleasePreview, Repositories, SelectionInput, Workspace } from './types.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -66,6 +66,11 @@ export const api = {
   releaseCommand: (id: string, type: 'resume' | 'unblock' | 'cancel', revision: number) => request<Release>('POST', `/releases/${encodeURIComponent(id)}/${type}`, { expected_revision: revision }),
   control: (id: string, action: 'start' | 'pause' | 'resume' | 'cancel' | 'unblock' | 'reapprove', revision: number) =>
     request<Accepted>('POST', `${iterationPath(id)}/${action}`, { expected_revision: revision }),
+  work: (id: string) => request<IterationWork>('GET', `${iterationPath(id)}/work`),
+  raiseBudget: (id: string, amount: number, revision: number) =>
+    request<Accepted>('POST', `${iterationPath(id)}/budget`, { amount_usd: amount, expected_revision: revision }),
+  exportHandoff: (id: string) => request<unknown>('POST', `${iterationPath(id)}/handoff`, {}),
+  importHandoff: (bundle: unknown) => request<{ iteration_id: string }>('POST', '/handoffs', bundle),
   answer: (id: string, questionId: string, answer: string, revision: number) =>
     request<Accepted>('POST', `${iterationPath(id)}/clarifications/${encodeURIComponent(questionId)}/answer`, { answer, expected_revision: revision }),
   defer: (id: string, questionId: string, reason: string, revision: number) =>
