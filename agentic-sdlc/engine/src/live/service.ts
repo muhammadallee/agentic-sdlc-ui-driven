@@ -15,7 +15,7 @@ import { resolveInside } from '../platform/paths.ts';
 import { discoveryRunner } from './discovery.ts';
 import { implementationRunner } from './implementation.ts';
 import { mergeRunner, type MergeTarget } from './merge.ts';
-import type { RepositoryRole, WorkspaceLiveConfig } from './repositories.ts';
+import { CheckContainer, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
 import { createLiveRunner, type Agent } from './runner.ts';
 import { verificationRunner } from './verification.ts';
 
@@ -25,6 +25,7 @@ const Repository = z.strictObject({
   base: text.default('main'),
   checks: z.array(z.array(text).min(1)).default([]),
   db_path: text.optional(),
+  container: CheckContainer.optional(),
 });
 const Config = z.strictObject({
   repositories: z.strictObject({ backend: Repository.optional(), frontend: Repository.optional() }),

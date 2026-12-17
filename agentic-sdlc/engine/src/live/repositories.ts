@@ -4,6 +4,7 @@
  * They are bare. An agent never sees a `.git`: it gets a plain checkout in a temporary directory, and
  * the engine reads back what changed. A repository config or hook therefore cannot be planted by an agent.
  */
+import { z } from 'zod';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync } from 'node:fs';
@@ -12,6 +13,14 @@ import { promisify } from 'node:util';
 import { resolveInside } from '../platform/paths.ts';
 
 const exec = promisify(execFile);
+
+/** How a repository's check commands are contained. Written by a person, like the commands themselves. */
+export const CheckContainer = z.strictObject({
+  runtime: z.enum(['docker', 'podman']).default('docker'),
+  image: z.string().regex(/^[A-Za-z0-9][\w.\-/:@]*$/, 'enter an image name such as node:22'),
+  network: z.enum(['none', 'bridge']).default('none'),
+});
+export type CheckContainer = z.infer<typeof CheckContainer>;
 
 export type RepositoryRole = 'backend' | 'frontend';
 
@@ -24,6 +33,8 @@ export interface RepositoryConfig {
   checks: string[][];
   /** Where a backend keeps its DDL and migrations, relative to the repository. */
   db_path?: string | undefined;
+  /** Run the checks in a container instead of directly on this computer. */
+  container?: CheckContainer | undefined;
 }
 
 export interface WorkspaceLiveConfig {

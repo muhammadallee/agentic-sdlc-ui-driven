@@ -7,6 +7,7 @@
  * that has not changed since it found work missing.
  */
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
@@ -15,7 +16,7 @@ import { PhaseBlockedError, type PhaseContext, type PhaseRunner } from '../engin
 import { resolveInside } from '../platform/paths.ts';
 import { runSpecKitStep } from '../speckit/adapter.ts';
 import { data, preamble } from './prompt.ts';
-import { git, iterationBranch, repositoryPath, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
+import { git, iterationBranch, repositoryPath, type CheckContainer, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
 import { hideAgentFiles } from './agent-files.ts';
 import { agentFor, type Agent } from './runner.ts';
 
@@ -27,6 +28,8 @@ export interface VerificationOptions {
   oracleFor: (workspaceId: string) => { ready: boolean; reason: string };
   specKitInit: (dir: string) => Promise<void>;
   checkTimeoutMs?: number;
+  /** How a container runtime is invoked. Replaced in tests. */
+  containerProgram?: (runtime: CheckContainer['runtime']) => string[];
 }
 
 const ROLES: readonly RepositoryRole[] = ['backend', 'frontend'];
@@ -63,6 +66,7 @@ interface Target {
   head: string;
   base: string;
   checks: string[][];
+  container: CheckContainer | undefined;
 }
 
 async function staticFindings(target: Target): Promise<string[]> {
@@ -79,15 +83,69 @@ async function staticFindings(target: Target): Promise<string[]> {
   return findings;
 }
 
-function runCheck(command: string[], cwd: string, timeoutMs: number, signal: AbortSignal): Promise<string | null> {
-  const [program, ...args] = command;
-  if (!program) return Promise.resolve('an empty command is configured');
-  return new Promise((resolve) => {
-    execFile(program, args, { cwd, env: checkEnvironment(), timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, signal, windowsHide: true }, (error, stdout, stderr) => {
+interface Invocation {
+  program: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  /** Cleans up what outlives the program when it is killed. */
+  abandon?: () => Promise<void>;
+}
+
+function onThisComputer(command: string[]): Invocation {
+  const [program = '', ...args] = command;
+  return { program, args, env: checkEnvironment() };
+}
+
+/**
+ * The same command inside a container: only the checkout is mounted, no capabilities, and no network unless
+ * the configuration allows it. The environment is the image's own.
+ */
+function inContainer(container: CheckContainer, runtime: string[], command: string[], checkout: string): Invocation {
+  if (checkout.includes(',')) throw new PhaseBlockedError(`Checks cannot be run in a container from ${checkout}: the path contains a comma. Move Mission Control's data directory.`);
+  const [entrypoint = '', ...rest] = command;
+  const [program = '', ...leading] = runtime;
+  const name = `agentic-check-${randomUUID()}`;
+  const uid = process.getuid?.();
+  const gid = process.getgid?.();
+  const env = checkEnvironment();
+  return {
+    program,
+    env,
+    args: [
+      ...leading, 'run', '--rm', '--init', '--name', name,
+      '--network', container.network,
+      '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '2048',
+      // Files the check writes must belong to the person running Mission Control, so they can be cleaned up.
+      ...(uid !== undefined && gid !== undefined ? ['--user', `${uid}:${gid}`] : []),
+      ...(uid !== undefined && uid !== 0 && container.runtime === 'podman' ? ['--userns', 'keep-id'] : []),
+      '--env', 'CI=true', '--env', 'HOME=/tmp',
+      '--mount', `type=bind,source=${checkout},target=/work`, '--workdir', '/work',
+      '--entrypoint', entrypoint, container.image, ...rest,
+    ],
+    abandon: () => new Promise<void>((resolve) => {
+      execFile(program, [...leading, 'rm', '--force', name], { env, timeout: 30_000, windowsHide: true }, () => resolve());
+    }),
+  };
+}
+
+// What docker and podman exit with when the runtime itself failed, as opposed to the command in the container.
+const RUNTIME_FAILED = 125;
+
+function runCheck(command: string[], cwd: string, timeoutMs: number, signal: AbortSignal, contained?: { container: CheckContainer; runtime: string[] }): Promise<string | null> {
+  if (!command[0]) return Promise.resolve('an empty command is configured');
+  const { program, args, env, abandon } = contained ? inContainer(contained.container, contained.runtime, command, cwd) : onThisComputer(command);
+  return new Promise((resolve, reject) => {
+    execFile(program, args, { cwd, env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024, signal, windowsHide: true }, (error, stdout, stderr) => {
       if (!error) return resolve(null);
       const tail = `${stdout}\n${stderr}`.trim().slice(-4000);
+      if (contained && !signal.aborted && !error.killed && (error.code === RUNTIME_FAILED || typeof error.code === 'string')) {
+        const detail = tail || (error.code ?? error.message);
+        return reject(new PhaseBlockedError(`The checks are set to run in a container, but ${contained.container.runtime} could not be started. Nothing was run on this computer instead. Fix the container runtime or the image, then unblock.\n\n${String(detail)}`));
+      }
       const why = error.killed ? `did not finish within ${Math.round(timeoutMs / 1000)}s` : typeof error.code === 'number' ? `exited with code ${error.code}` : `could not be run (${error.code ?? error.message})`;
-      resolve(tail ? `${why}\n${tail}` : why);
+      const failure = tail ? `${why}\n${tail}` : why;
+      if (abandon) void abandon().then(() => resolve(failure));
+      else resolve(failure);
     });
   });
 }
@@ -109,7 +167,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
       const repository = config.repositories[role];
       if (!repository || repository.checks.length === 0) throw new PhaseBlockedError(`This iteration changed the ${role}, but no checks are configured for the ${role}. Add the commands that build and test it to the workspace's live configuration, then unblock.`);
       const head = (await git(['rev-parse', `refs/heads/${iterationBranch(ctx.doc.id)}`], { gitDir })).trim();
-      found.push({ role, gitDir, head, base: repository.base, checks: repository.checks });
+      found.push({ role, gitDir, head, base: repository.base, checks: repository.checks, container: repository.container });
     }
     if (found.length === 0) throw new PhaseBlockedError('There is no implemented code to verify for this iteration.');
     return found;
@@ -197,10 +255,13 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
           const dir = join(scratch, target.role);
           await checkout(target, dir, join(scratch, `index-${target.role}`));
           for (const command of target.checks) {
-            const failure = await runCheck(command, dir, options.checkTimeoutMs ?? 15 * 60_000, ctx.signal);
+            const container = target.container;
+            const contained = container && { container, runtime: options.containerProgram?.(container.runtime) ?? [container.runtime] };
+            const failure = await runCheck(command, dir, options.checkTimeoutMs ?? 15 * 60_000, ctx.signal, contained);
             ctx.signal.throwIfAborted();
             const shown = command.join(' ');
-            lines.push(`- ${failure ? 'FAILED' : 'passed'}: ${target.role} \`${shown.replaceAll('`', "'")}\``);
+            const where = container ? ` (in ${container.image}, ${container.network === 'none' ? 'no network' : 'with network'})` : '';
+            lines.push(`- ${failure ? 'FAILED' : 'passed'}: ${target.role} \`${shown.replaceAll('`', "'")}\`${where}`);
             if (failure) findings.push(`${target.role}: \`${shown}\` ${failure}`);
           }
         }
