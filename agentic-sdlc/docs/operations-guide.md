@@ -76,8 +76,24 @@ Two files in the data directory. A person writes both; agents cannot change them
 ```
 
 - Each check is a program and its arguments. There is no shell.
-- **Checks run the repository's code on this PC as you.** Only point a workspace at a repository whose build scripts you would run yourself.
+- **Checks run the repository's code on this PC as you**, unless you give them a container (below). Without one, only point a workspace at a repository whose build scripts you would run yourself.
 - Never put a token in `remote`. It is refused.
+- `db_path` (backend, optional): where DDL and migrations live, used in the generated `CLAUDE.md` and `AGENTS.md`. Default `src/main/resources/db`.
+
+To run a repository's checks in a container, add `container` to it:
+
+```json
+"frontend": {
+  "remote": "https://gitlab.example.com/acme/links/web.git",
+  "checks": [["npm", "test"]],
+  "container": { "runtime": "docker", "image": "node:22", "network": "none" }
+}
+```
+
+- `runtime` is `docker` (default) or `podman`.
+- Only the checked-out code is mounted, at `/work`. Nothing else from the PC is visible.
+- `network` is `none` unless you set `bridge`. Checks that download dependencies (`npm ci`, Maven) need `bridge` or an image that already contains them.
+- If the container cannot start, the iteration blocks. It does not fall back to running on the PC.
 
 `config/releases/<workspace id>.json`: which pipeline jobs must pass before anything is tagged.
 
@@ -111,6 +127,7 @@ The same actions from a terminal: `node cli/src/dc.ts --help`, or the `/dc.*` co
 | You see | Why | What to do |
 |---|---|---|
 | Blocked, "to be merged" | A person has to merge | Merge in GitLab, press Unblock |
+| Blocked, "analysis found problems" or another question for you | An agent needs a decision it may not make | Write the decision under **Your answer** and press Continue (or `dc unblock <id> --note "..."`). The stopped phase runs again with your answer |
 | Waiting for a manual fix | Three implementation passes failed verification | Fix the branch yourself and capture the fix, or authorize a new run |
 | Over the spending limit | The iteration reached `--iteration-budget` | Agents & recovery → raise the limit, or cancel |
 | Re-approval needed | A guideline or an approved document changed | Read what changed, approve again |

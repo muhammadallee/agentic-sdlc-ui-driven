@@ -596,3 +596,55 @@ A default never changes an immutable control from the implementation plan: Oracl
   - Check whether the commit is reachable from main: squash merges would never count.
 - Impact: One extra API call per merged request checked. Squash merges still work, because GitLab keeps the original commits on the merge request.
 - Revisit when: Iteration ids become unique across computers.
+
+## AUTO-ADR-056: CLAUDE.md and AGENTS.md arrive in the merge request
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: after M6
+- Question: The plan wants both files in every application repository (AC-04). When do they get there, and by whose hand?
+- Context: Application repositories are only written to on an iteration branch, and only reach `main` through a merge request a person merges. Teams often have their own versions of these files.
+- Decision: After the work packages finish, the engine adds whichever of the two files is missing as a commit of its own on the iteration branch, only in repositories the iteration changed. An existing file, in any capitalisation, is never touched. Nothing is added until the workspace has an orchestration project to point at.
+- Alternatives considered:
+  - Push them when the projects are provisioned: nobody would review them, and it needs a direct write to a protected branch.
+  - Let the implementation agent write them: they are instructions to future agents, so an agent should not author them.
+- Impact: The first merge request per repository has two extra files in it. Reverse it by deleting them; they are not re-added while present.
+- Revisit when: A team wants the files absent. That needs an opt-out, because deleting them makes the next iteration add them again.
+
+## AUTO-ADR-057: The requirements checklist is written during planning
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: after M6
+- Question: AC-48 wants Spec Kit's checklist step. Where in the flow does it run, and who reads the result?
+- Context: The step tests the requirements, not the code. The last moment a person can act on that cheaply is before they approve the plan.
+- Decision: Run it between plan and tasks, capped at 15 items, and show it in the document approved at G4. Unticked items do not block by themselves.
+- Alternatives considered:
+  - Run it before G2: the plan is one of the step's inputs.
+  - Block G4 until every box is ticked: the items are questions for a reviewer, and analysis already blocks on anything critical.
+- Impact: One more agent call per planning run, about one US cent on the cheapest model.
+- Revisit when: Reviewers routinely ignore the list.
+
+## AUTO-ADR-058: Containers for check commands are opt-in per repository
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: after M6
+- Question: Check commands execute code from the repository and from agents (risk R1). Should they always run in a container?
+- Context: Many PCs have no working container runtime, including this one on the day. Most real check commands also need dependencies, so an image and a network choice have to come from a person.
+- Decision: A repository can name a runtime, an image and `none` or `bridge` networking. Only the checkout is mounted and capabilities are dropped. A runtime that cannot start blocks the iteration; there is never a silent fallback to the host.
+- Alternatives considered:
+  - Require containers for all live work: nobody without Docker could try the product, and the sandbox approval already assumes trusted repositories.
+  - Fall back to the host with a warning: the one time it matters is the time the warning is not read.
+- Impact: R1 can be closed per repository today. Verified with podman 4.9 on Ubuntu; Docker Desktop on Windows is still unverified.
+- Revisit when: Production use is considered. It should then probably be required.
+
+## AUTO-ADR-059: A blocker can be answered
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: after M6
+- Question: A real run stopped at planning with "Owner must answer" (which Node version to target). The only actions were to rerun the same phase unchanged or cancel.
+- Context: Fix comments at a gate already reach the rerun of their target phase. A blocked phase has no gate to comment at.
+- Decision: Unblocking takes an optional answer. It is recorded with who gave it and passed to every phase that had stopped, the same way a Fix comment is.
+- Alternatives considered:
+  - Send the iteration back to clarification: redoes approved work for what is often a one-line decision.
+  - Let critical analysis findings through to G4 so Fix can be used: a plan known to be wrong would become approvable.
+- Impact: One optional field in the API, the UI and `dc unblock --note`. The specification document itself is not edited by the answer.
+- Revisit when: Answers need to outlive the phase they were given to.

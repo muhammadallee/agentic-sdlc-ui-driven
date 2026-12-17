@@ -1,10 +1,10 @@
-# M6 verification run, 2026-12-17T15:24:45Z, win32-x64, node v22.23.3, commit c34c745
+# M6 verification run, 2026-12-17T19:43:23Z, win32-x64, node v22.23.3, commit 7a26e51
 
 ===== pnpm install --frozen-lockfile
 Scope: all 5 workspace projects
-✓ Lockfile passes supply-chain policies (verified 8h ago)
+✓ Lockfile passes supply-chain policies (verified 12h ago)
 Lockfile is up to date, resolution step is skipped
-Done in 158ms using pnpm v12.14.0
+Done in 350ms using pnpm v12.14.0
 exit: 0
 
 ===== pnpm lint
@@ -34,8 +34,8 @@ exit: 0
 ===== pnpm test
 $ pnpm -r test
 Scope: 4 of 5 workspace projects
-ui test$ vitest run
 engine test$ vitest run
+ui test$ vitest run
 engine test: 
 engine test:  RUN  v5.1.2 D:/Learning/AI/DC-AI-Agentic-SDLC/agentic-sdlc/engine
 engine test: 
@@ -43,20 +43,20 @@ ui test:
 ui test:  RUN  v5.1.2 D:/Learning/AI/DC-AI-Agentic-SDLC/agentic-sdlc/ui
 ui test: 
 ui test: 
-ui test:  Test Files  3 passed (3)
-ui test:       Tests  20 passed (20)
-ui test:    Start at  19:25:30
-ui test:    Duration  17.74s (environment 81%, setup 10%, tests 5%, transform 3%, import 1%)
+ui test:  Test Files  4 passed (4)
+ui test:       Tests  22 passed (22)
+ui test:    Start at  23:43:57
+ui test:    Duration  10.05s (environment 78%, setup 15%, tests 4%, import 1%, transform 1%)
 ui test: 
 ui test: Done
 engine test: fatal: Needed a single revision
 engine test: fatal: Needed a single revision
 engine test: fatal: Needed a single revision
 engine test: 
-engine test:  Test Files  39 passed (39)
-engine test:       Tests  913 passed (913)
-engine test:    Start at  19:25:30
-engine test:    Duration  158.45s (tests 96%, import 4%)
+engine test:  Test Files  42 passed (42)
+engine test:       Tests  943 passed | 5 skipped (948)
+engine test:    Start at  23:43:57
+engine test:    Duration  125.54s (tests 95%, import 4%, transform 1%)
 engine test: 
 engine test: Done
 api test$ vitest run
@@ -66,8 +66,8 @@ api test:
 api test: 
 api test:  Test Files  4 passed (4)
 api test:       Tests  77 passed (77)
-api test:    Start at  19:28:09
-api test:    Duration  8.96s (tests 71%, import 22%, transform 6%)
+api test:    Start at  23:46:03
+api test:    Duration  6.37s (tests 69%, import 28%, transform 2%)
 api test: 
 api test: Done
 cli test$ vitest run
@@ -76,9 +76,9 @@ cli test:  RUN  v5.1.2 D:/Learning/AI/DC-AI-Agentic-SDLC/agentic-sdlc/cli
 cli test: 
 cli test: 
 cli test:  Test Files  1 passed (1)
-cli test:       Tests  12 passed (12)
-cli test:    Start at  19:28:19
-cli test:    Duration  17.97s (tests 91%, import 6%, transform 4%)
+cli test:       Tests  13 passed (13)
+cli test:    Start at  23:46:10
+cli test:    Duration  18.86s (tests 94%, import 5%, transform 1%)
 cli test: 
 cli test: Done
 exit: 0
@@ -141,31 +141,31 @@ dist/assets/jetbrains-mono-latin-400-normal-6-qcROiO.woff              27.49 kB
 dist/assets/jetbrains-mono-latin-500-normal-CJOVTJB7.woff              28.20 kB
 dist/assets/material-symbols-outlined-lKcGSGmT.woff2                4,032.67 kB
 dist/assets/index-C4ARCwVw.css                                         66.99 kB │ gzip: 29.68 kB
-dist/assets/index-mh5d8bhd.js                                         310.61 kB │ gzip: 89.20 kB
+dist/assets/index-uFGxoFfy.js                                         311.56 kB │ gzip: 89.46 kB
 
-✓ built in 813ms
+✓ built in 7.84s
 
 Running 15 tests using 1 worker
 
-  ok  1 e2e\flows.spec.ts:73:1 › a defect fix leaves out what the assessment allows and keeps the delivered architecture (12.0s)
-  ok  2 e2e\flows.spec.ts:114:1 › a brownfield iteration asks for the baseline to be approved before anything else (4.9s)
-  ok  3 e2e\governance.spec.ts:60:1 › editing a guideline after approval asks for re-approval, naming the file (5.5s)
-  ok  4 e2e\governance.spec.ts:81:1 › after a Fix, both versions of the document can be compared (4.7s)
-  ok  5 e2e\governance.spec.ts:98:1 › GitLab projects are previewed, confirmed and then shown as bound (4.9s)
-  ok  6 e2e\governance.spec.ts:123:1 › a parent group the token cannot see blocks confirmation (3.6s)
-  ok  7 e2e\live.spec.ts:49:1 › a live feature: chosen at intake, fixed by hand after three failed passes, completed after the merge (11.5s)
-  ok  8 e2e\mission-control.spec.ts:67:1 › a feature goes from intake to completed, surviving a killed service while paused (14.9s)
-  ok  9 e2e\mission-control.spec.ts:128:1 › a decision made against a stale view is refused and the person is told (6.5s)
-  ok 10 e2e\mission-control.spec.ts:146:1 › an approval goes to the iteration the person was looking at, even if a newer one arrives (6.2s)
-  ok 11 e2e\mission-control.spec.ts:177:1 › without a session there is no access, and a launch link works once (3.5s)
+  ok  1 e2e\flows.spec.ts:73:1 › a defect fix leaves out what the assessment allows and keeps the delivered architecture (11.0s)
+  ok  2 e2e\flows.spec.ts:114:1 › a brownfield iteration asks for the baseline to be approved before anything else (4.4s)
+  ok  3 e2e\governance.spec.ts:60:1 › editing a guideline after approval asks for re-approval, naming the file (5.1s)
+  ok  4 e2e\governance.spec.ts:81:1 › after a Fix, both versions of the document can be compared (4.5s)
+  ok  5 e2e\governance.spec.ts:98:1 › GitLab projects are previewed, confirmed and then shown as bound (4.8s)
+  ok  6 e2e\governance.spec.ts:123:1 › a parent group the token cannot see blocks confirmation (3.3s)
+  ok  7 e2e\live.spec.ts:49:1 › a live feature: chosen at intake, fixed by hand after three failed passes, completed after the merge (9.7s)
+  ok  8 e2e\mission-control.spec.ts:67:1 › a feature goes from intake to completed, surviving a killed service while paused (14.0s)
+  ok  9 e2e\mission-control.spec.ts:128:1 › a decision made against a stale view is refused and the person is told (6.2s)
+  ok 10 e2e\mission-control.spec.ts:146:1 › an approval goes to the iteration the person was looking at, even if a newer one arrives (5.9s)
+  ok 11 e2e\mission-control.spec.ts:177:1 › without a session there is no access, and a launch link works once (3.2s)
 warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
 
-  ok 12 e2e\recovery.spec.ts:63:1 › over the spending limit, raised by a person, handed off and finished on another computer (14.5s)
-  ok 13 e2e\release.spec.ts:50:1 › a release: reviewed and authorized once, held by a failing security check, then tagged and published (13.5s)
-  ok 14 e2e\settings.spec.ts:46:1 › settings show the limits, the gate rules, the guidelines in force and the pinned tools (3.7s)
-  ok 15 e2e\settings.spec.ts:61:1 › every screen fits a phone without sideways scrolling and stays accessible (11.4s)
+  ok 12 e2e\recovery.spec.ts:88:1 › over the spending limit, raised by a person, handed off and finished on another computer (13.3s)
+  ok 13 e2e\release.spec.ts:50:1 › a release: reviewed and authorized once, held by a failing security check, then tagged and published (13.4s)
+  ok 14 e2e\settings.spec.ts:46:1 › settings show the limits, the gate rules, the guidelines in force and the pinned tools (3.5s)
+  ok 15 e2e\settings.spec.ts:61:1 › every screen fits a phone without sideways scrolling and stays accessible (11.1s)
 
-  15 passed (2.1m)
+  15 passed (1.9m)
 exit: 0
 
 ===== node scripts/launch.mjs --check

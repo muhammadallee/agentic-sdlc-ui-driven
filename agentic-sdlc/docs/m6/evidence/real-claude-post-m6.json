@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-17",
+  "branch": "feature-agentic/post-m6-hardening",
+  "claude_code": "2.1.351",
+  "model": "haiku",
+  "script": "node scripts/smoke-slice.mjs <empty-dir>  (real Claude Code and pinned Spec Kit; local git; in-memory GitLab)",
+  "runs": [
+    {
+      "what": "Feature iteration, intake to merged branch, after the checklist step was added",
+      "outcome": "COMPLETED on the first implementation pass",
+      "claude_calls": 13,
+      "cost_usd": 0.11,
+      "minutes": 7.4,
+      "observed": "The checklist step wrote 15 reviewer items (CHK001-CHK015) to the canonical requirements checklist without asking questions. No orchestration project was provisioned in this run, so no CLAUDE.md or AGENTS.md was expected."
+    },
+    {
+      "what": "Same script, with an orchestration project provisioned",
+      "outcome": "BLOCKED at planning",
+      "claude_calls": 9,
+      "cost_usd": 0.076,
+      "minutes": 5.7,
+      "observed": "Analysis found an open question in the spec (target Node version) and said the owner must answer. Before AUTO-ADR-059 there was no way to give that answer."
+    },
+    {
+      "what": "The same blocked iteration, unblocked with the owner's answer after the fix",
+      "outcome": "WAITING_GATE G4",
+      "claude_calls": 5,
+      "cost_usd": 0.056,
+      "observed": "Plan, checklist, tasks and analysis ran again with the answer in front of them and analysis raised nothing critical. The run was not continued past G4."
+    }
+  ],
+  "not_shown_by_these_runs": "A real GitLab. Defect Fix and Brownfield flows. A backend or Oracle."
+}
