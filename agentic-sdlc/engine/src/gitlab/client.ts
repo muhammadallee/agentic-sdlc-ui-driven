@@ -1,0 +1,147 @@
+/**
+ * The slice of GitLab REST v4 that provisioning needs.
+ *
+ * Failures are classified, because what is safe to do next depends on why a call failed:
+ * only a clean 404 is reported as "not there" (null). Redirects are never followed, so the
+ * token is only ever sent to the configured host.
+ */
+import { z } from 'zod';
+
+export type GitLabErrorKind = 'malformed_url' | 'network' | 'unauthorized' | 'forbidden' | 'conflict' | 'unexpected';
+
+export class GitLabError extends Error {
+  readonly kind: GitLabErrorKind;
+  constructor(kind: GitLabErrorKind, message: string) {
+    super(message);
+    this.name = 'GitLabError';
+    this.kind = kind;
+  }
+}
+
+const Project = z.object({
+  id: z.int(),
+  path_with_namespace: z.string(),
+  description: z.string().nullish(),
+  default_branch: z.string().nullish(),
+  empty_repo: z.boolean().default(false),
+  http_url_to_repo: z.string(),
+});
+const Group = z.object({ id: z.int(), full_path: z.string(), description: z.string().nullish() });
+const Branch = z.object({ name: z.string(), commit: z.object({ id: z.string().regex(/^[0-9a-f]{40,64}$/) }) });
+const Levels = z.array(z.object({ access_level: z.int().nullable() }));
+const Protection = z.object({ push_access_levels: Levels, merge_access_levels: Levels, allow_force_push: z.boolean() });
+const Token = z.object({ active: z.boolean(), scopes: z.array(z.string()) });
+
+export type GitLabProject = z.infer<typeof Project>;
+export type GitLabGroup = z.infer<typeof Group>;
+export interface BranchProtection {
+  push: number[];
+  merge: number[];
+  allowForcePush: boolean;
+}
+
+export interface GitLabClient {
+  token(): Promise<z.infer<typeof Token>>;
+  group(path: string): Promise<GitLabGroup | null>;
+  createSubgroup(parentId: number, path: string, description: string): Promise<void>;
+  project(idOrPath: number | string): Promise<GitLabProject | null>;
+  createProject(namespaceId: number, path: string, description: string): Promise<void>;
+  setDefaultBranch(projectId: number, branch: string): Promise<void>;
+  branch(projectId: number, name: string): Promise<{ sha: string } | null>;
+  createBranch(projectId: number, name: string, ref: string): Promise<void>;
+  protection(projectId: number, branch: string): Promise<BranchProtection | null>;
+  protect(projectId: number, branch: string, levels: { push: number; merge: number }): Promise<void>;
+  unprotect(projectId: number, branch: string): Promise<void>;
+  /** Given to git for HTTPS pushes. Kept behind a method so it is not an enumerable field. */
+  pushToken(): string;
+}
+
+function parseBaseUrl(raw: string): string {
+  const bad = (why: string) => new GitLabError('malformed_url', `the GitLab base URL ${why}`);
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw bad('is not a valid URL');
+  }
+  if (url.username || url.password) throw bad('must not contain credentials');
+  if (url.search || url.hash) throw bad('must not contain a query or fragment');
+  const loopback = url.hostname === '127.0.0.1' || url.hostname === 'localhost';
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) throw bad('must use https');
+  return url.href.replace(/\/+$/, '');
+}
+
+export function createGitLabClient(options: { baseUrl: string; token: string; timeoutMs?: number }): GitLabClient {
+  const base = `${parseBaseUrl(options.baseUrl)}/api/v4`;
+  const enc = encodeURIComponent;
+
+  async function request(method: string, path: string, body?: unknown): Promise<{ found: boolean; text: string }> {
+    let response: Response;
+    let text: string;
+    try {
+      response = await fetch(base + path, {
+        method, redirect: 'manual', signal: AbortSignal.timeout(options.timeoutMs ?? 20_000),
+        headers: { 'private-token': options.token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      text = await response.text();
+    } catch {
+      // The underlying error is dropped on purpose: it can carry request details.
+      throw new GitLabError('network', `could not get an answer from GitLab (${method} ${path})`);
+    }
+    const what = `GitLab answered ${response.status} to ${method} ${path}`;
+    if (response.status === 404 && method === 'GET') return { found: false, text };
+    if (response.status === 401) throw new GitLabError('unauthorized', `${what}: the token was not accepted`);
+    if (response.status === 403) throw new GitLabError('forbidden', `${what}: the token is not allowed to do this`);
+    if (response.status === 409) throw new GitLabError('conflict', what);
+    if (response.status < 200 || response.status >= 300) throw new GitLabError('unexpected', what);
+    return { found: true, text };
+  }
+  async function get<T>(schema: z.ZodType<T>, path: string): Promise<T | null> {
+    const { found, text } = await request('GET', path);
+    if (!found) return null;
+    try {
+      return schema.parse(JSON.parse(text));
+    } catch {
+      throw new GitLabError('unexpected', `GitLab's answer to GET ${path} was not in the expected format`);
+    }
+  }
+  const levels = (items: z.infer<typeof Levels>) => items.map((l) => l.access_level ?? -1).sort((a, b) => a - b);
+
+  return {
+    async token() {
+      const found = await get(Token, '/personal_access_tokens/self');
+      if (!found) throw new GitLabError('unexpected', 'GitLab could not describe the token in use');
+      return found;
+    },
+    group: (path) => get(Group, `/groups/${enc(path)}`),
+    async createSubgroup(parentId, path, description) {
+      await request('POST', '/groups', { parent_id: parentId, path, name: path, description, visibility: 'private' });
+    },
+    project: (ref) => get(Project, `/projects/${enc(String(ref))}`),
+    async createProject(namespaceId, path, description) {
+      await request('POST', '/projects', { namespace_id: namespaceId, path, name: path, description, visibility: 'private', initialize_with_readme: false });
+    },
+    async setDefaultBranch(projectId, branch) {
+      await request('PUT', `/projects/${projectId}`, { default_branch: branch });
+    },
+    async branch(projectId, name) {
+      const found = await get(Branch, `/projects/${projectId}/repository/branches/${enc(name)}`);
+      return found ? { sha: found.commit.id } : null;
+    },
+    async createBranch(projectId, name, ref) {
+      await request('POST', `/projects/${projectId}/repository/branches`, { branch: name, ref });
+    },
+    async protection(projectId, branch) {
+      const found = await get(Protection, `/projects/${projectId}/protected_branches/${enc(branch)}`);
+      return found ? { push: levels(found.push_access_levels), merge: levels(found.merge_access_levels), allowForcePush: found.allow_force_push } : null;
+    },
+    async protect(projectId, branch, { push, merge }) {
+      await request('POST', `/projects/${projectId}/protected_branches`, { name: branch, push_access_level: push, merge_access_level: merge, allow_force_push: false });
+    },
+    async unprotect(projectId, branch) {
+      await request('DELETE', `/projects/${projectId}/protected_branches/${enc(branch)}`);
+    },
+    pushToken: () => options.token,
+  };
+}
