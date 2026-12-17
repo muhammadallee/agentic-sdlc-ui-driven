@@ -159,6 +159,25 @@ export function buildServer(options: ServerOptions) {
     keyOf(req);
     return engine.gitlab.apply(actorOf(req), req.params.id, bodyOf(req));
   });
+  app.get('/api/v1/releases', () => engine.releases.list());
+  app.get<{ Params: { id: string } }>('/api/v1/releases/:id', (req) => engine.releases.get(req.params.id));
+  app.post<{ Params: { id: string } }>('/api/v1/workspaces/:id/releases/preview', (req) => {
+    const accept = bodyOf(req).accept_commits ?? [];
+    if (!Array.isArray(accept) || !accept.every((sha): sha is string => typeof sha === 'string')) throw new EngineError('invalid', 'accept_commits must be a list of commit ids');
+    return engine.releases.preview(req.params.id, accept);
+  });
+  app.post<{ Params: { id: string } }>('/api/v1/workspaces/:id/releases', async (req, reply) => {
+    keyOf(req);
+    return reply.code(201).send(await engine.releases.authorize(actorOf(req), req.params.id, bodyOf(req)));
+  });
+  // There is no route that tags: tagging follows from an authorization and green pipelines.
+  for (const type of ['resume', 'unblock', 'cancel']) {
+    app.post<{ Params: { id: string } }>(`/api/v1/releases/:id/${type}`, (req, reply) => {
+      keyOf(req);
+      return reply.code(202).send(engine.releases.command(actorOf(req), req.params.id, { ...bodyOf(req), type }));
+    });
+  }
+
   command('clarifications/:questionId/answer', (rest, p) => ({ ...rest, type: 'answer', question_id: p.questionId }));
   command('clarifications/:questionId/defer', (rest, p) => ({ ...rest, type: 'defer', question_id: p.questionId }));
   command('manual-fix/capture', () => ({ type: 'capture_fix' }));

@@ -20,6 +20,7 @@ const { values } = parseArgs({
     role: { type: 'string', default: 'owner' },
     'phase-delay': { type: 'string', default: '1200' },
     'no-open': { type: 'boolean', default: false },
+    'release-poll-seconds': { type: 'string', default: '15' },
     // Live iterations call Claude and cost money, so they are off unless asked for.
     live: { type: 'boolean', default: false },
     'live-model': { type: 'string', default: 'sonnet' },
@@ -113,6 +114,21 @@ async function schedule(): Promise<void> {
   }
 }
 void schedule();
+
+// Releases wait on GitLab, so they are polled, on their own loop: a slow pipeline must not hold up iterations.
+async function pollReleases(): Promise<void> {
+  const every = Number(values['release-poll-seconds']) * 1000;
+  while (!stopping) {
+    let changed = false;
+    try {
+      changed = await engine.releases.tick();
+    } catch (e) {
+      if (!stopping) console.error('releases:', e);
+    }
+    await new Promise((r) => setTimeout(r, changed ? 250 : every));
+  }
+}
+void pollReleases();
 
 async function shutdown(): Promise<void> {
   if (stopping) return;
