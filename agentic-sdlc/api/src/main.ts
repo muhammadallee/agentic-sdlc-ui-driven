@@ -28,8 +28,16 @@ const { values } = parseArgs({
     'live-model': { type: 'string', default: 'sonnet' },
     'live-budget': { type: 'string', default: '2' },
     'live-timeout-minutes': { type: 'string', default: '30' },
+    // What all agents of one iteration may spend together before a person is asked. --live-budget is per agent run.
+    'iteration-budget': { type: 'string', default: '10' },
   },
 });
+
+const iterationBudgetUsd = Number(values['iteration-budget']);
+if (!(iterationBudgetUsd > 0)) {
+  console.error('--iteration-budget must be a positive number');
+  process.exit(2);
+}
 
 const roles = ['owner', 'approver', 'operator', 'viewer'] as const;
 const role = roles.find((r) => r === values.role);
@@ -71,7 +79,7 @@ if (values.live) {
 
 let engine: Engine;
 try {
-  engine = openEngine({ dataDir, phaseDelayMs: Number(values['phase-delay']), gitlab, ...(live ? { liveRunner: live.runner, portable: live.portable } : {}) });
+  engine = openEngine({ dataDir, iterationBudgetUsd, phaseDelayMs: Number(values['phase-delay']), gitlab, ...(live ? { liveRunner: live.runner, portable: live.portable } : {}) });
   live?.attach(engine);
 } catch (e) {
   if (e instanceof EngineError && e.code === 'locked') {
