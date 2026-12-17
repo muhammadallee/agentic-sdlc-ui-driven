@@ -22,6 +22,8 @@ export interface RepositoryConfig {
   base: string;
   /** Commands that decide whether the code is acceptable, each as [program, ...arguments]. Written by a person. */
   checks: string[][];
+  /** Where a backend keeps its DDL and migrations, relative to the repository. */
+  db_path?: string | undefined;
 }
 
 export interface WorkspaceLiveConfig {

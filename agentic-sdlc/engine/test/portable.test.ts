@@ -23,7 +23,7 @@ describe('context files (AC-04)', () => {
   it.each([backend, frontend])('$role files point at the canonical artifacts in the orchestration project', (input) => {
     for (const text of Object.values(renderContextFiles(input))) {
       expect(text).toContain('acme/bookmarks/agentic-sdlc');
-      expect(text).toContain('artifacts/product/requirements.md');
+      expect(text).toContain('artifacts/releases/<version>/');
     }
   });
   it('the frontend files say nothing about a database path', () => {

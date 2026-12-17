@@ -4,8 +4,9 @@
  * Each package gets a fresh checkout of the iteration branch. What it changed is compared with the
  * paths it was given, and either all of it becomes one commit on the branch or none of it does.
  */
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { renderContextFiles } from '../portable/context-files.ts';
 import { hideAgentFiles } from './agent-files.ts';
 import { PhaseBlockedError, type PhaseContext, type PhaseRunner } from '../engine/phase-runner.ts';
 import { ensureRepository, git, iterationBranch, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
@@ -20,6 +21,8 @@ export interface ImplementationOptions {
   configFor: (workspaceId: string) => WorkspaceLiveConfig;
   /** How many work packages of one iteration may have an agent running at once. */
   maxWorkers?: number;
+  /** The GitLab path of the workspace's orchestration project, or null if there is none yet. */
+  orchestrationFor?: (workspaceId: string) => Promise<string | null>;
 }
 
 /** Things that must not exist in an agent's directory at all, found before git looks at it. */
@@ -174,6 +177,49 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
     throw new PhaseBlockedError('Implementation finished without changing any file, so there is nothing to verify. Read the work packages in the approved plan: one of them may be telling the agent to wait for a decision. Unblock to run them again, or cancel the iteration.');
   }
 
+  /**
+   * Adds CLAUDE.md and AGENTS.md to a repository this iteration changed, as a commit of its own on the
+   * iteration branch. A file that already exists, in any spelling, belongs to the team and is not touched.
+   */
+  async function addContextFiles(ctx: PhaseContext, config: WorkspaceLiveConfig, role: RepositoryRole, gitDir: string): Promise<string | null> {
+    const orchestration = await options.orchestrationFor?.(ctx.doc.workspace_id);
+    const repository = config.repositories[role];
+    if (!orchestration || !repository) return null;
+    const branch = `refs/heads/${iterationBranch(ctx.doc.id)}`;
+    if (!(await git(['diff', '--name-only', `refs/heads/${repository.base}...${branch}`], { gitDir })).trim()) return null;
+    let rendered;
+    try {
+      const product = orchestration.split('/').at(-2) ?? orchestration;
+      rendered = renderContextFiles(role === 'backend'
+        ? { role, product, orchestration, dbSourcePath: repository.db_path ?? 'src/main/resources/db' }
+        : { role, product, orchestration });
+    } catch (e) {
+      return `CLAUDE.md and AGENTS.md were not added: ${e instanceof Error ? e.message : String(e)}.`;
+    }
+    const head = (await git(['rev-parse', branch], { gitDir })).trim();
+    const present = new Set((await git(['ls-tree', '--name-only', '-z', head], { gitDir })).split('\0').map((name) => name.toLowerCase()));
+    const missing = (['CLAUDE.md', 'AGENTS.md'] as const).filter((name) => !present.has(name.toLowerCase()));
+    if (missing.length === 0) return null;
+
+    const scratch = mkdtempSync(join(options.dataDir, 'work', `${ctx.doc.id}-context-`));
+    try {
+      const at = { gitDir, indexFile: join(scratch, 'index') };
+      await git(['read-tree', head], at);
+      for (const name of missing) {
+        const file = join(scratch, name);
+        writeFileSync(file, rendered[name]);
+        const blob = (await git(['hash-object', '-w', '--no-filters', '--', file], { gitDir })).trim();
+        await git(['update-index', '--add', '--cacheinfo', `100644,${blob},${name}`], at);
+      }
+      const tree = (await git(['write-tree'], at)).trim();
+      const commit = (await git(['commit-tree', tree, '-p', head, '-m', `Add ${missing.join(' and ')}`], { gitDir })).trim();
+      await git(['update-ref', branch, commit, head], { gitDir });
+    } finally {
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+    return `Added ${missing.map((name) => `\`${name}\``).join(' and ')}.`;
+  }
+
   return {
     async run(ctx) {
       const packages = planFrom(ctx);
@@ -190,13 +236,20 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
       });
       if (!ctx.findings) await refuseEmptyImplementation(ctx, config, gitDirs);
 
+      const notes = new Map<RepositoryRole, string>();
+      for (const [role, gitDir] of gitDirs) {
+        const note = await addContextFiles(ctx, config, role, gitDir);
+        if (note) notes.set(role, note);
+      }
+
       const sections = [`# Implementation, pass ${ctx.doc.passes.used}`];
       for (const [role, gitDir] of gitDirs) {
         const base = config.repositories[role]?.base ?? 'main';
         const branch = iterationBranch(ctx.doc.id);
         const head = (await git(['rev-parse', `refs/heads/${branch}`], { gitDir })).trim();
         const files = (await git(['diff', '--name-status', '--no-renames', `refs/heads/${base}...refs/heads/${branch}`], { gitDir })).trim();
-        sections.push(`## ${role}\n\nBranch \`${branch}\` at \`${head}\`.\n\n${files ? `\`\`\`text\n${files}\n\`\`\`` : 'No files changed.'}`);
+        const note = notes.get(role);
+        sections.push(`## ${role}\n\nBranch \`${branch}\` at \`${head}\`.\n\n${files ? `\`\`\`text\n${files}\n\`\`\`` : 'No files changed.'}${note ? `\n\n${note}` : ''}`);
       }
       return { content: `${sections.join('\n\n')}\n` };
     },

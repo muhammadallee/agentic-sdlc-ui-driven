@@ -24,6 +24,7 @@ const Repository = z.strictObject({
   remote: text,
   base: text.default('main'),
   checks: z.array(z.array(text).min(1)).default([]),
+  db_path: text.optional(),
 });
 const Config = z.strictObject({
   repositories: z.strictObject({ backend: Repository.optional(), frontend: Repository.optional() }),
@@ -104,6 +105,16 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
   });
   const leased = (runner: PhaseRunner) => withWriterLease(runner, (id) => portable.claim(id));
 
+  /** The path of the workspace's orchestration project, or null while GitLab is not set up. */
+  async function orchestrationFor(workspaceId: string): Promise<string | null> {
+    const bound = attached().gitlab.repositories(workspaceId);
+    const id = bound.projects.find((p) => p.role === 'orchestration')?.project_id;
+    if (!bound.base_url || !bound.complete || id === undefined) return null;
+    const token = await options.tokenFor(new URL(bound.base_url).origin);
+    if (!token) return null;
+    return (await createGitLabClient({ baseUrl: bound.base_url, token }).project(id))?.path_with_namespace ?? null;
+  }
+
   async function gitlabFor(workspaceId: string): Promise<MergeTarget | null> {
     const bound = attached().gitlab.repositories(workspaceId);
     if (!bound.base_url || !bound.complete) return null;
@@ -119,7 +130,7 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
     dataDir, guidelinesDir, agent, specKitInit,
     code: {
       discovery: discoveryRunner({ dataDir, guidelinesDir, agent, configFor }),
-      implementation: leased(implementationRunner({ dataDir, guidelinesDir, agent, configFor })),
+      implementation: leased(implementationRunner({ dataDir, guidelinesDir, agent, configFor, orchestrationFor })),
       verification: verificationRunner({
         dataDir, guidelinesDir, agent, specKitInit, configFor,
         oracleFor: (workspaceId) => {

@@ -22,11 +22,9 @@ export function renderContextFiles(input: ContextInput): Record<FileName, string
     '',
     '## Where decisions live',
     '',
-    `Requirements, specifications, plans and approvals are kept in the \`${input.orchestration}\` project. Read them there; do not copy them into this repository.`,
+    'Changes are specified, planned and approved in Agentic SDLC Mission Control. Do not copy those documents into this repository.',
     '',
-    '- Product requirements: `artifacts/product/requirements.md`',
-    '- Architecture and ADRs: `artifacts/product/architecture/`, `artifacts/product/adr/`',
-    '- Work for one iteration: `artifacts/iterations/<iteration-id>/`',
+    `What each release contains and how to deploy it is in the \`${input.orchestration}\` project, under \`artifacts/releases/<version>/\`.`,
     '',
     '## Rules',
     '',
@@ -42,7 +40,7 @@ export function renderContextFiles(input: ContextInput): Record<FileName, string
       `- All DDL, migrations and seed data are under \`${path}\`. Never edit a migration that has been released; add a new one.`,
     );
   } else {
-    lines.push('- The browser talks to the backend through its versioned REST API only.');
+    lines.push('- The browser talks to the backend through its REST API only.');
   }
   const body = lines.join('\n') + '\n';
   return {
