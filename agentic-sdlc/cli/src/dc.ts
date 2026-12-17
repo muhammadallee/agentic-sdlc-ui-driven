@@ -17,7 +17,8 @@ const USAGE = `usage: dc <command> [options]
   new-workspace <name>
   new-iteration --workspace <id> --title <t> (--requirements <text> | --requirements-file <path>) [--flow feature|defect_fix|brownfield]
                 [--defect-id <id> --reproduction <text> --expected <text>]   (defect_fix)
-  start|pause|resume|cancel|unblock|reapprove <iteration>
+  start|pause|resume|cancel|reapprove <iteration>
+  unblock <iteration> [--note <answer for the agents>]
   answer <iteration> <question> --text <answer>
   defer <iteration> <question> --reason <text>
   select <iteration> --file <selection.json>
@@ -49,7 +50,7 @@ function parse() {
         workspace: { type: 'string' }, title: { type: 'string' }, flow: { type: 'string', default: 'feature' },
         'defect-id': { type: 'string' }, reproduction: { type: 'string' }, expected: { type: 'string' },
         requirements: { type: 'string' }, 'requirements-file': { type: 'string' },
-        text: { type: 'string' }, reason: { type: 'string' }, file: { type: 'string' },
+        text: { type: 'string' }, note: { type: 'string' }, reason: { type: 'string' }, file: { type: 'string' },
         comment: { type: 'string' }, target: { type: 'string' },
         rationale: { type: 'string' }, risk: { type: 'string' }, control: { type: 'string' },
       },
@@ -145,8 +146,10 @@ async function main(): Promise<number> {
       print(accepted, `created ${accepted.iteration_id}`);
       return EXIT.ok;
     }
-    case 'start': case 'pause': case 'resume': case 'cancel': case 'unblock': case 'reapprove':
+    case 'start': case 'pause': case 'resume': case 'cancel': case 'reapprove':
       return send(need(args[0]), command, {});
+    case 'unblock':
+      return send(need(args[0]), command, values.note === undefined ? {} : { note: values.note });
     case 'answer':
       return send(need(args[0]), `clarifications/${encodeURIComponent(need(args[1]))}/answer`, { answer: need(values.text) });
     case 'defer':

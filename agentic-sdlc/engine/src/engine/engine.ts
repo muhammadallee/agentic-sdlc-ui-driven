@@ -633,6 +633,11 @@ export function openEngine(options: EngineOptions): Engine {
         move(doc, command.type, actor, ['previous_state_recorded']);
         break;
       case 'unblock': {
+        if (command.note) {
+          const stopped = phasesOf(doc.flow).filter((phase) => doc.phases[phase].status === 'FAILED');
+          if (stopped.length === 0) throw new EngineError('invalid', 'no phase of this iteration has stopped, so there is nothing to give this answer to');
+          for (const phase of stopped) (doc.overrides ??= []).push({ target_phase: phase, comment: command.note, actor_id: actor.id, actor_role: actor.role, timestamp: now() });
+        }
         move(doc, 'unblock', actor, ['blocker_resolved', 'previous_state_recorded']);
         doc.blocker = null;
         // A person looked at it and chose to continue: failed phases get a fresh set of attempts.

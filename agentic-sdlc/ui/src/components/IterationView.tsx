@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { api } from '../api.ts';
 import type { EngineEvent, Iteration, PhaseName, PhaseStatus, Policy, Role } from '../types.ts';
 import { ArchitectureSelection } from './ArchitectureSelection.tsx';
@@ -7,7 +8,7 @@ import { ReapprovalPanel } from './ReapprovalPanel.tsx';
 import { OracleReadinessPanel } from './OracleReadinessPanel.tsx';
 import { StatusPill } from './StatusPill.tsx';
 import { WorkPanel } from './WorkPanel.tsx';
-import { button, card, phaseLabels, sunken } from './ui.ts';
+import { button, card, field, phaseLabels, sunken } from './ui.ts';
 
 const phaseOrder: PhaseName[] = ['requirements', 'specify', 'clarify_apply', 'architecture_assess', 'architecture_design', 'planning', 'implementation', 'verification', 'merge'];
 const gateStatus = { APPROVED: 'approved', SKIPPED: 'skipped', NOT_APPLICABLE: 'not needed' };
@@ -36,7 +37,7 @@ const runnable = new Set(['RUNNING', 'WAITING_CLARIFICATION', 'WAITING_GATE', 'V
 
 function Controls({ iteration, role, act }: Pick<Props, 'iteration' | 'role' | 'act'>) {
   const can = role === 'owner' || role === 'operator';
-  const send = (action: 'start' | 'pause' | 'resume' | 'cancel' | 'unblock') => act(() => api.control(iteration.id, action, iteration.revision));
+  const send = (action: 'start' | 'pause' | 'resume' | 'cancel') => act(() => api.control(iteration.id, action, iteration.revision));
   const s = iteration.state;
   if (s === 'COMPLETED' || s === 'CANCELED') return null;
   return (
@@ -44,13 +45,30 @@ function Controls({ iteration, role, act }: Pick<Props, 'iteration' | 'role' | '
       {s === 'READY' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('start')}>Start</button>}
       {runnable.has(s) && <button type="button" className={button.secondary} disabled={!can} onClick={() => send('pause')}>Pause</button>}
       {s === 'PAUSED' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('resume')}>Resume</button>}
-      {s === 'BLOCKED' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('unblock')}>Blocker resolved, continue</button>}
       <button type="button" className={button.secondary} disabled={!can} onClick={() => send('cancel')}>Cancel iteration</button>
     </div>
   );
 }
 
-function NeedsYou({ iteration, onReviewGate, onAnswerQuestion }: Pick<Props, 'iteration' | 'onReviewGate' | 'onAnswerQuestion'>) {
+function Blocked({ iteration, role, act }: Pick<Props, 'iteration' | 'role' | 'act'>) {
+  const [answer, setAnswer] = useState('');
+  const can = role === 'owner' || role === 'operator';
+  return (
+    <div className={`${card} flex flex-col gap-md`}>
+      <div role="status" className="bg-danger-muted text-on-danger-muted rounded-md p-md font-body text-body whitespace-pre-wrap break-words">Blocked: {iteration.blocker}</div>
+      <div className="flex flex-col gap-xs">
+        <label htmlFor="blocker-answer" className="font-label text-label text-foreground">Your answer (optional)</label>
+        <p id="blocker-answer-help" className="font-body text-body-sm text-foreground-muted">If it asks you to decide something, write the decision here. The agents get it when the work continues. Leave it empty if you fixed the cause some other way.</p>
+        <textarea id="blocker-answer" aria-describedby="blocker-answer-help" className={field} rows={3} maxLength={4000} disabled={!can} value={answer} onChange={(e) => setAnswer(e.target.value)} />
+      </div>
+      <div>
+        <button type="button" className={button.primary} disabled={!can} onClick={() => act(() => api.control(iteration.id, 'unblock', iteration.revision, answer.trim() || undefined))}>Blocker resolved, continue</button>
+      </div>
+    </div>
+  );
+}
+
+function NeedsYou({ iteration, role, act, onReviewGate, onAnswerQuestion }: Pick<Props, 'iteration' | 'role' | 'act' | 'onReviewGate' | 'onAnswerQuestion'>) {
   if (iteration.state === 'WAITING_GATE' && iteration.gate) {
     return (
       <div className={`${card} flex flex-wrap items-center justify-between gap-md`}>
@@ -77,7 +95,7 @@ function NeedsYou({ iteration, onReviewGate, onAnswerQuestion }: Pick<Props, 'it
     );
   }
   if (iteration.state === 'BLOCKED') {
-    return <div role="status" className="bg-danger-muted text-on-danger-muted rounded-lg p-lg font-body text-body whitespace-pre-wrap break-words">Blocked: {iteration.blocker}</div>;
+    return <Blocked key={iteration.id} iteration={iteration} role={role} act={act} />;
   }
   return null;
 }

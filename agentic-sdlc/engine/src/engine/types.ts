@@ -60,7 +60,8 @@ export interface GateRecord {
 
 /** A Fix instruction from an accountable person. It outranks guidelines, so it is kept. */
 export interface Override {
-  gate: GateId;
+  /** The gate it was asked for at. Absent for an answer given when unblocking. */
+  gate?: GateId;
   target_phase: PhaseName;
   comment: string;
   actor_id: string;
@@ -153,7 +154,8 @@ export const Command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('pause') }),
   z.strictObject({ type: z.literal('resume') }),
   z.strictObject({ type: z.literal('cancel') }),
-  z.strictObject({ type: z.literal('unblock') }),
+  // The note is a person's answer to whatever stopped the iteration. It goes to the phase that runs next.
+  z.strictObject({ type: z.literal('unblock'), note: text.max(4000).optional() }),
   z.strictObject({ type: z.literal('reapprove') }),
   z.strictObject({ type: z.literal('capture_fix') }),
   z.strictObject({ type: z.literal('authorize_new_run') }),

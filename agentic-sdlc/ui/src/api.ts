@@ -65,8 +65,8 @@ export const api = {
   releasePreview: (workspaceId: string, acceptCommits: string[]) => request<ReleasePreview>('POST', `${workspacePath(workspaceId)}/releases/preview`, { accept_commits: acceptCommits }),
   authorizeRelease: (workspaceId: string, input: { version: string; confirm: string; accept_commits: string[] }) => request<Release>('POST', `${workspacePath(workspaceId)}/releases`, input),
   releaseCommand: (id: string, type: 'resume' | 'unblock' | 'cancel', revision: number) => request<Release>('POST', `/releases/${encodeURIComponent(id)}/${type}`, { expected_revision: revision }),
-  control: (id: string, action: 'start' | 'pause' | 'resume' | 'cancel' | 'unblock' | 'reapprove', revision: number) =>
-    request<Accepted>('POST', `${iterationPath(id)}/${action}`, { expected_revision: revision }),
+  control: (id: string, action: 'start' | 'pause' | 'resume' | 'cancel' | 'unblock' | 'reapprove', revision: number, note?: string) =>
+    request<Accepted>('POST', `${iterationPath(id)}/${action}`, { expected_revision: revision, ...(note ? { note } : {}) }),
   work: (id: string) => request<IterationWork>('GET', `${iterationPath(id)}/work`),
   raiseBudget: (id: string, amount: number, revision: number) =>
     request<Accepted>('POST', `${iterationPath(id)}/budget`, { amount_usd: amount, expected_revision: revision }),

@@ -68,6 +68,22 @@ describe('dc', () => {
     expect((await dc('defer', id, 'Q1', '--reason', 'ask legal')).code).toBe(0);
     expect((await dc('status', id)).code).toBe(20);
   });
+  it('unblock --note passes the answer on', async () => {
+    const id = await newIteration();
+    await dc('start', id);
+    await engine.runUntilIdle();
+    await dc('gate', id, 'G1', 'approve');
+    await engine.runUntilIdle();
+    await dc('defer', id, 'Q1', '--reason', 'ask legal');
+    const sent: unknown[] = [];
+    const execute = engine.execute.bind(engine);
+    engine.execute = ((actor, iteration, command, options) => {
+      sent.push(command);
+      return execute(actor, iteration, command, options);
+    }) as typeof engine.execute;
+    await dc('unblock', id, '--note', 'Legal says yes.');
+    expect(sent).toEqual([{ type: 'unblock', note: 'Legal says yes.' }]);
+  });
   it('creates a defect fix with its defect details, and a brownfield iteration', async () => {
     const ws = JSON.parse((await dc('new-workspace', 'Links', '--json')).out) as { id: string };
     const base = ['new-iteration', '--workspace', ws.id, '--title', 'Delete twice', '--requirements', 'Fix it.', '--json'];
