@@ -233,6 +233,22 @@ describe('the pipeline gate', () => {
     expect(await settle()).toMatchObject({ state: 'BLOCKED', status: expect.stringContaining('release profile') });
     expect(tags()).toEqual([]);
   });
+  it('the approver is shown which jobs will have to pass', async () => {
+    expect((await service.preview(ws)).required_jobs).toEqual({ frontend: ['test'], backend: ['test'], orchestration: ['integration', 'security'] });
+  });
+  it('dropping a failing job from the profile after authorization does not make it optional', async () => {
+    await untilPipelines();
+    profile = { jobs: { frontend: ['test'], backend: ['test'], orchestration: ['integration'] } };
+    pipeline(web);
+    pipeline(ops, 'success', { security: 'failed' });
+    expect(await settle()).toMatchObject({ state: 'BLOCKED', status: expect.stringContaining('security') });
+    expect(tags()).toEqual([]);
+  });
+  it('a profile that changed while the approver was reading has to be reviewed again', async () => {
+    const preview = await service.preview(ws);
+    profile = { jobs: { frontend: ['test'], backend: ['test'], orchestration: ['integration'] } };
+    await expect(service.authorize(approver, ws, { version: preview.version, confirm: preview.hash, accept_commits: [] })).rejects.toThrow(/changed since/);
+  });
   it('main moving after authorization blocks (AC-38)', async () => {
     await untilPipelines();
     gl.commit(web, sha('e'), 'web-late');
@@ -278,9 +294,26 @@ describe('tagging and publishing', () => {
     await green();
     const doc = await settle();
     expect(doc.evidence.frontend).toMatchObject({ pipeline_id: 1 });
-    expect(doc.assets.map((a) => a.name)).toEqual(['release-notes.docx', 'transition-plan.docx']);
+    expect(doc.assets.map((a) => a.name)).toEqual(['release-notes.docx', 'transition-plan.docx', 'release-manifest.json']);
     for (const asset of doc.assets) expect(asset.sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(gl.packages.size).toBe(2);
+    expect(gl.packages.size).toBe(3);
+  });
+  it('a manifest of every component, tagged or not, is published with the release (AC-42)', async () => {
+    await green();
+    await settle();
+    const entry = [...gl.packages].find(([key]) => key.endsWith('release-manifest.json'));
+    const manifest: unknown = JSON.parse(Buffer.from(entry?.[1] ?? new Uint8Array()).toString('utf8'));
+    expect(manifest).toMatchObject({
+      release_id: 'R-0001',
+      version: '1.0.0.0',
+      iterations: ['I-0001'],
+      components: {
+        frontend: { project_id: web, baseline_sha: sha('1'), candidate_sha: sha('b'), changed: true, tag: 'v1.0.0.0', pipeline_id: 1 },
+        backend: { project_id: api, baseline_sha: sha('2'), candidate_sha: sha('2'), changed: false, tag: null },
+        orchestration: { project_id: ops, baseline_sha: sha('3'), candidate_sha: sha('7'), changed: true, tag: 'v1.0.0.0' },
+      },
+      assets: [{ name: 'release-notes.docx' }, { name: 'transition-plan.docx' }],
+    });
   });
   it('a failure after the first tag stops at PARTIAL_TAG and waits for a person (AC-39)', async () => {
     await green();
@@ -296,6 +329,15 @@ describe('tagging and publishing', () => {
     service.command(owner, partial.id, { type: 'resume', expected_revision: partial.revision });
     expect((await settle()).state).toBe('PUBLISHED');
     expect(tags()).toEqual([`${web}/v1.0.0.0`, `${ops}/v1.0.0.0`].sort());
+  });
+  it('a required pipeline that turned red after the first tag stops the remaining tags', async () => {
+    await green();
+    gl.failOn('POST', new RegExp(`/projects/${ops}/repository/tags`));
+    const partial = await settle();
+    pipeline(ops, 'failed');
+    service.command(owner, partial.id, { type: 'resume', expected_revision: partial.revision });
+    expect(await settle()).toMatchObject({ state: 'PARTIAL_TAG', status: expect.stringContaining('failed') });
+    expect(tags()).toEqual([`${web}/v1.0.0.0`]);
   });
   it('a partial release cannot be canceled', async () => {
     await green();
@@ -316,7 +358,7 @@ describe('tagging and publishing', () => {
     expect(partial.state).toBe('PARTIAL_PUBLISH');
     service.command(approver, partial.id, { type: 'resume', expected_revision: partial.revision });
     expect((await settle()).state).toBe('PUBLISHED');
-    expect(gl.packages.size).toBe(2);
+    expect(gl.packages.size).toBe(3);
   });
   it('a restart between any two steps carries on from the journal', async () => {
     await green();

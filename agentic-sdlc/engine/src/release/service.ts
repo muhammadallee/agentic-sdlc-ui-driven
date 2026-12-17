@@ -52,6 +52,8 @@ export interface ReleasePreview {
   iterations: IterationRef[];
   components: ReleaseComponent[];
   unapproved: { role: Role; sha: string }[];
+  /** The jobs that will have to pass, or null if the workspace has no release profile. */
+  required_jobs: ReleaseProfile['jobs'] | null;
   problems: string[];
 }
 
@@ -69,6 +71,8 @@ export interface ReleaseDoc {
   /** As they will be tagged. Differs from `authorized` only by the merged release documents. */
   components: ReleaseComponent[];
   accepted_commits: string[];
+  /** The profile as it was when the release was authorized. Later edits do not apply to it. */
+  required_jobs: ReleaseProfile['jobs'] | null;
   evidence: Partial<Record<Role, { pipeline_id: number; job_ids: number[] }>>;
   assets: PublishedAsset[];
   intent: ReleaseIntent | null;
@@ -205,11 +209,12 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
     }
     const scope = planScope(facts, approved, new Set(acceptCommits));
     if (problems.length === 0 || scope.unapproved.length > 0) problems.push(...scope.problems);
+    const requiredJobs = options.profileFor(workspaceId)?.jobs ?? null;
 
     return {
       version: nextVersion(published.map((r) => r.version)),
-      hash: createHash('sha256').update(JSON.stringify({ iterations, components })).digest('hex'),
-      iterations, components, unapproved: scope.unapproved, problems,
+      hash: createHash('sha256').update(JSON.stringify({ iterations, components, required_jobs: requiredJobs })).digest('hex'),
+      iterations, components, unapproved: scope.unapproved, required_jobs: requiredJobs, problems,
     };
   }
 
@@ -219,6 +224,20 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
       components: doc.authorized.map(({ role, baseline, candidate, changed, commits }) => ({ role, baseline, candidate, commits, changed: changed || role === 'orchestration' })),
     });
     return documents.map((d) => ({ name: d.name, markdown: d.markdown, docx: markdownToDocx(d.markdown) }));
+  }
+  /** What was released, for whoever has to verify it later. Holds nothing that differs between retries. */
+  function manifestFile(doc: ReleaseDoc, documents: { name: string; docx: Uint8Array }[]) {
+    const components = Object.fromEntries(doc.components.map((c) => [c.role, {
+      project_id: c.project_id, baseline_sha: c.baseline, candidate_sha: c.candidate, changed: c.changed,
+      tag: c.changed ? `v${doc.version}` : null,
+      pipeline_id: doc.evidence[c.role]?.pipeline_id ?? null, job_ids: doc.evidence[c.role]?.job_ids ?? [],
+    }]));
+    const manifest = {
+      release_id: doc.id, version: doc.version, iterations: doc.iterations.map((i) => i.id), components,
+      required_jobs: doc.required_jobs, accepted_commits: doc.accepted_commits,
+      assets: documents.map((d) => ({ name: `${d.name}.docx`, sha256: createHash('sha256').update(d.docx).digest('hex') })),
+    };
+    return { name: 'release-manifest.json', content: new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`) };
   }
   const repositoryFiles = (doc: ReleaseDoc) => documentFiles(doc).flatMap((d) => [
     { path: `artifacts/releases/${doc.version}/${d.name}.md`, content: new TextEncoder().encode(d.markdown) },
@@ -235,14 +254,14 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
   }
 
   async function judge(connection: ReleaseConnection, doc: ReleaseDoc) {
-    const profile = options.profileFor(doc.workspace_id);
-    if (!profile) return { failed: ['This workspace has no release profile, so there is no definition of which pipeline jobs must pass.'], waiting: [], evidence: {} };
+    const required = doc.required_jobs;
+    if (!required) return { failed: ['This workspace had no release profile when the release was authorized, so there is no definition of which pipeline jobs must pass. Add one, cancel this release and authorize it again.'], waiting: [], evidence: {} };
     const failed: string[] = [];
     const waiting: string[] = [];
     const evidence: ReleaseDoc['evidence'] = {};
     for (const component of doc.components.filter((c) => c.changed)) {
       const result = await judgePipeline(
-        { role: component.role, sha: component.candidate, ref: 'main', source: 'push', jobs: profile.jobs[component.role] ?? [] },
+        { role: component.role, sha: component.candidate, ref: 'main', source: 'push', jobs: required[component.role] ?? [] },
         await connection.release.pipelines(component.project_id, component.candidate),
         (pipelineId) => connection.release.jobs(component.project_id, pipelineId),
       );
@@ -332,17 +351,23 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
 
       case 'TAGGING': {
         if (!doc.intent) return false;
-        const result = await tagRelease(connection.release, doc.intent);
+        const intent = doc.intent;
+        // Whether a stop is a clean one depends on whether an earlier run already tagged something.
+        const stop = async (reason: string) => {
+          let existing = 0;
+          for (const component of intent.components) {
+            const tag = await connection.release.tag(component.project_id, `v${doc.version}`);
+            if (tag?.sha === component.sha && tag.message.includes(doc.id)) existing += 1;
+          }
+          return existing > 0 ? step(doc, 'partial_tag', ['some_but_not_all_tags_created'], reason) : block(doc, reason);
+        };
+        // A resume can come long after the evidence was gathered, and a required pipeline can have been re-run since.
+        const { failed, waiting } = await judge(connection, doc);
+        if (failed.length > 0 || waiting.length > 0) return stop([...failed, ...waiting].join('\n'));
+        const result = await tagRelease(connection.release, intent);
         if (result.status === 'tagged') return step(doc, 'tags_verified', ['all_intended_tags_verified_remotely'], 'All tags are in place.');
         if (result.status === 'partial') return step(doc, 'partial_tag', ['some_but_not_all_tags_created'], `Created for ${result.done.join(', ')}; not yet for ${result.missing.join(', ')}. ${result.reason}`);
-        // Whether this is a clean stop depends on whether an earlier run already tagged something.
-        let existing = 0;
-        for (const component of doc.intent.components) {
-          const tag = await connection.release.tag(component.project_id, `v${doc.version}`);
-          if (tag?.sha === component.sha && tag.message.includes(doc.id)) existing += 1;
-        }
-        if (existing > 0) return step(doc, 'partial_tag', ['some_but_not_all_tags_created'], result.reason);
-        return block(doc, result.reason);
+        return stop(result.reason);
       }
 
       case 'PUBLISHING': {
@@ -351,7 +376,7 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
         const result = await publishRelease(connection.release, doc.intent, {
           hostProjectId: orchestration.project_id,
           description: documents.find((d) => d.name === 'release-notes')?.markdown ?? '',
-          assets: documents.map((d) => ({ name: `${d.name}.docx`, content: d.docx })),
+          assets: [...documents.map((d) => ({ name: `${d.name}.docx`, content: d.docx })), manifestFile(doc, documents)],
         });
         if (result.status === 'published') return step(doc, 'published', ['all_tags_releases_and_assets_verified'], 'Published.', (d) => void (d.assets = result.assets));
         return step(doc, 'partial_publish', ['some_publish_operations_failed'], result.reason);
@@ -391,7 +416,7 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
           id: `R-${String(list().length + 1).padStart(4, '0')}`,
           workspace_id: workspaceId, version, state: 'DRAFT', revision: 0, status: '',
           iterations: seen.iterations, authorized: seen.components, components: seen.components,
-          accepted_commits: accept_commits, evidence: {}, assets: [], intent: null,
+          accepted_commits: accept_commits, required_jobs: seen.required_jobs, evidence: {}, assets: [], intent: null,
           authorized_by: { id: actor.id, role: actor.role, at: new Date().toISOString() },
         };
         move(created, 'authorize', actor, ['version_valid_and_unused', 'scope_approved'], 'Authorized.');
