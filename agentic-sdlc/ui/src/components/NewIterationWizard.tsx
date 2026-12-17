@@ -1,0 +1,127 @@
+import { useState } from 'react';
+import { api } from '../api.ts';
+import type { Workspace } from '../types.ts';
+import { Modal } from './Modal.tsx';
+import { button, field, sunken } from './ui.ts';
+
+const flows = [
+  { id: 'feature', label: 'Feature', hint: 'New behaviour, through all five gates.' },
+  { id: 'defect_fix', label: 'Defect fix', hint: 'Recorded as a defect. Stage selection for defects arrives in M6.' },
+  { id: 'brownfield', label: 'Brownfield', hint: 'Recorded as brownfield. Discovery of an existing codebase arrives in M6.' },
+];
+
+export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspaces: Workspace[]; onCreated: (iterationId: string) => void; onClose: () => void }) {
+  const [step, setStep] = useState(0);
+  const [workspaceId, setWorkspaceId] = useState(workspaces[0]?.id ?? '');
+  const [newName, setNewName] = useState('');
+  const [projects, setProjects] = useState<string[]>([]);
+  const [flow, setFlow] = useState('feature');
+  const [title, setTitle] = useState('');
+  const [requirements, setRequirements] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const creating = workspaceId === '';
+
+  async function run(fn: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function next() {
+    if (step === 0) {
+      if (creating && !newName.trim()) return setError('Name the product workspace.');
+      return void run(async () => {
+        setProjects(creating ? (await api.preview(newName)).projects : []);
+        setStep(1);
+      });
+    }
+    if (!title.trim() || !requirements.trim()) return setError('A title and the requirements are both needed.');
+    void run(async () => {
+      let id = workspaceId;
+      if (creating) {
+        id = (await api.createWorkspace(newName.trim())).id;
+        // If the next call fails, a retry must not create a second workspace.
+        setWorkspaceId(id);
+      }
+      onCreated((await api.createIteration({ workspace_id: id, title: title.trim(), flow, requirements: requirements.trim() })).iteration_id);
+    });
+  }
+
+  async function upload(file: File | undefined) {
+    if (file) setRequirements(await file.text());
+  }
+
+  const footer = (
+    <>
+      <button type="button" className={button.secondary} onClick={step === 0 ? onClose : () => { setError(null); setStep(0); }}>
+        {step === 0 ? 'Cancel' : 'Back'}
+      </button>
+      <button type="button" className={button.primary} disabled={busy} onClick={next}>
+        {step === 0 ? 'Continue' : 'Create iteration'}
+      </button>
+    </>
+  );
+
+  return (
+    <Modal eyebrow={`Step ${step + 1} of 2`} title="New iteration" onClose={onClose} footer={footer}>
+      {step === 0 ? (
+        <>
+          <label className="flex flex-col gap-xs font-label text-label text-foreground">
+            Product workspace
+            <select className={field} value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)}>
+              {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              <option value="">Create a new workspace</option>
+            </select>
+          </label>
+          {creating && (
+            <label className="flex flex-col gap-xs font-label text-label text-foreground">
+              Workspace name
+              <input className={field} value={newName} onChange={(e) => setNewName(e.target.value)} />
+            </label>
+          )}
+          <fieldset className="flex flex-col gap-sm">
+            <legend className="font-label text-label text-foreground mb-xs">Flow</legend>
+            {flows.map((f) => (
+              <label key={f.id} className={`flex items-start gap-sm rounded-md p-md cursor-pointer border ${flow === f.id ? 'bg-primary-muted border-primary' : 'bg-surface-sunken border-border hover:border-border-strong'}`}>
+                <input type="radio" name="flow" className="mt-xs" checked={flow === f.id} onChange={() => setFlow(f.id)} />
+                <span className="flex flex-col">
+                  <span className="font-label text-label text-foreground">{f.label}</span>
+                  <span className="font-body text-body-sm text-foreground-muted">{f.hint}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        </>
+      ) : (
+        <>
+          {projects.length > 0 && (
+            <div className={`${sunken} flex flex-col gap-xs`}>
+              <span className="font-label text-label text-foreground-muted">GitLab projects this workspace will get (preview only, nothing is created yet)</span>
+              <ul className="font-mono text-mono text-foreground">{projects.map((p) => <li key={p}>{p}</li>)}</ul>
+            </div>
+          )}
+          <label className="flex flex-col gap-xs font-label text-label text-foreground">
+            Title
+            <input className={field} value={title} onChange={(e) => setTitle(e.target.value)} />
+          </label>
+          <label className="flex flex-col gap-xs font-label text-label text-foreground">
+            Requirements
+            <textarea className={field} rows={6} value={requirements} onChange={(e) => setRequirements(e.target.value)} placeholder="Paste or type the requirements" />
+          </label>
+          <label className="flex flex-col gap-xs font-label text-label text-foreground">
+            Or load them from a text or Markdown file
+            <input type="file" accept=".md,.txt,text/plain,text/markdown" className="font-body text-body-sm" onChange={(e) => void upload(e.target.files?.[0])} />
+          </label>
+        </>
+      )}
+      {error && <p role="alert" className="font-label text-label text-on-danger-muted">{error}</p>}
+    </Modal>
+  );
+}

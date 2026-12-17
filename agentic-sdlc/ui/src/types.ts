@@ -1,0 +1,89 @@
+/** Shapes returned by the control API. The UI does not import engine code. */
+export type IterationState =
+  | 'DRAFT' | 'PROVISIONING' | 'READY' | 'RUNNING' | 'WAITING_CLARIFICATION' | 'WAITING_GATE'
+  | 'FIX_REQUESTED' | 'REAPPROVAL_REQUIRED' | 'PAUSED' | 'BLOCKED' | 'MANUAL_FIX_REQUIRED'
+  | 'VERIFYING' | 'MR_OPEN' | 'MERGING' | 'MERGED' | 'COMPLETED' | 'CANCELED';
+export type PhaseName =
+  | 'requirements' | 'specify' | 'clarify_apply' | 'architecture_assess' | 'architecture_design'
+  | 'planning' | 'implementation' | 'verification' | 'merge';
+export type PhaseStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'BLOCKED' | 'SKIPPED' | 'STALE';
+export type GateId = 'G1' | 'G2' | 'G3' | 'G4' | 'G5';
+export type Role = 'owner' | 'approver' | 'operator' | 'viewer' | 'engine' | 'worker';
+
+export interface Actor {
+  id: string;
+  role: Role;
+}
+export interface Option {
+  id: string;
+  label: string;
+  fits: string;
+  tradeoff: string;
+}
+export interface Recommendation {
+  simulated: boolean;
+  requirements_revision: string;
+  missing_information: string[];
+  backend: { recommended: string; rationale: string; evidence: string[]; options: Option[]; dependency_rules: string[] };
+  topology: { recommended: string; rationale: string; options: Option[] };
+  patterns: { recommended: string[]; options: Option[] };
+  frontend: { recommended: string; rationale: string; evidence: string[]; options: Option[]; dependency_rules: string[] };
+}
+export interface SelectionInput {
+  backend: { organization: string; topology: string; optional_patterns: string[] };
+  frontend: { organization: string };
+  rationale?: string;
+}
+export interface Question {
+  id: string;
+  question: string;
+  context: string;
+  options: string[];
+  recommended: string;
+  answer: { text: string; actor_id: string; timestamp: string } | null;
+}
+export interface Iteration {
+  id: string;
+  workspace_id: string;
+  title: string;
+  flow: 'feature' | 'defect_fix' | 'brownfield';
+  requirements: string;
+  state: IterationState;
+  previous_state: IterationState | null;
+  revision: number;
+  waiting_for: 'questions' | 'architecture_selection' | null;
+  phases: Record<PhaseName, { status: PhaseStatus; generation: number; error: string | null }>;
+  passes: { used: number; max: number };
+  gate: { id: GateId; opened_at: string; artifact_hashes: Record<string, string> } | null;
+  gates: Partial<Record<GateId, { status: 'APPROVED' | 'SKIPPED'; actor_id: string; timestamp: string; comment: string | null }>>;
+  questions: { items: Question[] } | null;
+  architecture: { recommendation: Recommendation; selection: unknown } | null;
+  blocker: string | null;
+  updated_at: string;
+}
+export interface Workspace {
+  id: string;
+  name: string;
+  created_at: string;
+}
+export interface Policy {
+  gates: Record<GateId, { title: string; skippable: boolean; skip_forbidden_reason?: string; fix_targets: string[] }>;
+}
+export interface OracleReadiness {
+  database_engine: 'oracle';
+  status: 'NOT_CONFIGURED' | 'READY' | 'BLOCKED';
+  profile: { profile_id: string; oracle_version: string; service_name: string; environment: string; schema_ref: string } | null;
+  reasons: string[];
+}
+export interface EngineEvent {
+  id: number;
+  type: string;
+  occurred_at: string;
+  iteration_id: string | null;
+  actor: Actor;
+  data: Record<string, unknown>;
+}
+export type GateDecision =
+  | { action: 'APPROVE'; comment?: string }
+  | { action: 'FIX'; comment: string; target_phase: string }
+  | { action: 'SKIP'; rationale: string; risk: string; compensating_control: string };

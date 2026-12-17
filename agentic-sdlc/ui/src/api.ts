@@ -1,0 +1,64 @@
+import type { Actor, GateDecision, Iteration, OracleReadiness, Policy, SelectionInput, Workspace } from './types.ts';
+
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+let csrfToken = '';
+
+async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (method === 'POST') {
+    headers['content-type'] = 'application/json';
+    headers['x-csrf-token'] = csrfToken;
+    headers['idempotency-key'] = crypto.randomUUID();
+  }
+  const res = await fetch(`/api/v1${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const json: unknown = await res.json();
+  if (!res.ok) throw new ApiError(res.status, (json as { error?: { message?: string } }).error?.message ?? res.statusText);
+  return json as T;
+}
+
+/** Signs in from a launch link if there is one, otherwise resumes the cookie session. Null means signed out. */
+export async function connectSession(): Promise<Actor | null> {
+  const token = new URLSearchParams(window.location.hash.slice(1)).get('token');
+  if (token) window.history.replaceState(null, '', window.location.pathname);
+  try {
+    const session = token
+      ? await request<{ actor: Actor; csrf_token: string }>('POST', '/session', { token })
+      : await request<{ actor: Actor; csrf_token: string }>('GET', '/session');
+    csrfToken = session.csrf_token;
+    return session.actor;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) return null;
+    throw e;
+  }
+}
+
+type Accepted = { job_id: string; iteration_id: string; revision: number };
+const iterationPath = (id: string) => `/iterations/${encodeURIComponent(id)}`;
+
+export const api = {
+  iterations: () => request<Iteration[]>('GET', '/iterations'),
+  workspaces: () => request<Workspace[]>('GET', '/workspaces'),
+  policy: () => request<Policy>('GET', '/policy'),
+  readiness: (workspaceId: string) => request<OracleReadiness>('GET', `/workspaces/${encodeURIComponent(workspaceId)}/database/readiness`),
+  preview: (name: string) => request<{ simulated: boolean; projects: string[] }>('POST', '/workspaces/preview', { name }),
+  createWorkspace: (name: string) => request<Workspace>('POST', '/workspaces', { name }),
+  createIteration: (input: { workspace_id: string; title: string; flow: string; requirements: string }) => request<Accepted>('POST', '/iterations', input),
+  control: (id: string, action: 'start' | 'pause' | 'resume' | 'cancel' | 'unblock', revision: number) =>
+    request<Accepted>('POST', `${iterationPath(id)}/${action}`, { expected_revision: revision }),
+  answer: (id: string, questionId: string, answer: string, revision: number) =>
+    request<Accepted>('POST', `${iterationPath(id)}/clarifications/${encodeURIComponent(questionId)}/answer`, { answer, expected_revision: revision }),
+  defer: (id: string, questionId: string, reason: string, revision: number) =>
+    request<Accepted>('POST', `${iterationPath(id)}/clarifications/${encodeURIComponent(questionId)}/defer`, { reason, expected_revision: revision }),
+  select: (id: string, selection: SelectionInput, revision: number) =>
+    request<Accepted>('POST', `${iterationPath(id)}/architecture/selection`, { ...selection, expected_revision: revision }),
+  decide: (id: string, gateId: string, decision: GateDecision, revision: number) =>
+    request<Accepted>('POST', `${iterationPath(id)}/gates/${gateId}/decision`, { ...decision, expected_revision: revision }),
+};

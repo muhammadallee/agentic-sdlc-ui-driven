@@ -1,0 +1,177 @@
+import { api } from '../api.ts';
+import type { EngineEvent, Iteration, PhaseName, PhaseStatus, Role } from '../types.ts';
+import { ArchitectureSelection } from './ArchitectureSelection.tsx';
+import { OracleReadinessPanel } from './OracleReadinessPanel.tsx';
+import { StatusPill } from './StatusPill.tsx';
+import { button, card, phaseLabels, sunken } from './ui.ts';
+
+const phaseOrder: PhaseName[] = ['requirements', 'specify', 'clarify_apply', 'architecture_assess', 'architecture_design', 'planning', 'implementation', 'verification', 'merge'];
+const nodeStyles: Record<PhaseStatus, string> = {
+  PENDING: 'bg-surface border-border text-foreground-muted',
+  RUNNING: 'bg-primary-muted border-primary text-on-primary-muted animate-blue-pulse',
+  SUCCEEDED: 'bg-success-muted border-success text-on-success-muted',
+  FAILED: 'bg-danger-muted border-danger text-on-danger-muted',
+  BLOCKED: 'bg-danger-muted border-danger text-on-danger-muted',
+  SKIPPED: 'bg-surface-sunken border-border text-foreground-muted',
+  STALE: 'bg-warning-muted border-warning text-on-warning-muted',
+};
+
+interface Props {
+  view: 'live-flow' | 'details';
+  iteration: Iteration;
+  events: EngineEvent[];
+  role: Role;
+  act: (fn: () => Promise<unknown>) => void;
+  onReviewGate: () => void;
+  onAnswerQuestion: (id: string) => void;
+}
+
+const runnable = new Set(['RUNNING', 'WAITING_CLARIFICATION', 'WAITING_GATE', 'VERIFYING']);
+
+function Controls({ iteration, role, act }: Pick<Props, 'iteration' | 'role' | 'act'>) {
+  const can = role === 'owner' || role === 'operator';
+  const send = (action: 'start' | 'pause' | 'resume' | 'cancel' | 'unblock') => act(() => api.control(iteration.id, action, iteration.revision));
+  const s = iteration.state;
+  if (s === 'COMPLETED' || s === 'CANCELED') return null;
+  return (
+    <div className="flex flex-wrap gap-sm">
+      {s === 'READY' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('start')}>Start</button>}
+      {runnable.has(s) && <button type="button" className={button.secondary} disabled={!can} onClick={() => send('pause')}>Pause</button>}
+      {s === 'PAUSED' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('resume')}>Resume</button>}
+      {s === 'BLOCKED' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('unblock')}>Blocker resolved, continue</button>}
+      <button type="button" className={button.secondary} disabled={!can} onClick={() => send('cancel')}>Cancel iteration</button>
+    </div>
+  );
+}
+
+function NeedsYou({ iteration, onReviewGate, onAnswerQuestion }: Pick<Props, 'iteration' | 'onReviewGate' | 'onAnswerQuestion'>) {
+  if (iteration.state === 'WAITING_GATE' && iteration.gate) {
+    return (
+      <div className={`${card} flex flex-wrap items-center justify-between gap-md`}>
+        <p className="font-body text-body text-foreground">Gate <span className="font-mono">{iteration.gate.id}</span> is waiting for a decision.</p>
+        <button type="button" className={button.primary} onClick={onReviewGate}>Review {iteration.gate.id}</button>
+      </div>
+    );
+  }
+  if (iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'questions' && iteration.questions) {
+    return (
+      <div className={`${card} flex flex-col gap-md`}>
+        <h2 className="font-h3 text-h3 text-foreground">Questions to answer</h2>
+        <ul className="flex flex-col gap-sm">
+          {iteration.questions.items.map((q) => (
+            <li key={q.id} className={`${sunken} flex flex-wrap items-center justify-between gap-sm`}>
+              <span className="font-body text-body-sm text-foreground">{q.question}</span>
+              {q.answer
+                ? <span className="font-label text-label text-on-success-muted">Answered: {q.answer.text}</span>
+                : <button type="button" className={button.secondary} onClick={() => onAnswerQuestion(q.id)}>Answer {q.id}</button>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  if (iteration.state === 'BLOCKED') {
+    return <div role="status" className="bg-danger-muted text-on-danger-muted rounded-lg p-lg font-body text-body">Blocked: {iteration.blocker}</div>;
+  }
+  if (iteration.state === 'MANUAL_FIX_REQUIRED') {
+    return <div role="status" className="bg-accent-muted text-on-accent-muted rounded-lg p-lg font-body text-body">Verification failed on all {iteration.passes.max} passes. A person needs to fix this. Capturing a manual fix from the UI arrives in M3.</div>;
+  }
+  return null;
+}
+
+function LiveFlow({ iteration, events }: { iteration: Iteration; events: EngineEvent[] }) {
+  const mine = events.filter((e) => e.iteration_id === iteration.id);
+  return (
+    <>
+      <section aria-labelledby="pipeline-heading" className={card}>
+        <h2 id="pipeline-heading" className="font-h3 text-h3 text-foreground mb-md">Pipeline</h2>
+        <ol className="grid grid-cols-1 sm:grid-cols-3 gap-md">
+          {phaseOrder.map((p, i) => (
+            <li key={p} className={`rounded-md border p-md flex flex-col gap-xs ${nodeStyles[iteration.phases[p].status]}`}>
+              <span className="font-mono text-mono tabular-nums">{String(i + 1).padStart(2, '0')}</span>
+              <span className="font-label text-label">{phaseLabels[p]}</span>
+              <span className="font-label text-label">{iteration.phases[p].status}</span>
+              {iteration.phases[p].error && <span className="font-body text-body-sm">{iteration.phases[p].error}</span>}
+            </li>
+          ))}
+        </ol>
+      </section>
+      <section aria-labelledby="events-heading" className={card}>
+        <h2 id="events-heading" className="font-h3 text-h3 text-foreground mb-md">Events</h2>
+        {mine.length === 0 ? (
+          <p className="font-body text-body-sm text-foreground-muted">No events yet.</p>
+        ) : (
+          <ol className="flex flex-col gap-xs max-h-[320px] overflow-y-auto" tabIndex={0} aria-label="Event log">
+            {[...mine].reverse().map((e) => (
+              <li key={e.id} className="flex flex-wrap items-baseline gap-sm font-mono text-mono">
+                <time className="text-foreground-muted tabular-nums" dateTime={e.occurred_at}>{new Date(e.occurred_at).toLocaleTimeString()}</time>
+                <span className="text-foreground">{e.type}</span>
+                {typeof e.data.phase === 'string' && <span className="text-foreground-muted">{e.data.phase}</span>}
+                <span className="text-foreground-muted">by {e.actor.id}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+    </>
+  );
+}
+
+function Details({ iteration }: { iteration: Iteration }) {
+  const gates = Object.entries(iteration.gates);
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-lg">
+      <section className={`${card} flex flex-col gap-sm`}>
+        <h2 className="font-h3 text-h3 text-foreground">Requirements</h2>
+        <p className="font-body text-body-sm text-foreground whitespace-pre-wrap">{iteration.requirements}</p>
+      </section>
+      <section className={`${card} flex flex-col gap-sm`}>
+        <h2 className="font-h3 text-h3 text-foreground">Gate decisions</h2>
+        {gates.length === 0 ? (
+          <p className="font-body text-body-sm text-foreground-muted">No gates have been decided yet.</p>
+        ) : (
+          <ul className="flex flex-col gap-sm">
+            {gates.map(([gate, g]) => (
+              <li key={gate} className={`${sunken} font-body text-body-sm`}>
+                <span className="font-mono">{gate}</span> {g.status.toLowerCase()} by {g.actor_id} on {new Date(g.timestamp).toLocaleString()}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section className={`${card} flex flex-col gap-sm`}>
+        <h2 className="font-h3 text-h3 text-foreground">Implementation passes</h2>
+        <p className="font-body text-body-sm text-foreground"><span className="font-mono tabular-nums">{iteration.passes.used} of {iteration.passes.max}</span> used</p>
+      </section>
+      <OracleReadinessPanel workspaceId={iteration.workspace_id} />
+    </div>
+  );
+}
+
+export function IterationView(props: Props) {
+  const { iteration, events, view, role, act } = props;
+  return (
+    <div className="max-w-[1100px] mx-auto w-full p-xl flex flex-col gap-lg">
+      <div className="flex flex-wrap items-start justify-between gap-md">
+        <div>
+          <div className="flex items-center gap-sm">
+            <span className="font-mono text-mono text-foreground-muted">{iteration.id}</span>
+            <StatusPill state={iteration.state} />
+            {iteration.state === 'PAUSED' && iteration.previous_state && <span className="font-label text-label text-foreground-muted">was {iteration.previous_state.replaceAll('_', ' ')}</span>}
+          </div>
+          <h1 className="font-h1 text-h1 text-foreground mt-xs">{iteration.title}</h1>
+        </div>
+        <Controls iteration={iteration} role={role} act={act} />
+      </div>
+
+      <NeedsYou {...props} />
+
+      {iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'architecture_selection' && iteration.architecture && (
+        <ArchitectureSelection recommendation={iteration.architecture.recommendation} revision={iteration.revision} role={role}
+          onSelect={(selection, revision) => act(() => api.select(iteration.id, selection, revision))} />
+      )}
+
+      {view === 'live-flow' ? <LiveFlow iteration={iteration} events={events} /> : <Details iteration={iteration} />}
+    </div>
+  );
+}
