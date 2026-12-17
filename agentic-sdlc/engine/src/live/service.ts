@@ -1,0 +1,100 @@
+/**
+ * Puts the live phase runners together for a running service.
+ *
+ * A workspace's repositories and check commands come from `<dataDir>/config/workspaces/<id>.json`,
+ * a file a person writes. Nothing an agent produces is read as configuration.
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
+import type { Engine } from '../engine/engine.ts';
+import { PhaseBlockedError, type PhaseRunner } from '../engine/phase-runner.ts';
+import { createGitLabClient } from '../gitlab/client.ts';
+import { resolveInside } from '../platform/paths.ts';
+import { implementationRunner } from './implementation.ts';
+import { mergeRunner, type MergeTarget } from './merge.ts';
+import type { RepositoryRole, WorkspaceLiveConfig } from './repositories.ts';
+import { createLiveRunner, type Agent } from './runner.ts';
+import { verificationRunner } from './verification.ts';
+
+const text = z.string().trim().min(1);
+const Repository = z.strictObject({
+  remote: text,
+  base: text.default('main'),
+  checks: z.array(z.array(text).min(1)).default([]),
+});
+const Config = z.strictObject({
+  repositories: z.strictObject({ backend: Repository.optional(), frontend: Repository.optional() }),
+});
+
+function readConfig(dataDir: string, workspaceId: string): WorkspaceLiveConfig {
+  const file = resolveInside(dataDir, `config/workspaces/${workspaceId}.json`);
+  if (!existsSync(file)) return { repositories: {} };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    throw new PhaseBlockedError(`${file} is not valid JSON.`);
+  }
+  const parsed = Config.safeParse(raw);
+  if (!parsed.success) throw new PhaseBlockedError(`${file} is not a valid live configuration: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+  const { backend, frontend } = parsed.data.repositories;
+  return { repositories: { ...(backend ? { backend } : {}), ...(frontend ? { frontend } : {}) } };
+}
+
+export interface LiveServiceOptions {
+  dataDir: string;
+  guidelinesDir: string;
+  agent: Agent;
+  specKitInit: (dir: string) => Promise<void>;
+  /** The stored GitLab token for an origin, or null. */
+  tokenFor: (origin: string) => Promise<string | null>;
+}
+
+export interface LiveService {
+  runner: PhaseRunner;
+  /** The runners read workspace facts from the engine, and the engine needs the runner to open. */
+  attach(engine: Pick<Engine, 'gitlab' | 'readiness'>): void;
+}
+
+export function createLiveService(options: LiveServiceOptions): LiveService {
+  let engine: Pick<Engine, 'gitlab' | 'readiness'> | null = null;
+  const attached = () => {
+    if (!engine) throw new Error('the live service is not attached to an engine');
+    return engine;
+  };
+  const configFor = (workspaceId: string) => readConfig(options.dataDir, workspaceId);
+  const { dataDir, guidelinesDir, agent, specKitInit } = options;
+
+  async function gitlabFor(workspaceId: string): Promise<MergeTarget | null> {
+    const bound = attached().gitlab.repositories(workspaceId);
+    if (!bound.base_url || !bound.complete) return null;
+    const origin = new URL(bound.base_url).origin;
+    const token = await options.tokenFor(origin);
+    if (!token) return null;
+    const projectIds: Partial<Record<RepositoryRole, number>> = {};
+    for (const project of bound.projects) if (project.role === 'backend' || project.role === 'frontend') projectIds[project.role] = project.project_id;
+    return { client: createGitLabClient({ baseUrl: bound.base_url, token }), origin, projectIds };
+  }
+
+  const runner = createLiveRunner({
+    dataDir, guidelinesDir, agent, specKitInit,
+    code: {
+      implementation: implementationRunner({ dataDir, guidelinesDir, agent, configFor }),
+      verification: verificationRunner({
+        dataDir, guidelinesDir, agent, specKitInit, configFor,
+        oracleFor: (workspaceId) => {
+          const readiness = attached().readiness(workspaceId);
+          return { ready: readiness.status === 'READY', reason: readiness.reasons.join(' ') };
+        },
+      }),
+      merge: mergeRunner({ dataDir, configFor, gitlabFor }),
+    },
+  });
+  return {
+    runner,
+    attach: (value) => {
+      engine = value;
+    },
+  };
+}
