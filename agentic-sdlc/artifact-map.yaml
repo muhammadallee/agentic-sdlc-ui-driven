@@ -1,0 +1,63 @@
+# Where Spec Kit expects files, and which canonical artifact each one is (plan section 3.3).
+# A Spec Kit step may only produce what is listed for it here. Anything else rejects the whole run.
+#   required  must exist when the step ends
+#   optional  may be created or replaced
+#   append    existing content must stay byte for byte; new content goes after it
+#   ticks     only checkbox state may change
+schema_version: 1
+feature_directory: specs/{iteration}
+tool_state:
+  - .specify/feature.json
+artifacts:
+  spec:
+    file: spec.md
+    id: SPEC-{iteration}
+    kind: spec
+    canonical: artifacts/iterations/{iteration}/spec.md
+  plan:
+    file: plan.md
+    id: PLAN-{iteration}
+    kind: plan
+    canonical: artifacts/iterations/{iteration}/plan.md
+  tasks:
+    file: tasks.md
+    id: TASKS-{iteration}
+    kind: tasks
+    canonical: artifacts/iterations/{iteration}/tasks.md
+  checklist:
+    file: checklists/requirements.md
+    id: CHECKLIST-{iteration}
+    kind: checklist
+    canonical: artifacts/iterations/{iteration}/quality/requirements-checklist.md
+  research:
+    file: research.md
+    id: RESEARCH-{iteration}
+    kind: research
+    canonical: artifacts/iterations/{iteration}/design/research.md
+  data_model:
+    file: data-model.md
+    id: DATAMODEL-{iteration}
+    kind: data-model
+    canonical: artifacts/iterations/{iteration}/design/data-model.md
+steps:
+  specify:
+    reads: []
+    writes: { spec: required, checklist: optional }
+  clarify:
+    reads: [spec]
+    writes: { spec: required, checklist: ticks }
+  plan:
+    reads: [spec]
+    writes: { plan: required, research: optional, data_model: optional }
+  checklist:
+    reads: [spec, plan]
+    writes: { checklist: required }
+  tasks:
+    reads: [spec, plan]
+    writes: { tasks: required }
+  analyze:
+    reads: [spec, plan, tasks]
+    writes: {}
+  converge:
+    reads: [spec, plan, tasks]
+    writes: { tasks: append }

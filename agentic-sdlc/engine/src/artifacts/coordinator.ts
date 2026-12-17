@@ -32,6 +32,8 @@ interface Pending {
 export interface Coordinator {
   register(entry: NewEntry, content: string): Promise<Entry>;
   apply(patch: Patch): Promise<Entry>;
+  /** Replaces a whole artifact, provided it still has the content the caller started from. */
+  replace(artifactId: string, expectedContentHash: string, content: string): Promise<Entry>;
   approve(artifactId: string, sectionId: string): Promise<void>;
   approvals(artifactId: string): Record<string, 'valid' | 'stale'>;
   get(artifactId: string): Entry;
@@ -167,6 +169,15 @@ export function openCoordinator(root: string, options: { hook?: (point: 'after_i
       const content = lines.join('\n');
       const next: Entry = { ...entry, content_hash: sha256(content) };
       await commit(entry.canonical_path, content, { ...manifest, entries: { ...manifest.entries, [entry.artifact_id]: next } });
+      return next;
+    }),
+
+    replace: (artifactId, expectedContentHash, content) => serially(async () => {
+      const entry = entryOf(artifactId);
+      readVerified(entry);
+      if (entry.content_hash !== expectedContentHash) throw new EngineError('conflict', `${artifactId} has changed since this replacement was prepared`);
+      const next: Entry = { ...entry, content_hash: sha256(content), section_ids: parseSections(content).map((s) => s.id) };
+      await commit(entry.canonical_path, content, { ...manifest, entries: { ...manifest.entries, [artifactId]: next } });
       return next;
     }),
 
