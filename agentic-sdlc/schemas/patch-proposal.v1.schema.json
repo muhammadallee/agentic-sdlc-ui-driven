@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "number",
+      "const": 1
+    },
+    "patch_id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    },
+    "iteration_id": {
+      "type": "string",
+      "pattern": "^I-\\d{4,}$"
+    },
+    "artifact_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "section_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "operation": {
+      "type": "string",
+      "enum": [
+        "replace",
+        "append",
+        "insert",
+        "delete"
+      ]
+    },
+    "expected_base_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+    },
+    "expected_section_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "rationale": {
+      "type": "string",
+      "minLength": 1
+    },
+    "affected_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "content": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "patch_id",
+    "iteration_id",
+    "artifact_id",
+    "section_id",
+    "operation",
+    "expected_base_commit",
+    "expected_section_hash",
+    "rationale",
+    "affected_ids",
+    "content"
+  ],
+  "additionalProperties": false
+}

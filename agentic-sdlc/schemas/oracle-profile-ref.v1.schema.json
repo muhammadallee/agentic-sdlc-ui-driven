@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "number",
+      "const": 1
+    },
+    "profile_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "oracle_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "service_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "environment": {
+      "type": "string",
+      "enum": [
+        "dev",
+        "test",
+        "staging"
+      ]
+    },
+    "schema_ref": {
+      "type": "string",
+      "minLength": 1
+    },
+    "credential_ref": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(os-keychain|vault):.+$"
+    }
+  },
+  "required": [
+    "schema_version",
+    "profile_id",
+    "oracle_version",
+    "service_name",
+    "environment",
+    "schema_ref",
+    "credential_ref"
+  ],
+  "additionalProperties": false
+}

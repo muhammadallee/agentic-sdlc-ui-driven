@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "number",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^WP-([A-Z]+-)?\\d{3,}$"
+    },
+    "iteration": {
+      "type": "string",
+      "pattern": "^I-\\d{4,}$"
+    },
+    "agent_role": {
+      "type": "string",
+      "minLength": 1
+    },
+    "repository": {
+      "type": "string",
+      "enum": [
+        "orchestration",
+        "frontend",
+        "backend"
+      ]
+    },
+    "base_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+    },
+    "depends_on": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^WP-([A-Z]+-)?\\d{3,}$"
+      }
+    },
+    "allowed_paths": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*\\\\)(?!(?:.*\\/)?\\.\\.(?:\\/|$)).+$"
+      }
+    },
+    "verification": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "timeout_minutes": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "max_attempts": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "PENDING",
+        "RUNNING",
+        "SUCCEEDED",
+        "FAILED",
+        "BLOCKED",
+        "SKIPPED",
+        "STALE",
+        "READY",
+        "RETRY_WAIT",
+        "CANCELED"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "iteration",
+    "agent_role",
+    "repository",
+    "base_commit",
+    "depends_on",
+    "allowed_paths",
+    "verification",
+    "timeout_minutes",
+    "max_attempts",
+    "status"
+  ],
+  "additionalProperties": false
+}

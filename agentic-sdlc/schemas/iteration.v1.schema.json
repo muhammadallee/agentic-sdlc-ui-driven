@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "number",
+      "const": 1
+    },
+    "iteration_id": {
+      "type": "string",
+      "pattern": "^I-\\d{4,}$"
+    },
+    "flow": {
+      "type": "string",
+      "enum": [
+        "feature",
+        "defect_fix",
+        "brownfield"
+      ]
+    },
+    "workspace_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "gitlab": {
+      "type": "object",
+      "properties": {
+        "base_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "group_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parent_group": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "base_url",
+        "group_id",
+        "parent_group"
+      ],
+      "additionalProperties": false
+    },
+    "repositories": {
+      "type": "object",
+      "properties": {
+        "orchestration": {
+          "type": "object",
+          "properties": {
+            "project_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "remote": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?![a-z+]+:\\/\\/[^/@]*:[^/@]*@).+$"
+            },
+            "base_branch": {
+              "type": "string",
+              "minLength": 1
+            },
+            "branch": {
+              "type": "string",
+              "pattern": "^feature-agentic\\/[A-Za-z0-9][A-Za-z0-9._/-]*$"
+            },
+            "base_commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            }
+          },
+          "required": [
+            "project_id",
+            "remote",
+            "base_branch",
+            "branch",
+            "base_commit"
+          ],
+          "additionalProperties": false
+        },
+        "frontend": {
+          "type": "object",
+          "properties": {
+            "project_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "remote": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?![a-z+]+:\\/\\/[^/@]*:[^/@]*@).+$"
+            },
+            "base_branch": {
+              "type": "string",
+              "minLength": 1
+            },
+            "branch": {
+              "type": "string",
+              "pattern": "^feature-agentic\\/[A-Za-z0-9][A-Za-z0-9._/-]*$"
+            },
+            "base_commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            }
+          },
+          "required": [
+            "project_id",
+            "remote",
+            "base_branch",
+            "branch",
+            "base_commit"
+          ],
+          "additionalProperties": false
+        },
+        "backend": {
+          "type": "object",
+          "properties": {
+            "project_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "remote": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?![a-z+]+:\\/\\/[^/@]*:[^/@]*@).+$"
+            },
+            "base_branch": {
+              "type": "string",
+              "minLength": 1
+            },
+            "branch": {
+              "type": "string",
+              "pattern": "^feature-agentic\\/[A-Za-z0-9][A-Za-z0-9._/-]*$"
+            },
+            "base_commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "db_source_path": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*\\\\)(?!(?:.*\\/)?\\.\\.(?:\\/|$)).+$"
+            },
+            "database_engine": {
+              "type": "string",
+              "const": "oracle"
+            },
+            "database_profile_ref": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "project_id",
+            "remote",
+            "base_branch",
+            "branch",
+            "base_commit",
+            "db_source_path",
+            "database_engine",
+            "database_profile_ref"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "orchestration",
+        "frontend",
+        "backend"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "iteration_id",
+    "flow",
+    "workspace_id",
+    "gitlab",
+    "repositories"
+  ],
+  "additionalProperties": false
+}

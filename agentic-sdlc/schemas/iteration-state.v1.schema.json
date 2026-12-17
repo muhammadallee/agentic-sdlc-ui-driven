@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "number",
+      "const": 1
+    },
+    "iteration_id": {
+      "type": "string",
+      "pattern": "^I-\\d{4,}$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "DRAFT",
+        "PROVISIONING",
+        "READY",
+        "RUNNING",
+        "WAITING_CLARIFICATION",
+        "WAITING_GATE",
+        "FIX_REQUESTED",
+        "REAPPROVAL_REQUIRED",
+        "PAUSED",
+        "BLOCKED",
+        "MANUAL_FIX_REQUIRED",
+        "VERIFYING",
+        "MR_OPEN",
+        "MERGING",
+        "MERGED",
+        "COMPLETED",
+        "CANCELED"
+      ]
+    },
+    "previous_state": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "DRAFT",
+            "PROVISIONING",
+            "READY",
+            "RUNNING",
+            "WAITING_CLARIFICATION",
+            "WAITING_GATE",
+            "FIX_REQUESTED",
+            "REAPPROVAL_REQUIRED",
+            "PAUSED",
+            "BLOCKED",
+            "MANUAL_FIX_REQUIRED",
+            "VERIFYING",
+            "MR_OPEN",
+            "MERGING",
+            "MERGED",
+            "COMPLETED",
+            "CANCELED"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "phases": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "enum": [
+          "PENDING",
+          "RUNNING",
+          "SUCCEEDED",
+          "FAILED",
+          "BLOCKED",
+          "SKIPPED",
+          "STALE"
+        ]
+      }
+    },
+    "implementation_passes": {
+      "type": "object",
+      "properties": {
+        "used": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "max": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "used",
+        "max"
+      ],
+      "additionalProperties": false
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+    }
+  },
+  "required": [
+    "schema_version",
+    "iteration_id",
+    "revision",
+    "state",
+    "previous_state",
+    "phases",
+    "implementation_passes",
+    "updated_at"
+  ],
+  "additionalProperties": false
+}

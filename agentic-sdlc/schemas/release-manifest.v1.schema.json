@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "number",
+      "const": 1
+    },
+    "release_id": {
+      "type": "string",
+      "pattern": "^R-\\d{4,}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)(\\.(0|[1-9]\\d*)){3}$"
+    },
+    "iterations": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^I-\\d{4,}$"
+      }
+    },
+    "components": {
+      "type": "object",
+      "properties": {
+        "frontend": {
+          "type": "object",
+          "properties": {
+            "baseline_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "candidate_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "changed": {
+              "type": "boolean"
+            },
+            "required_pipeline_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "tag": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "baseline_sha",
+            "candidate_sha",
+            "changed",
+            "required_pipeline_ids",
+            "tag"
+          ],
+          "additionalProperties": false
+        },
+        "backend": {
+          "type": "object",
+          "properties": {
+            "baseline_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "candidate_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "changed": {
+              "type": "boolean"
+            },
+            "required_pipeline_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "tag": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "baseline_sha",
+            "candidate_sha",
+            "changed",
+            "required_pipeline_ids",
+            "tag"
+          ],
+          "additionalProperties": false
+        },
+        "orchestration": {
+          "type": "object",
+          "properties": {
+            "baseline_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "candidate_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "changed": {
+              "type": "boolean"
+            },
+            "required_pipeline_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "tag": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "baseline_sha",
+            "candidate_sha",
+            "changed",
+            "required_pipeline_ids",
+            "tag"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "frontend",
+        "backend",
+        "orchestration"
+      ],
+      "additionalProperties": false
+    },
+    "integration_evidence": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "all_required_pipelines_succeeded": {
+      "type": "boolean"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "DRAFT",
+        "AUTHORIZED",
+        "WAITING_MERGES",
+        "PREPARING_DOCS",
+        "WAITING_PIPELINES",
+        "READY_TO_TAG",
+        "TAGGING",
+        "TAGGED",
+        "PUBLISHING",
+        "PUBLISHED",
+        "BLOCKED",
+        "PARTIAL_TAG",
+        "PARTIAL_PUBLISH",
+        "CANCELED"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "release_id",
+    "version",
+    "iterations",
+    "components",
+    "integration_evidence",
+    "all_required_pipelines_succeeded",
+    "state"
+  ],
+  "additionalProperties": false
+}
