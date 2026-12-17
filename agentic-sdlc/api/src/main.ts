@@ -21,6 +21,8 @@ const { values } = parseArgs({
     'phase-delay': { type: 'string', default: '1200' },
     'no-open': { type: 'boolean', default: false },
     'release-poll-seconds': { type: 'string', default: '15' },
+    // How many iterations may have a phase running at the same time.
+    'max-iterations': { type: 'string', default: '3' },
     // Live iterations call Claude and cost money, so they are off unless asked for.
     live: { type: 'boolean', default: false },
     'live-model': { type: 'string', default: 'sonnet' },
@@ -113,7 +115,12 @@ async function schedule(): Promise<void> {
     if (!worked) await new Promise((r) => setTimeout(r, 250));
   }
 }
-void schedule();
+const slots = Number(values['max-iterations']);
+if (!Number.isInteger(slots) || slots < 1) {
+  console.error('--max-iterations must be a whole number of 1 or more');
+  process.exit(2);
+}
+for (let slot = 0; slot < slots; slot++) void schedule();
 
 // Releases wait on GitLab, so they are polled, on their own loop: a slow pipeline must not hold up iterations.
 async function pollReleases(): Promise<void> {

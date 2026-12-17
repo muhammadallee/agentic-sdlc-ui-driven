@@ -7,7 +7,7 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { z } from 'zod';
 import { ArtifactManifestEntry, PatchProposal } from '../contracts/index.ts';
 import { EngineError } from '../engine/errors.ts';
@@ -40,6 +40,12 @@ export interface Coordinator {
   list(): Entry[];
   read(artifactId: string): string;
 }
+
+/**
+ * One write queue per workspace root, shared by every coordinator opened on it. Iterations of the same
+ * workspace run at the same time and each opens its own coordinator, but there is only one manifest.
+ */
+const roots = new Map<string, { queue: Promise<unknown>; busy: boolean }>();
 
 const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
 export const sectionHash = (body: string): string => sha256(body);
@@ -91,26 +97,50 @@ export function openCoordinator(root: string, options: { hook?: (point: 'after_i
   mkdirSync(join(root, 'artifacts'), { recursive: true });
 
   const readJson = <T>(path: string): T => JSON.parse(readFileSync(path, 'utf8')) as T;
-  let manifest: Manifest = existsSync(manifestPath) ? readJson<Manifest>(manifestPath) : { entries: {}, approvals: {} };
-  let recovery: Promise<void> | null = null;
+  const key = resolve(root).toLowerCase();
+  const shared = roots.get(key) ?? { queue: Promise.resolve(), busy: false };
+  roots.set(key, shared);
 
-  if (existsSync(pendingPath)) {
-    // A previous run stopped mid-commit. If the file reached its new content, finish; otherwise drop the intent.
+  /** A commit that stopped after its file was written but before its manifest was. */
+  function interrupted(): Pending | null {
+    if (!existsSync(pendingPath)) return null;
     const pending = readJson<Pending>(pendingPath);
     const file = resolveInside(root, pending.path);
-    if (existsSync(file) && sha256(readFileSync(file)) === pending.content_hash) {
-      manifest = pending.manifest;
-      recovery = writeFileAtomic(manifestPath, JSON.stringify(manifest, null, 2) + '\n').then(() => rmSync(pendingPath, { force: true }));
-    } else {
-      rmSync(pendingPath, { force: true });
-    }
+    return existsSync(file) && sha256(readFileSync(file)) === pending.content_hash ? pending : null;
+  }
+  function onDisk(): Manifest {
+    // While a write is in flight its intent is not an interruption, and the manifest file is the truth.
+    const pending = shared.busy ? null : interrupted();
+    if (pending) return pending.manifest;
+    return existsSync(manifestPath) ? readJson<Manifest>(manifestPath) : { entries: {}, approvals: {} };
+  }
+  async function recover(): Promise<void> {
+    if (!existsSync(pendingPath)) return;
+    const pending = interrupted();
+    if (pending) await writeFileAtomic(manifestPath, JSON.stringify(pending.manifest, null, 2) + '\n');
+    rmSync(pendingPath, { force: true });
   }
 
-  let queue: Promise<unknown> = recovery ?? Promise.resolve();
+  let manifest: Manifest = onDisk();
   function serially<T>(fn: () => Promise<T>): Promise<T> {
-    const next = queue.then(fn, fn);
-    queue = next.catch(() => undefined);
+    const run = async () => {
+      shared.busy = true;
+      try {
+        await recover();
+        manifest = onDisk();
+        return await fn();
+      } finally {
+        shared.busy = false;
+      }
+    };
+    const next = shared.queue.then(run, run);
+    shared.queue = next.catch(() => undefined);
     return next;
+  }
+  // An intent whose file was never written is dropped at once; a finished one is completed in turn.
+  if (!shared.busy && existsSync(pendingPath)) {
+    if (interrupted()) void serially(() => Promise.resolve());
+    else rmSync(pendingPath, { force: true });
   }
 
   async function commit(path: string, content: string, next: Manifest): Promise<void> {
@@ -126,8 +156,8 @@ export function openCoordinator(root: string, options: { hook?: (point: 'after_i
     manifest = next;
   }
 
-  function entryOf(id: string): Entry {
-    const entry = manifest.entries[id];
+  function entryOf(id: string, from: Manifest = onDisk()): Entry {
+    const entry = from.entries[id];
     if (!entry) throw new EngineError('not_found', `artifact ${id} is not registered`);
     return entry;
   }
@@ -161,7 +191,7 @@ export function openCoordinator(root: string, options: { hook?: (point: 'after_i
     apply: (input) => serially(async () => {
       const patch = PatchProposal.parse(input);
       if (patch.content.split('\n').some((line) => OPEN.test(line) || line === CLOSE)) throw new EngineError('invalid', 'patch content must not contain section markers');
-      const entry = entryOf(patch.artifact_id);
+      const entry = entryOf(patch.artifact_id, manifest);
       const { lines, section } = findSection(patch.artifact_id, readVerified(entry), patch.section_id);
       const before = bodyOf(lines, section);
       if (sectionHash(before) !== patch.expected_section_hash) throw new EngineError('conflict', `patch ${patch.patch_id} is stale: section ${patch.section_id} has changed since it was prepared`);
@@ -173,7 +203,7 @@ export function openCoordinator(root: string, options: { hook?: (point: 'after_i
     }),
 
     replace: (artifactId, expectedContentHash, content) => serially(async () => {
-      const entry = entryOf(artifactId);
+      const entry = entryOf(artifactId, manifest);
       readVerified(entry);
       if (entry.content_hash !== expectedContentHash) throw new EngineError('conflict', `${artifactId} has changed since this replacement was prepared`);
       const next: Entry = { ...entry, content_hash: sha256(content), section_ids: parseSections(content).map((s) => s.id) };
@@ -182,7 +212,7 @@ export function openCoordinator(root: string, options: { hook?: (point: 'after_i
     }),
 
     approve: (artifactId, sectionId) => serially(async () => {
-      const entry = entryOf(artifactId);
+      const entry = entryOf(artifactId, manifest);
       const { lines, section } = findSection(artifactId, readVerified(entry), sectionId);
       const next: Manifest = { ...manifest, approvals: { ...manifest.approvals, [artifactId]: { ...manifest.approvals[artifactId], [sectionId]: sectionHash(bodyOf(lines, section)) } } };
       await writeFileAtomic(manifestPath, JSON.stringify(next, null, 2) + '\n');
@@ -193,14 +223,14 @@ export function openCoordinator(root: string, options: { hook?: (point: 'after_i
       const content = readFileSync(resolveInside(root, entryOf(artifactId).canonical_path), 'utf8');
       const lines = content.split('\n');
       const sections = parseSections(content);
-      return Object.fromEntries(Object.entries(manifest.approvals[artifactId] ?? {}).map(([id, hash]) => {
+      return Object.fromEntries(Object.entries(onDisk().approvals[artifactId] ?? {}).map(([id, hash]) => {
         const section = sections.find((s) => s.id === id);
         return [id, section && sectionHash(bodyOf(lines, section)) === hash ? 'valid' : 'stale'] as const;
       }));
     },
 
-    get: entryOf,
-    list: () => Object.values(manifest.entries),
+    get: (id) => entryOf(id),
+    list: () => Object.values(onDisk().entries),
     read: (artifactId) => readFileSync(resolveInside(root, entryOf(artifactId).canonical_path), 'utf8'),
   };
 }

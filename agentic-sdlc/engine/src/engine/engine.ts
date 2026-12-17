@@ -74,7 +74,10 @@ export interface Engine {
   readiness(workspaceId: string): OracleReadiness;
   events(after: number, limit?: number): EngineEvent[];
   onEvent(listener: (event: EngineEvent) => void): () => void;
-  /** Performs one unit of scheduled work. Resolves to false when nothing is eligible. */
+  /**
+   * Performs one unit of scheduled work. Resolves to false when nothing is eligible. It may be called
+   * again before it has resolved: the second call works on a different iteration, never the same one.
+   */
   step(): Promise<boolean>;
   runUntilIdle(): Promise<void>;
   readonly policy: Policy;
@@ -796,6 +799,8 @@ export function openEngine(options: EngineOptions): Engine {
 
     async step() {
       for (const doc of engine.listIterations()) {
+        // Its phase is in progress in another call to step().
+        if (running.has(doc.id)) continue;
         const action = nextAction(doc);
         if (action.kind === 'idle') continue;
         if (action.kind === 'run') await runPhase(doc.id, action.phase);
