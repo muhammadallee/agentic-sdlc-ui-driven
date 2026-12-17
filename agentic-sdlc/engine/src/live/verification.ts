@@ -3,11 +3,13 @@
  *
  * In order: rules the engine can decide by reading the code, then the commands a person configured,
  * and only if all of that holds, Spec Kit's converge to ask what is still missing. A model can make
- * the verdict worse. It cannot turn a failed check into a pass.
+ * the verdict worse. It cannot turn a failed check into a pass, and it gets no second opinion on code
+ * that has not changed since it found work missing.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { z } from 'zod';
 import { openCoordinator } from '../artifacts/coordinator.ts';
 import { PhaseBlockedError, type PhaseContext, type PhaseRunner } from '../engine/phase-runner.ts';
 import { resolveInside } from '../platform/paths.ts';
@@ -27,6 +29,10 @@ export interface VerificationOptions {
 }
 
 const ROLES: readonly RepositoryRole[] = ['backend', 'frontend'];
+
+const Verdict = z.object({ remaining: z.array(z.string().trim().min(1)) });
+/** What converge last found missing, and the code it found it in. */
+const Unconverged = z.object({ code: z.string(), findings: z.string() });
 
 // What a build or test run legitimately needs. Everything else in the service's environment stays out.
 const PASSED_THROUGH = new Set([
@@ -113,6 +119,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
     const coordinator = openCoordinator(root);
     const id = `TASKS-${ctx.doc.id}`;
     const before = coordinator.read(id);
+    let missing: string[] = [];
     await runSpecKitStep({
       step: 'converge', iterationId: ctx.doc.id, baseCommit: '0'.repeat(40), coordinator, root,
       stagingRoot: join(options.dataDir, 'staging'),
@@ -122,18 +129,28 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
       },
       invoke: async ({ dir, featureDir }) => {
         const at = (file: string) => join(dir, featureDir, file);
-        await options.agent({
-          cwd: dir, access: 'edit', signal: ctx.signal,
+        const verdict = await options.agent({
+          cwd: dir, access: 'edit', schema: Verdict, signal: ctx.signal,
           prompt: [
             '/speckit-converge',
             preamble(options.guidelinesDir, ctx),
             `The engine has already run this skill's prerequisite script. Its output is: ${JSON.stringify({ FEATURE_DIR: join(dir, featureDir), FEATURE_SPEC: at('spec.md'), IMPL_PLAN: at('plan.md'), TASKS: at('tasks.md'), AVAILABLE_DOCS: ['tasks.md'] })}.`,
             `The implemented code is under code/ (${all.map((t) => `code/${t.role}`).join(', ')}). Read it, change none of it. If work remains, append it to tasks.md as the skill describes. If nothing remains, change nothing.`,
+            'Then return in `remaining` every piece of work the specification still needs from this code. Include work that an earlier convergence section already lists, unless the code now does it. Return an empty list only if nothing is missing.',
           ].join('\n\n'),
         });
+        missing = verdict.remaining;
       },
     });
-    return coordinator.read(id).slice(before.length).trim();
+    const appended = coordinator.read(id).slice(before.length).trim();
+    return [appended, ...missing.map((item) => `- ${item}`)].filter(Boolean).join('\n');
+  }
+
+  /** Identifies the content of all targets. An empty commit does not change it. */
+  async function codeOf(all: Target[]): Promise<string> {
+    const trees: string[] = [];
+    for (const t of all) trees.push(`${t.role}:${(await git(['rev-parse', `${t.head}^{tree}`], { gitDir: t.gitDir })).trim()}`);
+    return trees.join(' ');
   }
 
   async function writeManualFixReport(ctx: PhaseContext, all: Target[], findings: string[]): Promise<void> {
@@ -181,7 +198,18 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
             if (failure) findings.push(`${target.role}: \`${shown}\` ${failure}`);
           }
         }
-        if (findings.length === 0) remaining = await converge(ctx, all, scratch);
+        if (findings.length === 0) {
+          const code = await codeOf(all);
+          const memo = join(dirname(all[0]?.gitDir ?? ''), 'unconverged.json');
+          const last = existsSync(memo) ? Unconverged.parse(JSON.parse(readFileSync(memo, 'utf8'))) : null;
+          if (last?.code === code) {
+            findings.push(`The code has not changed since the convergence check found work missing:\n${last.findings}`);
+          } else {
+            remaining = await converge(ctx, all, scratch);
+            if (remaining) writeFileSync(memo, JSON.stringify({ code, findings: remaining }));
+            else rmSync(memo, { force: true });
+          }
+        }
       } finally {
         rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       }

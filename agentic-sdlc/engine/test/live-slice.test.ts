@@ -59,6 +59,7 @@ function scripted(request: AgentRequest<unknown>): unknown {
     return { findings: [] };
   } else if (p.startsWith('/speckit-converge')) {
     note('converge');
+    return { remaining: [] };
   } else if (p.includes('Turn the intake below into a requirements document')) {
     note('requirements');
     return { document: '# Requirements\n\nREQ-001 A person can see their saved links.' };

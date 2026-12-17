@@ -20,12 +20,13 @@ let dataDir: string;
 let config: WorkspaceLiveConfig;
 let requests: AgentRequest<unknown>[];
 let converge: (dir: string) => void;
+let remaining: string[];
 let oracle: { ready: boolean; reason: string };
 
 const agent: Agent = <T>(request: AgentRequest<T>): Promise<T> => {
   requests.push(request);
   converge(request.cwd);
-  return Promise.resolve(undefined as T);
+  return Promise.resolve((request.schema ? request.schema.parse({ remaining }) : undefined) as T);
 };
 let passes = 1;
 const ctx = (): PhaseContext => ({
@@ -84,6 +85,7 @@ beforeEach(async () => {
   requests = [];
   passes = 1;
   converge = () => undefined;
+  remaining = [];
   oracle = { ready: true, reason: '' };
 });
 afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
@@ -206,6 +208,55 @@ describe('convergence', () => {
     const output = await run();
     expect(output.verification?.passed).toBe(false);
     expect(output.verification?.findings).toContain('T002 Deleting a bookmark is not implemented');
+  });
+  it('work it reports as missing fails verification, also when an earlier run already listed it', async () => {
+    implemented('frontend', {});
+    configure([node('process.exit(0)')]);
+    remaining = ['The test file required by REQ-009 does not exist.'];
+    const output = await run();
+    expect(output.verification?.passed).toBe(false);
+    expect(output.verification?.findings).toContain('The test file required by REQ-009 does not exist.');
+  });
+  describe('after it found work missing', () => {
+    function commitOnBranch(contents: Record<string, string>) {
+      const work = join(tmp, 'next');
+      git(tmp, 'clone', '-q', '--branch', 'feature-agentic/i-0001', join(dataDir, 'repositories/ws-1/I-0001/frontend.git'), work);
+      files(work, contents);
+      git(work, 'add', '-A');
+      git(work, 'commit', '-q', '--allow-empty', '-m', 'next');
+      git(work, 'push', '-q', 'origin', 'feature-agentic/i-0001');
+    }
+    beforeEach(async () => {
+      implemented('frontend', { 'src/app.js': 'export {}\n' });
+      configure([node('process.exit(0)')]);
+      remaining = ['There are no tests.'];
+      expect((await run()).verification?.passed).toBe(false);
+      requests = [];
+      remaining = [];
+    });
+    it('the same code cannot pass, and the model is not asked for a second opinion', async () => {
+      const output = await run();
+      expect(output.verification?.passed).toBe(false);
+      expect(output.verification?.findings).toContain('has not changed');
+      expect(output.verification?.findings).toContain('There are no tests.');
+      expect(requests).toEqual([]);
+    });
+    it('an empty commit is still the same code', async () => {
+      commitOnBranch({});
+      expect((await run()).verification?.passed).toBe(false);
+    });
+    it('changed code is assessed again', async () => {
+      commitOnBranch({ 'src/app.test.js': 'test\n' });
+      expect((await run()).verification?.passed).toBe(true);
+      expect(requests).toHaveLength(1);
+    });
+  });
+  it('a failed check does not count against the code once the check passes', async () => {
+    implemented('frontend', {});
+    configure([node('process.exit(1)')]);
+    await run();
+    configure([node('process.exit(0)')]);
+    expect((await run()).verification?.passed).toBe(true);
   });
   it('a converge run that rewrites earlier tasks is rejected', async () => {
     implemented('frontend', {});
