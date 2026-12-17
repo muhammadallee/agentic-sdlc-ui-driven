@@ -528,3 +528,71 @@ A default never changes an immutable control from the implementation plan: Oracl
   - Allow operators to import: they could give themselves approvals by editing the file.
 - Impact: The owner trusts the file they import. If handoffs between people who do not trust each other become a need, the file has to be signed.
 - Revisit when: Handoffs cross teams, or remote multi-user mode is built.
+
+## AUTO-ADR-051: When a defect fix may leave stages out
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M6
+- Question: The plan says a person confirms the "minimal flow" for a defect. Which stages can that leave out, and on whose word?
+- Context: §6 asks for an impact analysis that classifies specification and architecture as affected or not, followed by human confirmation. G5 and the security controls can never be skipped.
+- Decision: Only the specification and architecture stages can be left out, only at G1, and only if the assessment says that stage is unaffected. Leaving out architecture also needs a completed iteration in the same workspace whose approved architecture can be kept. The skipped gates are recorded as "not needed" with the assessment's reason.
+- Alternatives considered:
+  - Let the person leave out anything: a wrong click could skip work the defect plainly needs.
+  - Let the agent decide alone: the plan requires human confirmation.
+  - Always run everything: a one-line fix would need five approvals.
+- Impact: A defect the agent misjudges as unaffected can still be run in full, because the boxes are unticked by default. A defect the agent marks as affected cannot be shortened; request a fix at G1 to get a new assessment.
+- Revisit when: Real defect runs show the assessment is too cautious or too loose.
+
+## AUTO-ADR-052: Brownfield gets its own gate, G0
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M6
+- Question: The plan wants "one consolidated baseline approval" before requirements, but its gates are numbered G1 to G5.
+- Context: §6. Discovery must be read-only and must distinguish verified facts from inferred ones.
+- Decision: Add a discovery phase and a mandatory gate G0 that exist only in the Brownfield flow. Four read-only agents look at the exact base commits. If the existing application uses a database other than Oracle, G0 can only be approved with a comment naming the migration or compatibility plan.
+- Alternatives considered:
+  - Fold the baseline into G1: the approver would be judging requirements and a description of the old system in one click.
+  - Renumber the gates for Brownfield: G5 would stop meaning the same thing in every flow.
+- Impact: G1 to G5 keep their meaning. Code that lists gates has to know about G0.
+- Revisit when: Baselines turn out too large to review in one sitting.
+
+## AUTO-ADR-053: Agent configuration found in a repository is renamed before an agent starts
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M6
+- Question: Application repositories often contain `CLAUDE.md`, `.claude/` or `.mcp.json`. Claude Code loads these by name. What should our agents do with them?
+- Context: AC-30: untrusted repository instructions cannot override policy. Tested on Claude Code 2.1.351: both a root and a nested `CLAUDE.md` reach a headless agent.
+- Decision: In discovery, implementation and verification, rename these files to `<name>.from-repository` in the agent's checkout, and put them back before the result is read. Agents can read them as ordinary files. Untrusted runs also get no Skill tool, and refuse to start if configuration is still present.
+- Alternatives considered:
+  - Refuse such repositories: many real repositories would be unusable.
+  - Delete the files from the checkout: Brownfield discovery should be able to report on them.
+  - Tell the agent in the prompt to ignore them: a request is not a control.
+- Impact: A team's own `CLAUDE.md` conventions are not applied automatically. Conventions that should bind our agents belong in `guidelines/`.
+- Revisit when: There is a reviewed way to approve a specific repository's instructions by hash.
+
+## AUTO-ADR-054: The last published release is read from GitLab
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M6
+- Question: A second computer has an empty journal. Where does it learn the last version and the commits that release was made from?
+- Context: §7.1 defines the baseline as the last published manifest's commit for each repository. The manifest is already uploaded to the orchestration project with every release.
+- Decision: Look at the GitLab releases of the orchestration project as well as the local journal. If the newest was made elsewhere, take the baselines from its `release-manifest.json`. If that file is missing or names other projects, block and say so.
+- Alternatives considered:
+  - Carry release history in the handoff file: a computer that never received a handoff would still be wrong.
+  - Infer baselines from tags: an unchanged repository has no tag for that release.
+  - Fall back to `master` when the manifest is missing: it would propose re-releasing everything.
+- Impact: Preview makes one or two more API calls. Anyone who can write to that package registry can influence the next baseline; the approver still sees and confirms the scope.
+- Revisit when: Manifests are signed, or the package registry is shared with less trusted users.
+
+## AUTO-ADR-055: "Merged" means the verified commit came with the merge request
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M6
+- Question: The merge phase finds its merge request by branch name. Branch names repeat, because iteration numbers are per computer.
+- Context: A test showed an iteration reported as merged on the strength of an older merged request with the same branch name and a green pipeline for the unmerged push.
+- Decision: A merged request counts only if its commit list contains the exact verified commit. Otherwise a new merge request is opened.
+- Alternatives considered:
+  - Make branch names unique with a random suffix: also sensible, but it changes a naming convention the plan specifies and existing iterations would not match.
+  - Check whether the commit is reachable from main: squash merges would never count.
+- Impact: One extra API call per merged request checked. Squash merges still work, because GitLab keeps the original commits on the merge request.
+- Revisit when: Iteration ids become unique across computers.

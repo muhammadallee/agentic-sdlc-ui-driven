@@ -1,0 +1,134 @@
+# Setting up and running Mission Control
+
+Commands run from the `agentic-sdlc/` folder. Tested on Windows 10. **Never run on Linux or macOS yet.**
+
+## 1. Install
+
+You need Node 22.23+, pnpm 12, and git. For live iterations you also need Claude Code, signed in, plus [uv](https://docs.astral.sh/uv/). Exact versions are in `toolchain.lock.json`.
+
+```sh
+pnpm install --frozen-lockfile
+node scripts/setup-speckit.mjs      # only for live iterations
+node scripts/launch.mjs --check     # prints {"ok":true,...} if the install works
+```
+
+## 2. Try it without spending anything
+
+```sh
+node scripts/launch.mjs
+```
+
+A browser opens. Create a workspace, create an iteration, press Start. Phases are simulated: no model is called and nothing leaves the PC.
+
+The launch link works once. If you lose the session, restart the command.
+
+## 3. Start options
+
+Add these after `node scripts/launch.mjs`.
+
+| Option | Default | What it does |
+|---|---|---|
+| `--live` | off | Allows live iterations. **They call Claude and cost money** |
+| `--live-model <name>` | `sonnet` | Model for agent runs |
+| `--live-budget <usd>` | `2` | Spending cap for one agent run |
+| `--iteration-budget <usd>` | `10` | Spending for one iteration before a person is asked |
+| `--live-timeout-minutes <n>` | `30` | Time limit for one agent run |
+| `--max-iterations <n>` | `3` | Iterations that may have a phase running at once |
+| `--role <name>` | `owner` | `owner`, `approver`, `operator` or `viewer` |
+| `--port <n>` | `4317` | Loopback port |
+| `--data-dir <path>` | `runtime/mission-control` | Where state is kept |
+| `--no-open` | | Print the link instead of opening a browser |
+
+## 4. Connect GitLab
+
+Use a sandbox group first. This has not been run against a real GitLab yet (see the risk assessment).
+
+1. Store two tokens in the OS credential store. They are separate on purpose: the first opens merge requests, only the second can tag and publish.
+
+   ```sh
+   node scripts/gitlab-token.mjs https://gitlab.example.com
+   node scripts/gitlab-token.mjs https://gitlab.example.com --release
+   ```
+
+2. In Mission Control, open the workspace's GitLab panel, preview the group and projects, and confirm.
+
+## 5. Configure a workspace for live work
+
+Two files in the data directory. A person writes both; agents cannot change them.
+
+`config/workspaces/<workspace id>.json`: where the code is and what "it works" means.
+
+```json
+{
+  "repositories": {
+    "frontend": {
+      "remote": "https://gitlab.example.com/acme/links/web.git",
+      "base": "main",
+      "checks": [["npm", "ci"], ["npm", "test"]]
+    },
+    "backend": {
+      "remote": "https://gitlab.example.com/acme/links/api.git",
+      "base": "main",
+      "checks": [["./mvnw", "-B", "verify"]]
+    }
+  }
+}
+```
+
+- Each check is a program and its arguments. There is no shell.
+- **Checks run the repository's code on this PC as you.** Only point a workspace at a repository whose build scripts you would run yourself.
+- Never put a token in `remote`. It is refused.
+
+`config/releases/<workspace id>.json`: which pipeline jobs must pass before anything is tagged.
+
+```json
+{
+  "jobs": {
+    "frontend": ["test"],
+    "backend": ["test"],
+    "orchestration": ["integration", "security"]
+  }
+}
+```
+
+Without this file a release blocks.
+
+## 6. Daily use
+
+| You want to | Do this |
+|---|---|
+| Build a feature | New iteration → Feature → Live. Answer questions and decide at each gate |
+| Fix a defect | New iteration → Defect fix. At G1, leave out the stages the assessment says are untouched |
+| Change an existing system | New iteration → Brownfield. Read the baseline and approve G0 first |
+| Merge | Merge the merge request in GitLab, then press Unblock |
+| Release | Releases → review the scope → Authorize. Tags follow by themselves once every required job is green |
+| See limits and versions | Settings |
+
+The same actions from a terminal: `node cli/src/dc.ts --help`, or the `/dc.*` commands in Claude Code.
+
+## 7. When something stops
+
+| You see | Why | What to do |
+|---|---|---|
+| Blocked, "to be merged" | A person has to merge | Merge in GitLab, press Unblock |
+| Waiting for a manual fix | Three implementation passes failed verification | Fix the branch yourself and capture the fix, or authorize a new run |
+| Over the spending limit | The iteration reached `--iteration-budget` | Agents & recovery → raise the limit, or cancel |
+| Re-approval needed | A guideline or an approved document changed | Read what changed, approve again |
+| Release blocked, names a commit | `main` contains work no selected iteration produced | Check the commit. Accept it by name at authorization, or remove it |
+| Release `PARTIAL_TAG` | Some tags were created, then something failed | Read the status, fix the cause, press Resume. **Do not delete the tags that exist** |
+| Release `PARTIAL_PUBLISH` | Tags exist, assets or release notes are incomplete | Press Resume |
+| "published from another computer, but its release-manifest.json…" | The last release's manifest cannot be read, so there is no safe baseline | Restore the file in the orchestration project's package registry (`agentic-release/<version>`) |
+| "already running for …" | A second service on the same data directory | Stop the first one |
+
+## 8. Moving work to another computer
+
+1. Old PC: Agents & recovery → Export handoff. This pushes the iteration branch and downloads a file.
+2. New PC: install as above, add the GitLab token and the workspace config, then Home → Import handoff (owner only).
+3. **Only import a file from someone you trust.** It carries approvals and is not signed.
+
+Start new iterations for one workspace from one computer at a time. Iteration numbers are per computer, so two computers can both produce an `I-0002`.
+
+## 9. Backup and upgrade
+
+- Stop the service, then copy the data directory. That is the whole backup: journal, documents, configs, local clones. Tokens are not in it.
+- To upgrade: stop, back up, pull, `pnpm install --frozen-lockfile`, `pnpm --filter @agentic-sdlc/ui build`, start.

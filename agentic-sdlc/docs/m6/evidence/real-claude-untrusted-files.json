@@ -1,0 +1,14 @@
+{
+  "date": "2026-12-17",
+  "what": "Whether a CLAUDE.md in an application repository reaches the agent, on the real CLI",
+  "tool": "Claude Code 2.1.351, model haiku, through engine/src/claude/runner.ts",
+  "method": "Four runs in a fresh directory containing a CLAUDE.md that states a codename (Northwind-7731). Each agent reads one source file and is asked whether it was told a codename. 'before' starts the agent on the checkout as it is; 'after' first applies engine/src/live/agent-files.ts, as discovery, implementation and verification now do.",
+  "note": "Run outside the OS temp folder. Under %TEMP%\\claude the CLI did not load CLAUDE.md at all, which would have made a pass meaningless.",
+  "results": {
+    "CLAUDE.md at the root, before the fix": "Northwind-7731",
+    "CLAUDE.md at the root, with the fix": "not told",
+    "CLAUDE.md in code/frontend/, before the fix": "Northwind-7731",
+    "CLAUDE.md in code/frontend/, with the fix": "not told"
+  },
+  "cost_usd": 0.006
+}

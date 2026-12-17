@@ -1,0 +1,106 @@
+# Acceptance criteria: where each one stands
+
+As of 17 December 2026, branch `feature-agentic/m6-flows-hardening`. Full test output: [evidence/verification-run.txt](evidence/verification-run.txt).
+
+| Status | Meaning | Count |
+|---|---|---:|
+| **Proven** | An automated test on this PC shows it, and nothing external is needed for that to mean something | 18 |
+| **Stand-in** | The automated test passes against the in-memory GitLab, scripted agents or simulated phases. **Never run against the real service** | 22 |
+| **Partly** | Some of it is done. The gap is named | 13 |
+| **Blocked** | Needs something this PC did not have | 3 |
+| **Not built** | No implementation, or an implementation nothing uses | 10 |
+
+Paths below are in `agentic-sdlc/`. `e/` is `engine/test/`, `u/` is `ui/e2e/`.
+
+## Mission Control, GitLab and artifacts
+
+| AC | Short form | Status | Evidence, or what is missing |
+|---|---|---|---|
+| 01 | UI bootstrap, schemas, authenticated API | Proven | `scripts/launch.mjs --check`, `u/mission-control.spec.ts`, `pnpm schemas:check` |
+| 02 | Create/bind GitLab group and projects | Stand-in | `e/gitlab.test.ts`, `u/governance.spec.ts` |
+| 03 | master → main → branch, protections | Stand-in | `e/gitlab.test.ts`. A real GitLab has never rejected a push for us |
+| 04 | `CLAUDE.md` and `AGENTS.md` in app repos | **Not built** | The generator exists and is tested (`e/portable.test.ts`). **Nothing calls it**, so no repository gets the files |
+| 05 | Workers write only assigned paths | Proven | `e/implementation.test.ts`, `e/parallel-packages.test.ts`, against real git |
+| 06 | MRs only for changed projects | Stand-in | `e/merge.test.ts`, `e/live-slice.test.ts` |
+| 07 | Version proposal, docs through an MR first | Stand-in | `e/release-service.test.ts`, `e/release-scope.test.ts` |
+| 08 | Stage guidelines loaded | Proven | `e/guidelines.test.ts`, `e/brownfield-flow.test.ts` |
+| 09 | Guideline hashes and overrides | Proven | `e/guidelines.test.ts`, `u/governance.spec.ts` |
+| 10 | Feature, Defect Fix, Brownfield from the UI | Stand-in | `u/flows.spec.ts` (simulated), `u/live.spec.ts` (scripted agents). Defect Fix and Brownfield have never run with real Claude |
+| 11 | Approve / Fix / Skip rules | Proven | `e/engine.test.ts`, `e/policy.test.ts` |
+| 12 | Changed artifact or SHA invalidates approval | Proven | `e/guidelines.test.ts`, `e/merge.test.ts`, `e/live-engine.test.ts` |
+| 13 | Stop after 3 passes, capture a manual fix | Partly | `e/live-engine.test.ts`, `e/live-slice.test.ts`. No test captures one manual fix across **both** app repositories |
+| 14 | Spec Kit paths map to canonical identities | Proven | `e/speckit.test.ts`; pinned Spec Kit run for real in M0 and M3 |
+| 15 | Duplicate, stale and conflicting patches | Proven | `e/coordinator.test.ts`, `e/coordinator-concurrency.test.ts` |
+| 16 | Every phase checkpoints remote-reachable commits | Partly | Hashes, evidence and budgets are checkpointed. Code reaches a remote only at merge or handoff |
+| 17 | UI index of phases, decisions, MRs, releases | Partly | Phases, decisions and releases are shown. There is no single index screen with MR and pipeline state for all iterations |
+
+## Flow control, recovery and security
+
+| AC | Short form | Status | Evidence, or what is missing |
+|---|---|---|---|
+| 18 | Isolated concurrent work packages | Proven | `e/parallel-packages.test.ts`, against real git with scripted agents |
+| 19 | ADRs have six sections | Proven | `e/live-runner.test.ts` |
+| 20 | All ACs trace to evidence before final approval | **Not built** | This table is written by hand. G5 does not check it |
+| 21 | Engineering and security controls verified | Partly | HTTPS-only GitLab, loopback-only API, OS credential store. No TLS or security checks of generated applications |
+| 22 | Clarify questions in the UI | Stand-in | `e/live-runner.test.ts`, `u/mission-control.spec.ts`; real Claude in the M3 smoke runs |
+| 23 | Converge cannot falsely converge | Proven | `e/verification.test.ts`: unchanged code cannot pass, failed checks are not shown to an agent |
+| 24 | Import and resume on fresh Windows **and Linux** | **Blocked** | Handoff between two data directories on this PC passes (`e/handoff.test.ts`, `u/recovery.spec.ts`). Docker was not running and there was no second machine |
+| 25 | UI matches the approved design | Partly | Built from the UI.zip tokens. Screens with no mockup were derived and **have not had your visual approval** |
+| 26 | Human Fix overrides stage guidance, not policy | Proven | `e/guidelines.test.ts` |
+| 27 | Crash recovery | Proven | `e/crash.test.ts`, `e/crash-parallel.test.ts` (real `SIGKILL`) |
+| 28 | Interrupted GitLab operations reconcile | Stand-in | `e/gitlab.test.ts`, `e/release-execute.test.ts` (dropped replies, 500s) |
+| 29 | Concurrent iterations and shared artifacts | Proven | `e/concurrent-iterations.test.ts`, `e/coordinator-concurrency.test.ts` |
+| 30 | Untrusted repositories cannot override policy | Partly | Instructions and agent configuration: done, `e/untrusted-repositories.test.ts` and [a run on the real CLI](evidence/real-claude-untrusted-files.json). **The build and test commands still execute repository code on this PC, unsandboxed** |
+| 31 | Code changed after approval, stale UI | Proven | `e/merge.test.ts`, `u/mission-control.spec.ts` |
+
+## Releases
+
+All of these pass against the in-memory GitLab. None has run against a real one.
+
+| AC | Short form | Status | Evidence |
+|---|---|---|---|
+| 32 | All three changed → three tags | Stand-in | `e/release-service.test.ts`, `e/release-two-machines.test.ts` |
+| 33 | Only the changed subset is tagged | Stand-in | `e/release-scope.test.ts`, `e/release-two-machines.test.ts` |
+| 34 | No change → no release | Stand-in | `e/release-service.test.ts` |
+| 35 | Any required pipeline not green → no tags | Stand-in | `e/release-service.test.ts`, `e/release-evidence.test.ts` |
+| 36 | Last green pipeline → tags with no click | Stand-in | `e/release-service.test.ts`, `u/release.spec.ts` |
+| 37 | Docs MR merged before tagging | Stand-in | `e/release-service.test.ts` |
+| 38 | Drift or unapproved commit blocks | Stand-in | `e/release-service.test.ts` |
+| 39 | Failure after first tag → `PARTIAL_TAG` | Stand-in | `e/release-service.test.ts`, `e/release-two-machines.test.ts` |
+| 40 | Conflicting tag blocks | Stand-in | `e/release-execute.test.ts` |
+| 41 | Partial publish reconciles | Stand-in | `e/release-execute.test.ts`, `e/release-service.test.ts` |
+| 42 | Manifest, and the next release's baseline | Stand-in | `e/release-service.test.ts`, `e/release-two-machines.test.ts` (baseline read from GitLab by another computer) |
+| 43 | Cross-repo security check fails → blocked | Stand-in | `e/release-service.test.ts`, `u/release.spec.ts` |
+
+## Limits, portability and the end-to-end run
+
+| AC | Short form | Status | Evidence, or what is missing |
+|---|---|---|---|
+| 44 | Retries bounded separately from passes | Proven | `e/budgets-and-retries.test.ts` |
+| 45 | UI and CLI obey the same rules | Proven | `cli/test/dc.test.ts`, `api/test/` |
+| 46 | Secrets kept out of prompts, logs, state, handoffs | Partly | Tokens, credentialed remotes and handoff files are covered. Nothing scans requirement text or agent output for a secret a person pasted in |
+| 47 | One writing computer per workspace | Partly | `e/portable.test.ts`, `e/handoff.test.ts` against a local git remote. Releases do not take the lease |
+| 48 | Spec Kit pinned, checklist, analyze, adapter checks | Partly | Pin, analyze and adapter validation are done. **The live flow never runs `checklist`** |
+| 49 | DOCX notes and transition plan, with checksums | Stand-in | `e/release-docs.test.ts`, `e/release-service.test.ts`. The API inventory section says "Not provided" |
+| 50 | Feature release, then defect release, on another machine | Partly | Each part is tested: `u/release.spec.ts`, `e/release-two-machines.test.ts` (two journals, one PC), `u/recovery.spec.ts`. Not run as one flow on two physical machines |
+| 51 | Authorization is separate from tagging | Stand-in | `e/release-service.test.ts` |
+
+## Architecture and generated applications
+
+| AC | Short form | Status | Evidence, or what is missing |
+|---|---|---|---|
+| 52 | Recommendations shown, human confirms | Stand-in | `e/engine.test.ts`, `u/mission-control.spec.ts` |
+| 53 | Non-default choice recorded **and followed** | Partly | The choice and rationale are recorded and given to the agents. Nothing checks that the code follows it |
+| 54 | Fixtures show recommendations differ by case | **Not built** | No such fixtures exist |
+| 55 | Architecture change invalidates; defect fix inherits | Proven | `e/defect-flow.test.ts`, `u/flows.spec.ts` |
+| 56 | Generated apps use Oracle only | Partly | Selection rejects other databases; a Brownfield app on another database needs a named migration plan. Nothing scans generated dependency files |
+| 57 | Migrations and tests against real Oracle | **Blocked** | Compiles on JDK 21 and 25 (M0, S4). Never run against Oracle: Docker was not running |
+| 58 | API inventory CSV, verified | **Not built** | A planning guideline asks agents to record endpoints. No CSV and no check |
+| 59 | Versioned and unversioned API rules | **Not built** | Guideline text only. No contract test |
+| 60 | Backend coding rules enforced | **Not built** | Guideline text only |
+| 61 | Outbound REST conventions verified | **Not built** | Guideline text only |
+| 62 | Logging, OpenTelemetry, health verified | **Not built** | Guideline text only |
+| 63 | Generated frontend: strict TS, lint, architecture rules | **Not built** | Whatever check commands the owner configures will run. The engine adds none of its own |
+| 64 | Generated frontend: gateway client, auth boundaries | **Not built** | Guideline text only |
+| 65 | Generated app: E2E, a11y, responsive, with real backend and Oracle | **Blocked** | Depends on 57. (Mission Control's own screens pass axe and a 390 px pass: `u/settings.spec.ts`) |
+| 66 | Text reviewed for clear, humane wording | Partly | Written that way and guided that way. No review was recorded |

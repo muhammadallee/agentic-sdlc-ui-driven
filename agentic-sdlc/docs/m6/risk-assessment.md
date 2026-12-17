@@ -1,0 +1,39 @@
+# Risk assessment
+
+**Status: draft, not approved.** The plan makes an approved risk assessment part of the M6 exit. Approving it is the owner's decision; see the end.
+
+## Short version
+
+Reasonable to use now for **simulated runs, and for live runs on a throwaway repository against a sandbox GitLab group**. Not ready for a production repository or a production GitLab. R1 and R2 are the reasons.
+
+## Risks
+
+Ordered by how much damage and how likely.
+
+| # | Risk | How bad | How likely today | What limits it now | What would close it |
+|---|---|---|---|---|---|
+| R1 | **Code from a repository or an agent runs on your PC.** Verification runs the configured build and test commands, which execute that code as your user | High: your files, your sessions | Medium on a repository you do not fully control | Commands are chosen by a person, no shell, a filtered environment, a timeout | Run checks in a container or VM with no credentials and no home directory |
+| R2 | **The GitLab integration has never met a real GitLab.** Protections, merge detection, tagging and publishing are proven only against an in-memory stand-in written by the same author as the code | High: a wrong tag or a missed protection | Medium: some API behaviour will differ | Separate release token, tags never moved or deleted, drift checks | One full feature and release on a sandbox group, then on self-hosted GitLab Free at your version |
+| R3 | **GitLab Free cannot enforce everything the plan wants.** No required MR approval rules, no push rules, no built-in dependency scanning | High: a person with Maintainer can merge around the process | Depends on who has Maintainer | Protected branches, pipeline gate before tags, unapproved commits block a release | Decide on compensating controls or a paid tier |
+| R4 | **An agent writes wrong or insecure code that passes its checks** | High | Medium: checks are only as good as their tests | Human G5 approval, path limits, merge by a person | Review the merge request as you would a new colleague's. Add SAST and dependency scanning to the required jobs |
+| R5 | **A handoff file is forged.** It carries approvals and is protected by a hash, not a signature | Medium | Low while you only import your own files | Owner-only import, scope checks, code is verified against git | Sign handoff files |
+| R6 | **Prompt injection through requirements or source code.** Files that configure or instruct the agent are neutralised; ordinary text the agent reads can still try to steer it | Medium | Low to medium | No shell, no network tools, path-limited writes, checks and G5 after the agent | Nothing closes this fully. Keep the human gates |
+| R7 | **Spending runs higher than expected.** The iteration limit is checked between agent runs, so parallel runs can overshoot it | Low: bounded by per-run cap × running agents | Medium | `--live-budget` per run, `--iteration-budget` per iteration | A workspace-wide cap |
+| R8 | **Two computers work on one workspace at once.** The writer lease covers implementation and merge, not releases, and iteration numbers are per computer | Medium | Low with one operator | Writer lease, merge check requires the verified commit, tag conflicts block | Lease releases too; make iteration ids unique across computers |
+| R9 | **Database work is unproven.** No migration or integration test has run against Oracle | High for anything with a backend | High on first real use | Verification blocks when Oracle is not ready | Run the S4 spike with Docker up, then a real backend iteration |
+| R10 | **Local roles are not access control.** Whoever starts the service picks `--role` | Medium in a shared setting | Low on a personal PC | Loopback only, one-time launch link | Do not expose it to a network. Remote use needs real identities |
+
+## Conditions this draft assumes
+
+1. One person, on their own PC, holding both tokens.
+2. Only repositories whose build scripts that person would run by hand.
+3. A sandbox GitLab group until R2 is closed.
+4. A person reads every merge request before merging it.
+
+## Decision
+
+- [ ] Approved for sandbox use under the conditions above
+- [ ] Approved with changes:
+- [ ] Not approved
+
+Name, date:
