@@ -1,0 +1,18 @@
+Check commands in a container, 2026-12-17 (risk R1)
+
+Environment: Ubuntu 24.04.5 (WSL2) on the development PC, podman 4.9.3 (rootful), image docker.io/library/node:22-bookworm-slim,
+commit 011fdfd.
+
+  AGENTIC_TEST_CONTAINER_RUNTIME=podman npx vitest run test/check-container.test.ts   (in engine/)
+
+with real containers
+  passed  the check sees the iteration branch
+  passed  the check cannot read a file elsewhere on this computer
+  passed  the check does not see the service environment
+  passed  the check cannot reach a server on this computer (the same server answered from outside the container)
+  passed  a check that hangs is stopped and leaves no container behind
+
+Test Files  1 passed (1)
+     Tests  19 passed (19)   (the 14 others use a stand-in runtime and also run on Windows)
+
+Not verified here: Docker Desktop on Windows (its engine would not start on this PC on the day), and rootless podman.
