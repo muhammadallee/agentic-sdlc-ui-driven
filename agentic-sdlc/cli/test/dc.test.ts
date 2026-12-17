@@ -68,6 +68,16 @@ describe('dc', () => {
     expect((await dc('defer', id, 'Q1', '--reason', 'ask legal')).code).toBe(0);
     expect((await dc('status', id)).code).toBe(20);
   });
+  it('creates a defect fix with its defect details, and a brownfield iteration', async () => {
+    const ws = JSON.parse((await dc('new-workspace', 'Links', '--json')).out) as { id: string };
+    const base = ['new-iteration', '--workspace', ws.id, '--title', 'Delete twice', '--requirements', 'Fix it.', '--json'];
+    const defect = await dc(...base, '--flow', 'defect_fix', '--defect-id', 'BUG-42', '--reproduction', 'Press Delete twice.', '--expected', 'Nothing happens.');
+    expect(defect.code).toBe(0);
+    expect(engine.getIteration('I-0001').defect).toEqual({ id: 'BUG-42', reproduction: 'Press Delete twice.', expected: 'Nothing happens.' });
+    expect((await dc(...base, '--flow', 'defect_fix')).code).toBe(2);
+    expect((await dc(...base, '--flow', 'brownfield')).code).toBe(0);
+    expect(engine.getIteration('I-0002').flow).toBe('brownfield');
+  });
   it('reapprove goes to the engine, which refuses it when nothing is waiting', async () => {
     const id = await newIteration();
     const res = await dc('reapprove', id);

@@ -15,7 +15,8 @@ const USAGE = `usage: dc <command> [options]
 
   status [iteration]                         show all iterations, or one
   new-workspace <name>
-  new-iteration --workspace <id> --title <t> (--requirements <text> | --requirements-file <path>) [--flow feature]
+  new-iteration --workspace <id> --title <t> (--requirements <text> | --requirements-file <path>) [--flow feature|defect_fix|brownfield]
+                [--defect-id <id> --reproduction <text> --expected <text>]   (defect_fix)
   start|pause|resume|cancel|unblock|reapprove <iteration>
   answer <iteration> <question> --text <answer>
   defer <iteration> <question> --reason <text>
@@ -46,6 +47,7 @@ function parse() {
         revision: { type: 'string' },
         'data-dir': { type: 'string', default: fileURLToPath(new URL('../../runtime/mission-control', import.meta.url)) },
         workspace: { type: 'string' }, title: { type: 'string' }, flow: { type: 'string', default: 'feature' },
+        'defect-id': { type: 'string' }, reproduction: { type: 'string' }, expected: { type: 'string' },
         requirements: { type: 'string' }, 'requirements-file': { type: 'string' },
         text: { type: 'string' }, reason: { type: 'string' }, file: { type: 'string' },
         comment: { type: 'string' }, target: { type: 'string' },
@@ -137,7 +139,7 @@ async function main(): Promise<number> {
     case 'new-iteration': {
       const file = values['requirements-file'];
       const requirements = file ? readFileSync(file, 'utf8') : need(values.requirements);
-      const input = { workspace_id: need(values.workspace), title: need(values.title), flow: values.flow, requirements };
+      const input = { workspace_id: need(values.workspace), title: need(values.title), flow: values.flow, requirements, ...(values['defect-id'] || values.reproduction || values.expected ? { defect: { id: values['defect-id'] ?? '', reproduction: values.reproduction ?? '', expected: values.expected ?? '' } } : {}) };
       connect();
       const accepted = await api<{ iteration_id: string }>('/iterations', input);
       print(accepted, `created ${accepted.iteration_id}`);

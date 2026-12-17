@@ -6,6 +6,7 @@ import type { Iteration, Policy, Recommendation } from '../src/types.ts';
 
 const policy: Policy = {
   gates: {
+    G0: { title: 'Baseline', skippable: false, skip_forbidden_reason: 'Baseline first.', fix_targets: ['discovery'] },
     G1: { title: 'Requirements', skippable: true, fix_targets: ['requirements'] },
     G2: { title: 'Specification', skippable: true, fix_targets: ['requirements', 'specify'] },
     G3: { title: 'Architecture', skippable: false, skip_forbidden_reason: 'Needs a human.', fix_targets: ['architecture_design'] },

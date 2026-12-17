@@ -13,7 +13,8 @@ interface Props {
 
 export function GateDialog({ iteration, policy, role, onDecide, onClose }: Props) {
   // Frozen at open: a decision applies to what the person was looking at, or it is rejected as stale.
-  const [seen] = useState(() => ({ revision: iteration.revision, gate: iteration.gate }));
+  const [seen] = useState(() => ({ revision: iteration.revision, gate: iteration.gate, impact: iteration.impact ?? null }));
+  const [omit, setOmit] = useState<('specification' | 'architecture')[]>([]);
   const [mode, setMode] = useState<'review' | 'fix' | 'skip'>('review');
   const [comment, setComment] = useState('');
   const [target, setTarget] = useState('');
@@ -26,6 +27,8 @@ export function GateDialog({ iteration, policy, role, onDecide, onClose }: Props
   const rules = policy.gates[seen.gate.id];
   const canDecide = role === 'owner' || role === 'approver';
   const targetPhase = target || rules.fix_targets.at(-1) || '';
+  const needsPlan = seen.gate.id === 'G0' && iteration.baseline?.database === 'other';
+  const assessment = seen.gate.id === 'G1' && iteration.flow === 'defect_fix' ? seen.impact : null;
 
   function open(next: typeof mode) {
     setError(null);
@@ -39,7 +42,8 @@ export function GateDialog({ iteration, policy, role, onDecide, onClose }: Props
       if (!rationale.trim() || !risk.trim() || !control.trim()) return setError('Skipping needs a rationale, the risk and a compensating control.');
       onDecide({ action: 'SKIP', rationale: rationale.trim(), risk: risk.trim(), compensating_control: control.trim() }, seen.revision);
     } else {
-      onDecide({ action: 'APPROVE' }, seen.revision);
+      if (needsPlan && !comment.trim()) return setError('Name the approved Oracle migration or compatibility plan.');
+      onDecide({ action: 'APPROVE', ...(needsPlan ? { comment: comment.trim() } : {}), ...(omit.length > 0 ? { omit } : {}) }, seen.revision);
     }
   }
 
@@ -63,13 +67,34 @@ export function GateDialog({ iteration, policy, role, onDecide, onClose }: Props
       {mode === 'review' && (
         <>
           <div className={`${sunken} flex flex-col gap-xs`}>
-            <span className="font-label text-label text-foreground-muted">You are approving these files (simulated)</span>
+            <span className="font-label text-label text-foreground-muted">You are approving these files{iteration.mode === 'live' ? '' : ' (simulated)'}</span>
             <ul className="flex flex-col gap-xs">
               {Object.entries(seen.gate.artifact_hashes).map(([path, hash]) => (
                 <li key={path} className="font-mono text-mono text-foreground break-all">{path} <span className="text-foreground-muted">{hash.slice(0, 12)}</span></li>
               ))}
             </ul>
           </div>
+          {assessment && (
+            <fieldset className={`${sunken} flex flex-col gap-md`} disabled={!canDecide}>
+              <legend className="font-label text-label text-foreground">Which stages does this fix need?</legend>
+              {(['specification', 'architecture'] as const).map((stage) => (
+                <label key={stage} className="flex items-start gap-sm">
+                  <input type="checkbox" className="mt-xs" disabled={assessment[stage].affected} checked={omit.includes(stage)}
+                    onChange={(e) => setOmit(e.target.checked ? [...omit, stage] : omit.filter((s) => s !== stage))} />
+                  <span className="flex flex-col">
+                    <span className="font-label text-label text-foreground">Leave out the {stage} stage{stage === 'architecture' ? ' and keep the approved architecture' : ''}</span>
+                    <span className="font-body text-body-sm text-foreground-muted">{assessment[stage].affected ? 'Assessed as affected: ' : 'Assessed as not affected: '}{assessment[stage].rationale}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {needsPlan && (
+            <label className="flex flex-col gap-xs font-label text-label text-foreground">
+              This application does not use Oracle. Which approved migration or compatibility plan applies?
+              <textarea className={field} rows={2} value={comment} onChange={(e) => setComment(e.target.value)} />
+            </label>
+          )}
           {!rules.skippable && <p className="font-body text-body-sm text-foreground-muted">{rules.skip_forbidden_reason}</p>}
           {!canDecide && <p className="font-body text-body-sm text-foreground-muted">Your role ({role}) can view this gate but not decide it.</p>}
         </>

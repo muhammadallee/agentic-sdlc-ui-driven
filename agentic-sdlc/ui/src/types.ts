@@ -4,10 +4,10 @@ export type IterationState =
   | 'FIX_REQUESTED' | 'REAPPROVAL_REQUIRED' | 'PAUSED' | 'BLOCKED' | 'MANUAL_FIX_REQUIRED'
   | 'VERIFYING' | 'MR_OPEN' | 'MERGING' | 'MERGED' | 'COMPLETED' | 'CANCELED';
 export type PhaseName =
-  | 'requirements' | 'specify' | 'clarify_apply' | 'architecture_assess' | 'architecture_design'
+  | 'discovery' | 'requirements' | 'specify' | 'clarify_apply' | 'architecture_assess' | 'architecture_design'
   | 'planning' | 'implementation' | 'verification' | 'merge';
 export type PhaseStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'BLOCKED' | 'SKIPPED' | 'STALE';
-export type GateId = 'G1' | 'G2' | 'G3' | 'G4' | 'G5';
+export type GateId = 'G0' | 'G1' | 'G2' | 'G3' | 'G4' | 'G5';
 export type Role = 'owner' | 'approver' | 'operator' | 'viewer' | 'engine' | 'worker';
 
 export interface Actor {
@@ -57,7 +57,10 @@ export interface Iteration {
   mode?: 'simulated' | 'live';
   findings?: string | null;
   gate: { id: GateId; opened_at: string; artifact_hashes: Record<string, string> } | null;
-  gates: Partial<Record<GateId, { status: 'APPROVED' | 'SKIPPED'; actor_id: string; timestamp: string; comment: string | null }>>;
+  gates: Partial<Record<GateId, { status: 'APPROVED' | 'SKIPPED' | 'NOT_APPLICABLE'; actor_id: string; timestamp: string; comment: string | null; rationale?: string }>>;
+  impact?: Record<'specification' | 'architecture', { affected: boolean; rationale: string }> | null;
+  inherited_architecture?: { iteration_id: string } | null;
+  baseline?: { database: 'oracle' | 'none' | 'other' | 'unknown' } | null;
   questions: { items: Question[] } | null;
   architecture: { recommendation: Recommendation; selection: unknown } | null;
   blocker: string | null;
@@ -118,7 +121,7 @@ export interface EngineEvent {
   data: Record<string, unknown>;
 }
 export type GateDecision =
-  | { action: 'APPROVE'; comment?: string }
+  | { action: 'APPROVE'; comment?: string; omit?: ('specification' | 'architecture')[] }
   | { action: 'FIX'; comment: string; target_phase: string }
   | { action: 'SKIP'; rationale: string; risk: string; compensating_control: string };
 

@@ -6,8 +6,8 @@ import { button, field, sunken } from './ui.ts';
 
 const flows = [
   { id: 'feature', label: 'Feature', hint: 'New behaviour, through all five gates.' },
-  { id: 'defect_fix', label: 'Defect fix', hint: 'Recorded as a defect. Stage selection for defects arrives in M6.' },
-  { id: 'brownfield', label: 'Brownfield', hint: 'Recorded as brownfield. Discovery of an existing codebase arrives in M6.' },
+  { id: 'defect_fix', label: 'Defect fix', hint: 'Something is broken. At the first gate you can leave out stages the defect does not touch.' },
+  { id: 'brownfield', label: 'Brownfield', hint: 'A change to an existing system. It is read first, and you approve what was found before any planning.' },
 ];
 
 const modes = [
@@ -23,6 +23,7 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
   const [flow, setFlow] = useState('feature');
   const [title, setTitle] = useState('');
   const [requirements, setRequirements] = useState('');
+  const [defect, setDefect] = useState({ id: '', reproduction: '', expected: '' });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [liveAvailable, setLiveAvailable] = useState(false);
@@ -57,6 +58,8 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
       });
     }
     if (!title.trim() || !requirements.trim()) return setError('A title and the requirements are both needed.');
+    const isDefect = flow === 'defect_fix';
+    if (isDefect && !(defect.id.trim() && defect.reproduction.trim() && defect.expected.trim())) return setError('A defect fix needs the defect ID, how to reproduce it and what should happen instead.');
     void run(async () => {
       let id = workspaceId;
       if (creating) {
@@ -64,7 +67,7 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
         // If the next call fails, a retry must not create a second workspace.
         setWorkspaceId(id);
       }
-      onCreated((await api.createIteration({ workspace_id: id, title: title.trim(), flow, requirements: requirements.trim(), ...(mode === 'live' ? { mode } : {}) })).iteration_id);
+      onCreated((await api.createIteration({ workspace_id: id, title: title.trim(), flow, requirements: requirements.trim(), ...(mode === 'live' ? { mode } : {}), ...(isDefect ? { defect } : {}) })).iteration_id);
     });
   }
 
@@ -129,6 +132,22 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
             Requirements
             <textarea className={field} rows={6} value={requirements} onChange={(e) => setRequirements(e.target.value)} placeholder="Paste or type the requirements" />
           </label>
+          {flow === 'defect_fix' && (
+            <>
+              <label className="flex flex-col gap-xs font-label text-label text-foreground">
+                Defect ID
+                <input className={field} value={defect.id} onChange={(e) => setDefect({ ...defect, id: e.target.value })} placeholder="The ticket or issue number" />
+              </label>
+              <label className="flex flex-col gap-xs font-label text-label text-foreground">
+                How to reproduce it
+                <textarea className={field} rows={3} value={defect.reproduction} onChange={(e) => setDefect({ ...defect, reproduction: e.target.value })} />
+              </label>
+              <label className="flex flex-col gap-xs font-label text-label text-foreground">
+                What should happen instead
+                <textarea className={field} rows={2} value={defect.expected} onChange={(e) => setDefect({ ...defect, expected: e.target.value })} />
+              </label>
+            </>
+          )}
           <label className="flex flex-col gap-xs font-label text-label text-foreground">
             Or load them from a text or Markdown file
             <input type="file" accept=".md,.txt,text/plain,text/markdown" className="font-body text-body-sm" onChange={(e) => void upload(e.target.files?.[0])} />

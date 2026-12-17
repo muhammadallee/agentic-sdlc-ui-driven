@@ -10,6 +10,7 @@ import { WorkPanel } from './WorkPanel.tsx';
 import { button, card, phaseLabels, sunken } from './ui.ts';
 
 const phaseOrder: PhaseName[] = ['requirements', 'specify', 'clarify_apply', 'architecture_assess', 'architecture_design', 'planning', 'implementation', 'verification', 'merge'];
+const gateStatus = { APPROVED: 'approved', SKIPPED: 'skipped', NOT_APPLICABLE: 'not needed' };
 const nodeStyles: Record<PhaseStatus, string> = {
   PENDING: 'bg-surface border-border text-foreground-muted',
   RUNNING: 'bg-primary-muted border-primary text-on-primary-muted animate-blue-pulse',
@@ -88,7 +89,7 @@ function LiveFlow({ iteration, events }: { iteration: Iteration; events: EngineE
       <section aria-labelledby="pipeline-heading" className={card}>
         <h2 id="pipeline-heading" className="font-h3 text-h3 text-foreground mb-md">Pipeline</h2>
         <ol className="grid grid-cols-1 sm:grid-cols-3 gap-md">
-          {phaseOrder.map((p, i) => (
+          {(iteration.flow === 'brownfield' ? ['discovery' as const, ...phaseOrder] : phaseOrder).map((p, i) => (
             <li key={p} className={`rounded-md border p-md flex flex-col gap-xs ${nodeStyles[iteration.phases[p].status]}`}>
               <span className="font-mono text-mono tabular-nums">{String(i + 1).padStart(2, '0')}</span>
               <span className="font-label text-label">{phaseLabels[p]}</span>
@@ -135,10 +136,14 @@ function Details({ iteration }: { iteration: Iteration }) {
           <ul className="flex flex-col gap-sm">
             {gates.map(([gate, g]) => (
               <li key={gate} className={`${sunken} font-body text-body-sm`}>
-                <span className="font-mono">{gate}</span> {g.status.toLowerCase()} by {g.actor_id} on {new Date(g.timestamp).toLocaleString()}
+                <span className="font-mono">{gate}</span> {gateStatus[g.status]}, {g.status === 'NOT_APPLICABLE' ? 'confirmed by' : 'by'} {g.actor_id} on {new Date(g.timestamp).toLocaleString()}
+                {g.status === 'NOT_APPLICABLE' && g.rationale && <span className="block text-foreground-muted">{g.rationale}</span>}
               </li>
             ))}
           </ul>
+        )}
+        {iteration.inherited_architecture && (
+          <p className="font-body text-body-sm text-foreground">Keeps the architecture approved in <span className="font-mono">{iteration.inherited_architecture.iteration_id}</span>. This fix does not change it.</p>
         )}
       </section>
       <section className={`${card} flex flex-col gap-sm`}>

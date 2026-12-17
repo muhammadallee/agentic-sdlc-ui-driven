@@ -10,6 +10,7 @@ export const card = 'bg-surface border border-border rounded-lg p-lg';
 export const sunken = 'bg-surface-sunken border border-border rounded-md p-md';
 
 export const phaseLabels: Record<string, string> = {
+  discovery: 'Existing system',
   requirements: 'Requirements',
   specify: 'Specification',
   clarify_apply: 'Apply clarifications',

@@ -12,13 +12,16 @@ const steps: { label: string; gate?: GateId; phases: PhaseName[] }[] = [
 ];
 
 export function PhaseTimeline({ iteration }: { iteration: Iteration }) {
-  const done = steps.map((s) => (s.gate ? Boolean(iteration.gates[s.gate]) : s.phases.every((p) => iteration.phases[p].status === 'SUCCEEDED')));
+  const shown = iteration.flow === 'brownfield'
+    ? [...steps.slice(0, 1), { label: 'Baseline', gate: 'G0' as const, phases: ['discovery' as const] }, ...steps.slice(1)]
+    : steps;
+  const done = shown.map((s) => (s.gate ? Boolean(iteration.gates[s.gate]) : s.phases.every((p) => iteration.phases[p].status === 'SUCCEEDED')));
   const current = done.indexOf(false);
   const working = iteration.state === 'RUNNING' || iteration.state === 'VERIFYING' || iteration.state === 'FIX_REQUESTED';
   return (
     <section aria-label="Phase timeline" className="bg-surface border-b border-border px-xl py-md">
-      <ol className="max-w-[1100px] mx-auto grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-sm items-center">
-        {steps.map((step, i) => {
+      <ol className={`max-w-[1100px] mx-auto grid grid-cols-2 sm:grid-cols-4 ${shown.length > 7 ? 'lg:grid-cols-8' : 'lg:grid-cols-7'} gap-sm items-center`}>
+        {shown.map((step, i) => {
           const isDone = done[i] && (current === -1 || i < current);
           const isCurrent = i === current && iteration.state !== 'CANCELED';
           const status = isDone ? 'done' : isCurrent ? (working ? 'in progress' : 'waiting') : 'pending';
