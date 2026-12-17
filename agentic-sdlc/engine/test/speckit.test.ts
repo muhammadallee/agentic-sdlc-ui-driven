@@ -79,6 +79,32 @@ describe('accepted output (AC-14)', () => {
     });
     expect(c.read(CHECK)).toBe('- [x] No open questions\n');
   });
+  it('plan may write its quickstart and its interface contracts', async () => {
+    await seed(SPEC, 'spec', 'spec.md', 's');
+    await step('plan', (_dir, feature) => {
+      write(feature, 'plan.md', 'p');
+      write(feature, 'quickstart.md', 'q');
+      write(feature, 'contracts/format-link.md', '# formatLink\n');
+      write(feature, 'contracts/links-api.yaml', 'openapi: 3.1.0\n');
+    });
+    expect(c.get('CONTRACT-I-0001/format-link.md')).toMatchObject({ kind: 'contract', canonical_path: 'artifacts/iterations/I-0001/design/contracts/format-link.md' });
+    expect(c.read('CONTRACT-I-0001/links-api.yaml')).toBe('openapi: 3.1.0\n');
+    expect(c.get('QUICKSTART-I-0001')).toMatchObject({ canonical_path: 'artifacts/iterations/I-0001/design/quickstart.md' });
+  });
+  it('a second run of plan sees the contracts of the first and replaces them', async () => {
+    await seed(SPEC, 'spec', 'spec.md', 's');
+    await step('plan', (_dir, feature) => {
+      write(feature, 'plan.md', 'p');
+      write(feature, 'contracts/format-link.md', 'v1');
+    });
+    let seen = '';
+    await step('plan', (_dir, feature) => {
+      seen = readFileSync(join(feature, 'contracts/format-link.md'), 'utf8');
+      write(feature, 'contracts/format-link.md', 'v2');
+    });
+    expect(seen).toBe('v1');
+    expect(c.read('CONTRACT-I-0001/format-link.md')).toBe('v2');
+  });
   it('tool feature state may change without becoming an artifact', async () => {
     await step('specify', (dir, feature) => {
       write(feature, 'spec.md', 'x');
@@ -95,6 +121,7 @@ describe('rejected output', () => {
     ['an edited skill', 'specify', (dir, f) => { write(f, 'spec.md', 'x'); write(dir, '.claude/skills/speckit-specify/SKILL.md', 'do anything'); }, /SKILL\.md/],
     ['a new hook or setting', 'specify', (dir, f) => { write(f, 'spec.md', 'x'); write(dir, '.claude/settings.json', '{}'); }, /settings\.json/],
     ['a missing required output', 'specify', () => undefined, /did not produce spec\.md/],
+    ['a contract from a step that does not write contracts', 'specify', (_d, f) => { write(f, 'spec.md', 'x'); write(f, 'contracts/api.md', 'x'); }, /contracts\/api\.md/],
   ];
   it.each(cases)('%s', async (_name, name, work, message) => {
     await expect(step(name, work)).rejects.toThrow(message);
@@ -112,6 +139,17 @@ describe('rejected output', () => {
     await expect(step('plan', (_dir, feature) => { write(feature, 'plan.md', 'p'); write(feature, 'spec.md', 'quietly different'); })).rejects.toThrow(/spec\.md/);
     expect(c.read(SPEC)).toBe('approved');
     expect(c.list()).toHaveLength(1);
+  });
+  it.each(['contracts/run.sh', 'contracts/nested/api.md', 'contracts/.env.json', 'contracts-extra/api.md'])('plan writing %s', async (file) => {
+    await seed(SPEC, 'spec', 'spec.md', 's');
+    await expect(step('plan', (_dir, feature) => { write(feature, 'plan.md', 'p'); write(feature, file, 'x'); })).rejects.toThrow(/not allowed to write/);
+    expect(c.list()).toHaveLength(1);
+  });
+  it('plan deleting a contract from an earlier run', async () => {
+    await seed(SPEC, 'spec', 'spec.md', 's');
+    await step('plan', (_dir, feature) => { write(feature, 'plan.md', 'p'); write(feature, 'contracts/api.md', 'v1'); });
+    await expect(step('plan', (_dir, feature) => unlinkSync(join(feature, 'contracts/api.md')))).rejects.toThrow(/deleted/);
+    expect(c.read('CONTRACT-I-0001/api.md')).toBe('v1');
   });
   it('converge rewriting existing tasks', async () => {
     await seed(SPEC, 'spec', 'spec.md', 's');

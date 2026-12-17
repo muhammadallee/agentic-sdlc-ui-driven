@@ -39,6 +39,20 @@ artifacts:
     id: DATAMODEL-{iteration}
     kind: data-model
     canonical: artifacts/iterations/{iteration}/design/data-model.md
+  quickstart:
+    file: quickstart.md
+    id: QUICKSTART-{iteration}
+    kind: quickstart
+    canonical: artifacts/iterations/{iteration}/design/quickstart.md
+# Folders whose file names the tool chooses. Only flat files with one of the listed extensions count.
+# Each file becomes the artifact <id>/<file name>.
+folders:
+  contracts:
+    dir: contracts
+    id: CONTRACT-{iteration}
+    kind: contract
+    canonical: artifacts/iterations/{iteration}/design/contracts
+    extensions: [md, yaml, yml, json, graphql, proto]
 steps:
   specify:
     reads: []
@@ -48,7 +62,8 @@ steps:
     writes: { spec: required, checklist: ticks }
   plan:
     reads: [spec]
-    writes: { plan: required, research: optional, data_model: optional }
+    writes: { plan: required, research: optional, data_model: optional, quickstart: optional }
+    folders: [contracts]
   checklist:
     reads: [spec, plan]
     writes: { checklist: required }

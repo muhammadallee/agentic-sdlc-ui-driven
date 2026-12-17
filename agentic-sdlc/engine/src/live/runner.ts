@@ -147,7 +147,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       await step('clarify', async (dir, featureDir) => {
         const answer = await options.agent({
           cwd: dir, access: 'read', schema: Questions, signal: ctx.signal,
-          prompt: `/speckit-clarify\n\n${preamble(options.guidelinesDir, ctx)}\n\n${paths(dir, featureDir)}\n\nEXTRACTION run. Do the ambiguity scan from the skill against the spec, then stop: change no file. Return at most five questions whose answers would change what gets built, with ids Q1, Q2, ... Return none if nothing important is open. A person will answer them in another screen.`,
+          prompt: `/speckit-clarify\n\n${preamble(options.guidelinesDir, ctx)}\n\n${paths(dir, featureDir)}\n\nEXTRACTION run. Do the ambiguity scan from the skill against the spec, then stop: change no file. Return at most five questions whose answers would change what gets built, with ids Q1, Q2, ... Return none if nothing important is open. Never ask about something the requirements already decide, and never recommend an answer that contradicts them. A person will answer the questions in another screen.\n\n${data('requirements', ctx.inputs.requirements ?? ctx.doc.requirements)}`,
         });
         found = answer.questions;
       });

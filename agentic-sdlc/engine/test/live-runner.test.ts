@@ -118,6 +118,13 @@ describe('specify', () => {
     await runner().run(ctx('specify'));
     expect(canonical('spec.md')).toBe('# Spec\n');
   });
+  it('shows the question finder the requirements, so it does not reopen what they decide', async () => {
+    replies = [writes('spec.md', '# Spec\n'), says({ questions: [] })];
+    await runner().run(ctx('specify', {}, { requirements: 'REQ-001 One plain JavaScript file.' }));
+    const prompt = requests[1]?.prompt ?? '';
+    expect(prompt).toContain('<data name="requirements">\nREQ-001 One plain JavaScript file.\n</data>');
+    expect(prompt).toContain('Never ask about something the requirements already decide');
+  });
   it('invokes the Spec Kit skill with edit access, then looks for questions with read access', async () => {
     replies = [writes('spec.md', '# Spec\n'), says({ questions: [] })];
     await runner().run(ctx('specify'));

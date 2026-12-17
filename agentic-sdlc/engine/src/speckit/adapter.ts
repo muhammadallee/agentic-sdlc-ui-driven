@@ -23,7 +23,8 @@ const ArtifactMap = z.strictObject({
   feature_directory: z.string(),
   tool_state: z.array(z.string()),
   artifacts: z.record(z.string(), z.strictObject({ file: z.string(), id: z.string(), kind: z.string(), canonical: z.string() })),
-  steps: z.record(z.string(), z.strictObject({ reads: z.array(z.string()), writes: z.record(z.string(), z.enum(['required', 'optional', 'append', 'ticks'])) })),
+  folders: z.record(z.string(), z.strictObject({ dir: z.string(), id: z.string(), kind: z.string(), canonical: z.string(), extensions: z.array(z.string()) })),
+  steps: z.record(z.string(), z.strictObject({ reads: z.array(z.string()), writes: z.record(z.string(), z.enum(['required', 'optional', 'append', 'ticks'])), folders: z.array(z.string()).default([]) })),
 });
 
 export type StepName = 'specify' | 'clarify' | 'plan' | 'checklist' | 'tasks' | 'analyze' | 'converge';
@@ -89,6 +90,20 @@ export async function runSpecKitStep(options: StepOptions): Promise<{ changed: s
     if (!found) throw new EngineError('invalid', `artifact-map.yaml has no artifact ${key}`);
     return { ...found, id: fill(found.id), canonical: fill(found.canonical) };
   };
+  const folders = step.folders.map((key) => {
+    const found = map.folders[key];
+    if (!found) throw new EngineError('invalid', `artifact-map.yaml has no folder ${key}`);
+    return { ...found, id: fill(found.id), canonical: fill(found.canonical) };
+  });
+  /** The artifact a file in one of this step's folders would be, or null if it is not such a file. */
+  const inFolder = (path: string) => {
+    for (const folder of folders) {
+      const prefix = `${fill(map.feature_directory)}/${folder.dir}/`;
+      const name = path.startsWith(prefix) ? path.slice(prefix.length) : '';
+      if (/^[A-Za-z0-9][\w.-]*$/.test(name) && folder.extensions.includes(name.slice(name.lastIndexOf('.') + 1).toLowerCase())) return { id: `${folder.id}/${name}`, kind: folder.kind, canonical: `${folder.canonical}/${name}` };
+    }
+    return null;
+  };
   const registered = new Map(options.coordinator.list().map((e) => [e.artifact_id, e]));
   for (const key of step.reads) {
     if (!registered.has(definition(key).id)) throw new EngineError('conflict', `${options.step} needs ${definition(key).id}, which does not exist yet`);
@@ -112,6 +127,19 @@ export async function runSpecKitStep(options: StepOptions): Promise<{ changed: s
       writeFileSync(target, content);
       materialised.set(key, { hash: entry.content_hash, content });
     }
+    const materialisedFiles = new Map<string, string>();
+    for (const entry of registered.values()) {
+      for (const folder of folders) {
+        if (!entry.canonical_path.startsWith(`${folder.canonical}/`)) continue;
+        const path = `${featureDir}/${folder.dir}/${entry.canonical_path.slice(folder.canonical.length + 1)}`;
+        if (inFolder(path)?.id !== entry.artifact_id) continue;
+        const content = options.coordinator.read(entry.artifact_id);
+        if (sha256(content) !== entry.content_hash) throw new EngineError('conflict', `${entry.canonical_path} was changed outside the coordinator; reconcile it first`);
+        mkdirSync(dirname(join(dir, path)), { recursive: true });
+        writeFileSync(join(dir, path), content);
+        materialisedFiles.set(entry.artifact_id, entry.content_hash);
+      }
+    }
 
     const before = snapshot(dir);
     await options.invoke({ dir, featureDir });
@@ -121,7 +149,7 @@ export async function runSpecKitStep(options: StepOptions): Promise<{ changed: s
     const writable = new Map(Object.keys(step.writes).map((key) => [`${featureDir}/${definition(key).file}`, key]));
     for (const path of changed) {
       if (!after.has(path)) throw new EngineError('policy', `the tool deleted ${path}; output was rejected`);
-      if (!writable.has(path) && !map.tool_state.includes(path)) throw new EngineError('policy', `the tool changed ${path}, which ${options.step} is not allowed to write; output was rejected`);
+      if (!writable.has(path) && !inFolder(path) && !map.tool_state.includes(path)) throw new EngineError('policy', `the tool changed ${path}, which ${options.step} is not allowed to write; output was rejected`);
     }
 
     const outputs: { key: string; content: string }[] = [];
@@ -147,6 +175,18 @@ export async function runSpecKitStep(options: StepOptions): Promise<{ changed: s
     }
     for (const [key, input] of materialised) {
       if (options.coordinator.get(definition(key).id).content_hash !== input.hash) throw new EngineError('conflict', `${definition(key).id} changed while ${options.step} was running; run the step again against the new version`);
+    }
+
+    for (const [id, hash] of materialisedFiles) {
+      if (options.coordinator.get(id).content_hash !== hash) throw new EngineError('conflict', `${id} changed while ${options.step} was running; run the step again against the new version`);
+    }
+    for (const path of changed) {
+      const artifact = inFolder(path);
+      if (!artifact) continue;
+      const content = readFileSync(join(dir, path), 'utf8');
+      const hash = materialisedFiles.get(artifact.id);
+      if (hash) await options.coordinator.replace(artifact.id, hash, content);
+      else await options.coordinator.register({ artifact_id: artifact.id, kind: artifact.kind, canonical_path: artifact.canonical, owner: 'spec-kit', scope: { type: 'iteration', iteration_id: options.iterationId }, base_commit: options.baseCommit }, content);
     }
 
     for (const { key, content } of outputs) {
