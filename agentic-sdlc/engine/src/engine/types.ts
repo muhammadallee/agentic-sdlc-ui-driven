@@ -35,6 +35,18 @@ export interface GateRecord {
   rationale?: string;
   risk?: string;
   compensating_control?: string;
+  /** Guideline path -> hash, as they were when a person approved this gate. */
+  guideline_hashes?: Record<string, string>;
+}
+
+/** A Fix instruction from an accountable person. It outranks guidelines, so it is kept. */
+export interface Override {
+  gate: GateId;
+  target_phase: PhaseName;
+  comment: string;
+  actor_id: string;
+  actor_role: Role;
+  timestamp: string;
 }
 
 export interface Question {
@@ -58,8 +70,10 @@ export interface IterationDoc {
   waiting_for: 'questions' | 'architecture_selection' | null;
   phases: Record<PhaseName, PhaseRecord>;
   passes: { used: number; max: number; current_counted: boolean };
-  gate: { id: GateId; opened_at: string; artifact_hashes: Record<string, string> } | null;
+  gate: { id: GateId; opened_at: string; artifact_hashes: Record<string, string>; guideline_hashes?: Record<string, string> } | null;
   gates: Partial<Record<GateId, GateRecord>>;
+  reapproval?: { gates: { id: GateId; changed: string[]; hashes: Record<string, string> }[] } | null;
+  overrides?: Override[];
   questions: { items: Question[] } | null;
   architecture: {
     recommendation: Recommendation;
@@ -101,6 +115,7 @@ export const Command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('resume') }),
   z.strictObject({ type: z.literal('cancel') }),
   z.strictObject({ type: z.literal('unblock') }),
+  z.strictObject({ type: z.literal('reapprove') }),
   z.strictObject({ type: z.literal('answer'), question_id: text, answer: text }),
   z.strictObject({ type: z.literal('defer'), question_id: text, reason: text }),
   z.strictObject({ type: z.literal('select_architecture'), selection: z.unknown() }),

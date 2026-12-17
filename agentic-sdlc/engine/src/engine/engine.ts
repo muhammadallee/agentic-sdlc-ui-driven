@@ -11,6 +11,7 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { simulatedRecommendation, validateSelection } from '../architecture/catalogue.ts';
 import { MutationEnvelope } from '../contracts/index.ts';
+import { loadGuidelines, stagesFor } from '../guidelines/guidelines.ts';
 import { openJournal, type Db } from '../journal/db.ts';
 import { oracleReadiness, type OracleReadiness } from '../oracle/readiness.ts';
 import { writeFileAtomic } from '../platform/atomic-write.ts';
@@ -31,6 +32,7 @@ type Awaitable = void | Promise<void>;
 export interface EngineOptions {
   dataDir: string;
   policyPath?: string;
+  guidelinesDir?: string;
   /** Artificial duration of each simulated phase, so a person can watch the UI move. */
   phaseDelayMs?: number;
   /** Fault-injection points for tests. */
@@ -62,7 +64,21 @@ const sha256 = (data: string | Buffer): string => createHash('sha256').update(da
 const now = (): string => new Date().toISOString();
 const defaultPolicyPath = fileURLToPath(new URL('../../../policy.yaml', import.meta.url));
 
+const defaultGuidelinesDir = fileURLToPath(new URL('../../../guidelines', import.meta.url));
+
+/** The phases whose work each gate approves. */
+const GATE_COVERS: Record<GateId, readonly PhaseName[]> = {
+  G1: ['requirements'],
+  G2: ['specify', 'clarify_apply'],
+  G3: ['architecture_assess', 'architecture_design'],
+  G4: ['planning'],
+  G5: ['implementation', 'verification'],
+};
+
+type Reapproval = NonNullable<IterationDoc['reapproval']>;
+
 type NextAction =
+  | { kind: 'reapproval'; packet: Reapproval }
   | { kind: 'idle' }
   | { kind: 'run'; phase: PhaseName }
   | { kind: 'ask'; waitingFor: 'questions' | 'architecture_selection' }
@@ -186,7 +202,39 @@ export function openEngine(options: EngineOptions): Engine {
     return existsSync(absolute) && sha256(readFileSync(absolute)) === hash;
   }
 
+  const guidelinesDir = options.guidelinesDir ?? defaultGuidelinesDir;
+  function guidelineHashes(doc: IterationDoc, gate: GateId): Record<string, string> {
+    const stages = [...new Set(GATE_COVERS[gate].flatMap((phase) => stagesFor(phase, doc.flow)))];
+    return Object.fromEntries(loadGuidelines(guidelinesDir, stages).map((g) => [g.path, g.sha256]));
+  }
+  function changedPaths(before: Record<string, string>, after: Record<string, string>): string[] {
+    return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((path) => before[path] !== after[path]).sort();
+  }
+  /** Approved gates whose guidelines no longer match what the approver saw. */
+  function staleApprovals(doc: IterationDoc): Reapproval {
+    const gates: Reapproval['gates'] = [];
+    for (const [id, record] of Object.entries(doc.gates) as [GateId, NonNullable<IterationDoc['gates'][GateId]>][]) {
+      if (record.status !== 'APPROVED' || !record.guideline_hashes) continue;
+      const hashes = guidelineHashes(doc, id);
+      const changed = changedPaths(record.guideline_hashes, hashes);
+      if (changed.length > 0) gates.push({ id, changed, hashes });
+    }
+    return { gates: gates.sort((a, b) => (a.id < b.id ? -1 : 1)) };
+  }
+
   function nextAction(doc: IterationDoc): NextAction {
+    if (doc.state === 'REAPPROVAL_REQUIRED' || doc.state === 'RUNNING' || doc.state === 'VERIFYING') {
+      try {
+        const packet = staleApprovals(doc);
+        if (doc.state === 'REAPPROVAL_REQUIRED') {
+          return JSON.stringify(packet) === JSON.stringify(doc.reapproval) ? { kind: 'idle' } : { kind: 'reapproval', packet };
+        }
+        if (packet.gates.length > 0) return { kind: 'reapproval', packet };
+      } catch (e) {
+        if (!(e instanceof EngineError)) throw e;
+        return doc.state === 'REAPPROVAL_REQUIRED' ? { kind: 'idle' } : { kind: 'block', reason: e.message };
+      }
+    }
     if (doc.state === 'FIX_REQUESTED') return { kind: 'fix_dispatch' };
     if (doc.state !== 'RUNNING' && doc.state !== 'VERIFYING') return { kind: 'idle' };
     for (const phase of PHASES) {
@@ -238,6 +286,15 @@ export function openEngine(options: EngineOptions): Engine {
       // Re-derive inside the transaction: a command may have landed since the scheduler looked.
       if (JSON.stringify(nextAction(doc)) !== JSON.stringify(action)) return;
       switch (action.kind) {
+        case 'reapproval':
+          doc.reapproval = action.packet;
+          if (doc.state === 'REAPPROVAL_REQUIRED') {
+            doc.revision += 1;
+            emit(doc, 'gate.reapproval_updated', ENGINE_ACTOR, { gates: action.packet.gates.map((g) => g.id) });
+          } else {
+            move(doc, 'invalidate_approval', ENGINE_ACTOR, ['approved_inputs_changed'], { gates: action.packet.gates.map((g) => g.id) });
+          }
+          break;
         case 'ask':
           if (action.waitingFor === 'questions') doc.questions ??= { items: simulatedQuestions() };
           else doc.architecture ??= { recommendation: simulatedRecommendation(sha256(doc.requirements)), selection: null };
@@ -247,7 +304,7 @@ export function openEngine(options: EngineOptions): Engine {
         case 'open_gate': {
           const hashes: Record<string, string> = {};
           for (const artifact of Object.values(doc.artifacts)) hashes[artifact.path] = artifact.sha256;
-          doc.gate = { id: action.gate, opened_at: now(), artifact_hashes: hashes };
+          doc.gate = { id: action.gate, opened_at: now(), artifact_hashes: hashes, guideline_hashes: guidelineHashes(doc, action.gate) };
           move(doc, 'open_gate', ENGINE_ACTOR, [], { gate_id: action.gate });
           break;
         }
@@ -428,21 +485,35 @@ export function openEngine(options: EngineOptions): Engine {
       case 'decide_gate':
         decide(actor, doc, command.gate_id, command.decision);
         break;
+      case 'reapprove': {
+        const packet = doc.reapproval;
+        if (doc.state !== 'REAPPROVAL_REQUIRED' || !packet) throw new EngineError('conflict', 'nothing is waiting for re-approval');
+        if (JSON.stringify(staleApprovals(doc)) !== JSON.stringify(packet)) throw new EngineError('conflict', 'the guidelines changed again after this re-approval was prepared; review the updated list');
+        move(doc, 'reapprove', actor, ['gate_revision_matches'], { gates: packet.gates.map((g) => g.id) });
+        for (const item of packet.gates) {
+          const record = doc.gates[item.id];
+          if (record) doc.gates[item.id] = { ...record, actor_id: actor.id, actor_role: actor.role, timestamp: now(), guideline_hashes: item.hashes };
+        }
+        doc.reapproval = null;
+        break;
+      }
     }
   }
 
   function decide(actor: Actor, doc: IterationDoc, gateId: GateId, decision: Extract<Command, { type: 'decide_gate' }>['decision']): void {
     const open = doc.gate;
-    if (doc.state !== 'WAITING_GATE' || open?.id !== gateId) throw new EngineError('conflict', `${gateId} is not the gate awaiting a decision`);
+    const fixingStaleApproval = decision.action === 'FIX' && doc.state === 'REAPPROVAL_REQUIRED' && doc.reapproval?.gates.some((g) => g.id === gateId);
+    if (!fixingStaleApproval && (doc.state !== 'WAITING_GATE' || open?.id !== gateId)) throw new EngineError('conflict', `${gateId} is not the gate awaiting a decision`);
     const rules = policy.gates[gateId];
     const record = { actor_id: actor.id, actor_role: actor.role, timestamp: now() };
     const verified = ['gate_revision_matches'];
-    if (Object.entries(open.artifact_hashes).every(([path, hash]) => artifactUnchanged(path, hash))) verified.push('gate_inputs_unchanged');
+    const guidelinesNow = decision.action === 'FIX' || !open ? null : guidelineHashes(doc, gateId);
+    if (open && Object.entries(open.artifact_hashes).every(([path, hash]) => artifactUnchanged(path, hash)) && (!guidelinesNow || changedPaths(open.guideline_hashes ?? {}, guidelinesNow).length === 0)) verified.push('gate_inputs_unchanged');
 
     switch (decision.action) {
       case 'APPROVE':
         move(doc, 'gate_approve', actor, verified, { gate_id: gateId });
-        doc.gates[gateId] = { status: 'APPROVED', ...record, comment: decision.comment?.trim() || null };
+        doc.gates[gateId] = { status: 'APPROVED', ...record, comment: decision.comment?.trim() || null, ...(open?.guideline_hashes ? { guideline_hashes: open.guideline_hashes } : {}) };
         break;
       case 'SKIP':
         if (!rules.skippable) throw new EngineError('policy', rules.skip_forbidden_reason ?? `${gateId} cannot be skipped`);
@@ -455,6 +526,8 @@ export function openEngine(options: EngineOptions): Engine {
         if (rerunsImplementation && doc.passes.used >= doc.passes.max) throw new EngineError('policy', `All ${doc.passes.max} implementation passes have been used, and this Fix would need another. Approve what is here or cancel the iteration.`);
         move(doc, 'gate_fix', actor, [...verified, 'comment_present', 'target_phase_valid'], { gate_id: gateId, target_phase: decision.target_phase, comment: decision.comment });
         doc.fix = { gate: gateId, target_phase: decision.target_phase as PhaseName, comment: decision.comment };
+        (doc.overrides ??= []).push({ ...doc.fix, ...record });
+        doc.reapproval = null;
         break;
       }
     }
@@ -469,6 +542,7 @@ export function openEngine(options: EngineOptions): Engine {
       case 'defer': return 'defer_clarification';
       // Confirming an architecture is an approval-grade decision.
       case 'select_architecture': return 'gate_approve';
+      case 'reapprove': return 'reapprove';
       case 'decide_gate': return c.decision?.action === 'FIX' ? 'gate_fix' : c.decision?.action === 'SKIP' ? 'gate_skip' : 'gate_approve';
       default: return null;
     }
