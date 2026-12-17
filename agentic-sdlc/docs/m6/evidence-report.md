@@ -21,7 +21,7 @@ Defect Fix and Brownfield work from the UI, there is a settings screen, and the 
 | 1.0.0.0 and 1.0.0.1 across two machines | Done with two separate journals on one PC against the in-memory GitLab, including all-repo, subset, failure before tags and partial-tag recovery |
 | Evidence for all ACs, known limitations | [acceptance-matrix.md](acceptance-matrix.md), and below |
 | Setup and operations guide | [../operations-guide.md](../operations-guide.md) |
-| Approved risk assessment | **Waiting for you.** Draft: [risk-assessment.md](risk-assessment.md) |
+| Approved risk assessment | Done. Approved by the owner on 17 December 2026 for sandbox use only: [risk-assessment.md](risk-assessment.md) |
 
 ## Try it
 

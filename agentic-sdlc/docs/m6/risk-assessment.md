@@ -1,6 +1,6 @@
 # Risk assessment
 
-**Status: draft, not approved.** The plan makes an approved risk assessment part of the M6 exit. Approving it is the owner's decision; see the end.
+**Status: approved for sandbox use on 17 December 2026**, under the four conditions below. Production use is not approved.
 
 ## Short version
 
@@ -23,7 +23,7 @@ Ordered by how much damage and how likely.
 | R9 | **Database work is unproven.** No migration or integration test has run against Oracle | High for anything with a backend | High on first real use | Verification blocks when Oracle is not ready | Run the S4 spike with Docker up, then a real backend iteration |
 | R10 | **Local roles are not access control.** Whoever starts the service picks `--role` | Medium in a shared setting | Low on a personal PC | Loopback only, one-time launch link | Do not expose it to a network. Remote use needs real identities |
 
-## Conditions this draft assumes
+## Conditions of the approval
 
 1. One person, on their own PC, holding both tokens.
 2. Only repositories whose build scripts that person would run by hand.
@@ -32,8 +32,8 @@ Ordered by how much damage and how likely.
 
 ## Decision
 
-- [ ] Approved for sandbox use under the conditions above
+- [x] Approved for sandbox use under the conditions above
 - [ ] Approved with changes:
 - [ ] Not approved
 
-Name, date:
+Name, date: Ali (owner), 17 December 2026. Given in the Claude Code session, answering: "Do you approve it for sandbox use (your own PC, trusted repos, a sandbox GitLab group, you review every merge request)?" with "Yes go ahead".
