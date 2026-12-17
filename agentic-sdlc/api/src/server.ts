@@ -14,6 +14,8 @@ export interface ServerOptions {
   port: () => number;
   /** Directory of the built UI. Omitted in API-only tests. */
   uiDir?: string;
+  /** Pinned tool versions, shown on the settings screen. */
+  toolchain?: Record<string, string>;
   logStream?: Writable;
 }
 
@@ -120,6 +122,7 @@ export function buildServer(options: ServerOptions) {
 
   app.get('/api/v1/policy', () => engine.policy);
   app.get('/api/v1/capabilities', () => ({ live: engine.live }));
+  app.get('/api/v1/settings', () => ({ ...engine.settings(), live: engine.live, toolchain: options.toolchain ?? {} }));
 
   app.get('/api/v1/workspaces', () =>
     engine.listWorkspaces().map(({ id, name, created_at }) => ({ id, name, created_at })));

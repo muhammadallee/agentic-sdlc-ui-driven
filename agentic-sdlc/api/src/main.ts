@@ -2,7 +2,7 @@
 /** Starts Mission Control: engine, scheduler, API and the built UI, on loopback only. */
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -91,7 +91,8 @@ try {
 
 const auth = createAuth();
 let port = Number(values.port);
-const app = buildServer({ engine, auth, port: () => port, uiDir });
+const lock = JSON.parse(readFileSync(join(root, 'toolchain.lock.json'), 'utf8')) as { verified_in_m0: Record<string, string> };
+const app = buildServer({ engine, auth, port: () => port, uiDir, toolchain: lock.verified_in_m0 });
 await app.listen({ host: '127.0.0.1', port });
 const address = app.server.address();
 if (typeof address === 'object' && address) port = address.port;

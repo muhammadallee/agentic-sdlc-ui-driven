@@ -5,6 +5,7 @@ import { GateDialog } from '../src/components/GateDialog.tsx';
 import type { Iteration, Policy, Recommendation } from '../src/types.ts';
 
 const policy: Policy = {
+  limits: { max_implementation_passes: 3, max_job_attempts: 3 },
   gates: {
     G0: { title: 'Baseline', skippable: false, skip_forbidden_reason: 'Baseline first.', fix_targets: ['discovery'] },
     G1: { title: 'Requirements', skippable: true, fix_targets: ['requirements'] },

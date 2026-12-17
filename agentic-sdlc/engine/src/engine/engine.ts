@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { simulatedRecommendation, validateSelection } from '../architecture/catalogue.ts';
 import { MutationEnvelope } from '../contracts/index.ts';
 import { workspaceGitLab, type GitLabOptions, type WorkspaceGitLab } from '../gitlab/service.ts';
-import { loadGuidelines, stagesFor } from '../guidelines/guidelines.ts';
+import { loadGuidelines, STAGES, stagesFor } from '../guidelines/guidelines.ts';
 import { openJournal, type Db } from '../journal/db.ts';
 import { oracleReadiness, type OracleReadiness } from '../oracle/readiness.ts';
 import { writeFileAtomic } from '../platform/atomic-write.ts';
@@ -81,6 +81,8 @@ export interface IterationWork {
 }
 
 export interface Engine {
+  /** What governs this engine: its spending limit and the guideline files it loads, by hash. */
+  settings(): { iteration_budget_usd: number; guidelines: { path: string; sha256: string }[] };
   /** What the agents of an iteration have done and spent. */
   work(iterationId: string): IterationWork;
   /** Publishes a paused or blocked iteration for another computer to continue. This computer stops working on it. */
@@ -877,6 +879,13 @@ export function openEngine(options: EngineOptions): Engine {
         save(doc);
       });
       return { iteration_id: incoming.id };
+    },
+
+    settings() {
+      return {
+        iteration_budget_usd: options.iterationBudgetUsd ?? 10,
+        guidelines: loadGuidelines(guidelinesDir, STAGES).map(({ path, sha256: hash }) => ({ path, sha256: hash })),
+      };
     },
 
     work(iterationId) {

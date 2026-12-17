@@ -8,6 +8,7 @@ import { NewIterationWizard } from './components/NewIterationWizard.tsx';
 import { OracleReadinessPanel } from './components/OracleReadinessPanel.tsx';
 import { PhaseTimeline } from './components/PhaseTimeline.tsx';
 import { ReleaseCenter } from './components/ReleaseCenter.tsx';
+import { SettingsView } from './components/SettingsView.tsx';
 import { StatusPill } from './components/StatusPill.tsx';
 import { TopBar, type View } from './components/TopBar.tsx';
 import { WorkQueueSidebar } from './components/WorkQueueSidebar.tsx';
@@ -163,7 +164,7 @@ function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => 
   const open = (id: string) => {
     setSelectedId(id);
     setDialog(null);
-    if (view === 'home' || view === 'releases') setView('live-flow');
+    if (view === 'home' || view === 'releases' || view === 'settings') setView('live-flow');
   };
   const dialogIteration = dialog && dialog.kind !== 'new' ? data.iterations.find((i) => i.id === dialog.iterationId) : undefined;
   const question = dialog?.kind === 'question' ? dialogIteration?.questions?.items.find((q) => q.id === dialog.id) : undefined;
@@ -187,9 +188,9 @@ function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => 
 
   return (
     <div className="min-h-screen flex flex-col">
-      <TopBar actor={actor} view={view} onView={changeView} connected={connected} simulated={view !== 'releases' && iteration?.mode !== 'live'} />
+      <TopBar actor={actor} view={view} onView={changeView} connected={connected} simulated={view !== 'releases' && view !== 'settings' && iteration?.mode !== 'live'} />
       <div className="flex-1 flex flex-col md:flex-row">
-        <WorkQueueSidebar iterations={data.iterations} selectedId={view === 'home' || view === 'releases' ? null : (iteration?.id ?? null)} onSelect={open} onNew={() => setDialog({ kind: 'new' })} canCreate={canCreate} />
+        <WorkQueueSidebar iterations={data.iterations} selectedId={view === 'home' || view === 'releases' || view === 'settings' ? null : (iteration?.id ?? null)} onSelect={open} onNew={() => setDialog({ kind: 'new' })} canCreate={canCreate} />
         <main className="flex-1 min-w-0">
           {(notice || failure) && (
             <div role="alert" className="m-lg bg-warning-muted text-on-warning-muted rounded-md p-md font-body text-body-sm flex items-start justify-between gap-md">
@@ -199,6 +200,8 @@ function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => 
           )}
           {view === 'releases' ? (
             <ReleaseCenter workspaces={data.workspaces} role={actor.role} />
+          ) : view === 'settings' ? (
+            <SettingsView actor={actor} policy={data.policy} />
           ) : view === 'home' || !iteration ? (
             <Home data={data} role={actor.role} onOpen={open} onNew={() => setDialog({ kind: 'new' })} onImport={importFile} canCreate={canCreate} />
           ) : (

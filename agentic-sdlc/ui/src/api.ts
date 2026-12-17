@@ -1,4 +1,4 @@
-import type { Actor, ArtifactVersion, GateDecision, Iteration, IterationWork, OracleReadiness, Policy, ProvisionInput, ProvisionPlan, Release, ReleasePreview, Repositories, SelectionInput, Workspace } from './types.ts';
+import type { Actor, ArtifactVersion, GateDecision, Iteration, IterationWork, OracleReadiness, Policy, ProvisionInput, ProvisionPlan, Release, ReleasePreview, Repositories, SelectionInput, Settings, Workspace } from './types.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -48,6 +48,7 @@ export const api = {
   iterations: () => request<Iteration[]>('GET', '/iterations'),
   workspaces: () => request<Workspace[]>('GET', '/workspaces'),
   policy: () => request<Policy>('GET', '/policy'),
+  settings: () => request<Settings>('GET', '/settings'),
   capabilities: () => request<{ live: boolean }>('GET', '/capabilities'),
   manualFix: (id: string, action: 'capture' | 'authorize', revision: number) =>
     request<Accepted>('POST', `${iterationPath(id)}/manual-fix/${action}`, { expected_revision: revision }),

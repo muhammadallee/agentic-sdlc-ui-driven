@@ -68,6 +68,12 @@ export interface Iteration {
   handed_off_at?: string | null;
   updated_at: string;
 }
+export interface Settings {
+  iteration_budget_usd: number;
+  live: boolean;
+  guidelines: { path: string; sha256: string }[];
+  toolchain: Record<string, string>;
+}
 export interface IterationWork {
   budget: { limit_usd: number; spent_usd: number };
   runs: { id: string; phase: PhaseName; label: string; status: 'running' | 'succeeded' | 'failed' | 'interrupted'; cost_usd: number; error: string | null }[];
@@ -104,6 +110,7 @@ export interface Workspace {
   created_at: string;
 }
 export interface Policy {
+  limits: { max_implementation_passes: number; max_job_attempts: number };
   gates: Record<GateId, { title: string; skippable: boolean; skip_forbidden_reason?: string; fix_targets: string[] }>;
 }
 export interface OracleReadiness {

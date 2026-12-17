@@ -1,0 +1,88 @@
+/** The settings screen, and every screen on a phone-sized window (AC-25, AC-65 for this UI). */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+
+const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
+const screens = fileURLToPath(new URL('../../docs/m6/evidence/screens', import.meta.url));
+let dataDir: string;
+let service: ChildProcess;
+let url: string;
+
+test.beforeEach(async () => {
+  dataDir = mkdtempSync(join(tmpdir(), 'agentic-e2e-settings-'));
+  mkdirSync(screens, { recursive: true });
+  service = spawn(process.execPath, [main, '--no-open', '--port', '0', '--phase-delay', '40', '--data-dir', dataDir], { stdio: ['ignore', 'pipe', 'inherit'] });
+  url = await new Promise<string>((resolve, reject) => {
+    let out = '';
+    service.stdout?.on('data', (chunk: Buffer) => {
+      out += chunk.toString();
+      const found = out.match(/http:\/\/127\.0\.0\.1:\d+\/#token=[\w-]+/)?.[0];
+      if (found) resolve(found);
+    });
+    service.once('exit', (code) => reject(new Error(`service exited early with ${code}`)));
+  });
+});
+test.afterEach(async () => {
+  if (service.exitCode === null && service.signalCode === null) {
+    const exited = new Promise((resolve) => service.once('exit', resolve));
+    service.kill('SIGKILL');
+    await exited;
+  }
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+async function noAxeViolations(page: Page, where: string) {
+  await page.waitForTimeout(350);
+  const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
+  expect(result.violations.map((v) => `${where}: ${v.id} (${v.nodes.map((n) => n.html).slice(0, 3).join(' | ')})`)).toEqual([]);
+}
+
+test('settings show the limits, the gate rules, the guidelines in force and the pinned tools', async ({ page }) => {
+  await page.goto(url);
+  await button(page, 'Settings').click();
+  const main = page.getByRole('main');
+  await expect(main.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await expect(main).toContainText('$10.00');
+  await expect(main).toContainText('The final implementation and security gate is mandatory.');
+  await expect(main).toContainText('global/');
+  await expect(main).toContainText('brownfield/brownfield.md');
+  await expect(main).toContainText('spec-kit');
+  await expect(main).toContainText('1.5.1');
+  await noAxeViolations(page, 'settings');
+  await page.screenshot({ path: join(screens, '05-settings.png') });
+});
+
+test('every screen fits a phone without sideways scrolling and stays accessible', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(url);
+  const fits = async (where: string) => {
+    await noAxeViolations(page, `${where} at 390px`);
+    const width = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(width, `${where} is ${width}px wide`).toBeLessThanOrEqual(390);
+  };
+  await fits('empty home');
+  await button(page, 'Start a new iteration').click();
+  await fits('new iteration dialog');
+  await page.getByLabel('Workspace name').fill('Links');
+  await button(page, 'Continue').click();
+  await page.getByLabel('Title').fill('Saved links with a fairly long title that has to wrap on a phone');
+  await page.getByLabel('Requirements', { exact: true }).fill('People can save links.');
+  await button(page, 'Create iteration').click();
+  await button(page, 'Start').click();
+  await expect(button(page, 'Review G1')).toBeVisible();
+  await fits('live flow');
+  await button(page, 'Review G1').click();
+  await fits('gate dialog');
+  await button(page, 'Approve').click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  for (const view of ['Home', 'Details', 'Agents & recovery', 'Releases', 'Settings']) {
+    await button(page, view).click();
+    await fits(view);
+  }
+});

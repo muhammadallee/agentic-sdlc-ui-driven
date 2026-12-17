@@ -80,6 +80,21 @@ describe('agent work', () => {
   });
 });
 
+describe('settings', () => {
+  it('reports the spending limit and the guidelines in force, with their hashes', async () => {
+    const res = await get('/api/v1/settings', 'viewer');
+    expect(res.statusCode).toBe(200);
+    const body = res.json<{ iteration_budget_usd: number; live: boolean; guidelines: { path: string; sha256: string }[] }>();
+    expect(body).toMatchObject({ iteration_budget_usd: 3, live: true, toolchain: {} });
+    expect(body.guidelines.map((g) => g.path)).toEqual(expect.arrayContaining(['brownfield/brownfield.md']));
+    expect(body.guidelines.every((g) => /^[0-9a-f]{64}$/.test(g.sha256))).toBe(true);
+    expect(JSON.stringify(body.guidelines)).not.toContain('content');
+  });
+  it('needs a session', async () => {
+    expect((await app.inject({ method: 'GET', url: '/api/v1/settings', headers: { host } })).statusCode).toBe(401);
+  });
+});
+
 describe('handoff', () => {
   const pause = () => post('/api/v1/iterations/I-0001/pause', { expected_revision: revision() });
   it('a paused iteration exports', async () => {
