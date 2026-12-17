@@ -239,3 +239,51 @@ describe('event stream', () => {
     expect(await pending).toEqual([4]);
   });
 });
+
+describe('M2 routes', () => {
+  const settled = () => engine.runUntilIdle();
+  async function atG1(): Promise<string> {
+    const id = await newIteration();
+    await post(`/api/v1/iterations/${id}/start`, { expected_revision: revision(id) });
+    await settled();
+    return id;
+  }
+  it('lists artifact versions and serves their content', async () => {
+    const id = await atG1();
+    expect((await get(`/api/v1/iterations/${id}/artifacts`)).json()).toEqual([{ phase: 'requirements', generation: 1, path: `artifacts/${id}/requirements.g1.md`, current: true }]);
+    expect((await get(`/api/v1/iterations/${id}/artifacts/requirements/1`)).json<{ content: string }>().content).toContain('Generation 1');
+  });
+  it.each(['requirements/2', 'requirements/abc', '..%2F..%2Fjournal/1'])('artifact %s is 404', async (path) => {
+    const id = await atG1();
+    expect((await get(`/api/v1/iterations/${id}/artifacts/${path}`)).statusCode).toBe(404);
+  });
+  it('reapprove is refused with 409 when nothing is waiting for it', async () => {
+    const id = await atG1();
+    expect((await post(`/api/v1/iterations/${id}/reapprove`, { expected_revision: revision(id) })).statusCode).toBe(409);
+  });
+  it('repositories of a new workspace are empty', async () => {
+    const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();
+    expect((await get(`/api/v1/workspaces/${ws.id}/repositories`)).json()).toEqual({ base_url: null, group_id: null, projects: [] });
+  });
+  it('provisioning preview without a stored token is 403 and says what to do', async () => {
+    const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();
+    const res = await post(`/api/v1/workspaces/${ws.id}/gitlab/preview`, { base_url: 'https://gitlab.invalid', parent_group: 'acme', group: 'pay', create_group_if_missing: true, projects: [{ role: 'backend', path: 'api' }] });
+    expect(res.statusCode).toBe(403);
+    expect(res.json<{ error: { message: string } }>().error.message).toContain('gitlab-token');
+  });
+  it('provisioning needs the CSRF header', async () => {
+    const res = await post('/api/v1/workspaces/x/gitlab/apply', {}, { 'x-csrf-token': 'wrong' });
+    expect(res.statusCode).toBe(403);
+  });
+  it('provisioning needs an idempotency key', async () => {
+    const res = await post('/api/v1/workspaces/x/gitlab/apply', {}, { 'idempotency-key': 'nope' });
+    expect(res.statusCode).toBe(422);
+  });
+  it('a viewer cannot preview provisioning', async () => {
+    const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();
+    ({ cookie, csrf } = await signIn('viewer'));
+    const res = await post(`/api/v1/workspaces/${ws.id}/gitlab/preview`, {});
+    expect(res.statusCode).toBe(403);
+    expect(res.json<{ error: { code: string } }>().error.code).toBe('forbidden');
+  });
+});

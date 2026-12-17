@@ -6,11 +6,12 @@
  * in-memory state to carry on.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { simulatedRecommendation, validateSelection } from '../architecture/catalogue.ts';
 import { MutationEnvelope } from '../contracts/index.ts';
+import { workspaceGitLab, type GitLabOptions, type WorkspaceGitLab } from '../gitlab/service.ts';
 import { loadGuidelines, stagesFor } from '../guidelines/guidelines.ts';
 import { openJournal, type Db } from '../journal/db.ts';
 import { oracleReadiness, type OracleReadiness } from '../oracle/readiness.ts';
@@ -33,6 +34,7 @@ export interface EngineOptions {
   dataDir: string;
   policyPath?: string;
   guidelinesDir?: string;
+  gitlab?: GitLabOptions;
   /** Artificial duration of each simulated phase, so a person can watch the UI move. */
   phaseDelayMs?: number;
   /** Fault-injection points for tests. */
@@ -42,7 +44,18 @@ export interface EngineOptions {
   };
 }
 
+export interface ArtifactVersion {
+  phase: PhaseName;
+  generation: number;
+  path: string;
+  /** Whether this is the version the iteration currently stands on. */
+  current: boolean;
+}
+
 export interface Engine {
+  readonly gitlab: WorkspaceGitLab;
+  artifacts(iterationId: string): ArtifactVersion[];
+  readArtifact(iterationId: string, phase: string, generation: number): string;
   createWorkspace(actor: Actor, input: unknown, meta: { idempotency_key: string }): Workspace;
   createIteration(actor: Actor, input: unknown, meta: { idempotency_key: string }): Accepted;
   execute(actor: Actor, iterationId: string, command: Command, meta: { idempotency_key: string; expected_revision: number }): Accepted;
@@ -115,8 +128,8 @@ export function openEngine(options: EngineOptions): Engine {
     getWorkspace: db.prepare<[string], { doc: string }>('SELECT doc FROM workspaces WHERE id = ?'),
     listWorkspaces: db.prepare<[], { doc: string }>('SELECT doc FROM workspaces ORDER BY rowid'),
     putWorkspace: db.prepare<[string, string]>('INSERT INTO workspaces (id, doc) VALUES (?, ?)'),
-    addEvent: db.prepare<[string, string, string, string | null, string, string, number, string]>(
-      'INSERT INTO events (type, occurred_at, workspace_id, iteration_id, actor_id, actor_role, revision, simulated, data) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)',
+    addEvent: db.prepare<[string, string, string, string | null, string, string, number, number, string]>(
+      'INSERT INTO events (type, occurred_at, workspace_id, iteration_id, actor_id, actor_role, revision, simulated, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ),
     events: db.prepare<[number, number], { id: number; type: string; occurred_at: string; workspace_id: string; iteration_id: string | null; actor_id: string; actor_role: Role; revision: number; simulated: number; data: string }>(
       'SELECT * FROM events WHERE id > ? ORDER BY id LIMIT ?',
@@ -135,10 +148,10 @@ export function openEngine(options: EngineOptions): Engine {
     return JSON.parse(row.doc) as IterationDoc;
   }
 
-  function emit(doc: Pick<IterationDoc, 'workspace_id' | 'revision'> & { id: string | null }, type: string, actor: Actor, data: Record<string, unknown> = {}): void {
+  function emit(doc: Pick<IterationDoc, 'workspace_id' | 'revision'> & { id: string | null }, type: string, actor: Actor, data: Record<string, unknown> = {}, simulated = true): void {
     const occurred_at = now();
-    const info = sql.addEvent.run(type, occurred_at, doc.workspace_id, doc.id, actor.id, actor.role, doc.revision, JSON.stringify(data));
-    pending.push({ schema_version: 1, id: Number(info.lastInsertRowid), type, occurred_at, workspace_id: doc.workspace_id, iteration_id: doc.id, actor, revision: doc.revision, simulated: true, data });
+    const info = sql.addEvent.run(type, occurred_at, doc.workspace_id, doc.id, actor.id, actor.role, doc.revision, simulated ? 1 : 0, JSON.stringify(data));
+    pending.push({ schema_version: 1, id: Number(info.lastInsertRowid), type, occurred_at, workspace_id: doc.workspace_id, iteration_id: doc.id, actor, revision: doc.revision, simulated, data });
   }
 
   function save(doc: IterationDoc): void {
@@ -550,6 +563,33 @@ export function openEngine(options: EngineOptions): Engine {
 
   const engine: Engine = {
     policy,
+    gitlab: workspaceGitLab(db, options.gitlab, {
+      assertWorkspace: (id) => {
+        if (!sql.getWorkspace.get(id)) throw new EngineError('not_found', `workspace ${id} does not exist`);
+      },
+      record: (actor, workspaceId, data) => atomically(() => emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'gitlab.provisioned', actor, data, false)),
+    }),
+
+    artifacts(iterationId) {
+      const doc = load(iterationId);
+      const dir = resolveInside(options.dataDir, `artifacts/${doc.id}`);
+      if (!existsSync(dir)) return [];
+      const versions: ArtifactVersion[] = [];
+      for (const name of readdirSync(dir)) {
+        const match = /^([a-z_]+)\.g(\d+)\.md$/.exec(name);
+        const phase = PHASES.find((p) => p === match?.[1]);
+        if (!match || !phase) continue;
+        const path = `artifacts/${doc.id}/${name}`;
+        versions.push({ phase, generation: Number(match[2]), path, current: doc.artifacts[phase]?.path === path });
+      }
+      return versions.sort((a, b) => PHASES.indexOf(a.phase) - PHASES.indexOf(b.phase) || a.generation - b.generation);
+    },
+    readArtifact(iterationId, phase, generation) {
+      // Only paths that the listing produced can be read, so the arguments never become a path.
+      const version = engine.artifacts(iterationId).find((v) => v.phase === phase && v.generation === generation);
+      if (!version) throw new EngineError('not_found', 'that artifact version does not exist');
+      return readFileSync(resolveInside(options.dataDir, version.path), 'utf8');
+    },
 
     createWorkspace(actor, input, meta) {
       if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not create a workspace`);

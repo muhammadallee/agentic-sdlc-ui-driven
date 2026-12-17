@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   error TEXT, started_at TEXT NOT NULL, ended_at TEXT
 );
 CREATE INDEX IF NOT EXISTS jobs_by_phase ON jobs (iteration_id, phase, generation);
+CREATE TABLE IF NOT EXISTS gitlab_bindings (
+  workspace_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (workspace_id, key)
+);
 PRAGMA user_version = 1;
 `;
 

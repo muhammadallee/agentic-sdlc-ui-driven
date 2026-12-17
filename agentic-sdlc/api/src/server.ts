@@ -144,7 +144,20 @@ export function buildServer(options: ServerOptions) {
   app.post('/api/v1/iterations', (req, reply) =>
     reply.code(202).send(engine.createIteration(actorOf(req), bodyOf(req), { idempotency_key: keyOf(req) })));
 
-  for (const type of ['start', 'pause', 'resume', 'cancel', 'unblock']) command(type, (rest) => ({ ...rest, type }));
+  for (const type of ['start', 'pause', 'resume', 'cancel', 'unblock', 'reapprove']) command(type, (rest) => ({ ...rest, type }));
+
+  app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/artifacts', (req) => engine.artifacts(req.params.id));
+  app.get<{ Params: { id: string; phase: string; generation: string } }>('/api/v1/iterations/:id/artifacts/:phase/:generation', (req) => ({
+    content: engine.readArtifact(req.params.id, req.params.phase, Number(req.params.generation)),
+  }));
+
+  app.get<{ Params: { id: string } }>('/api/v1/workspaces/:id/repositories', (req) => engine.gitlab.repositories(req.params.id));
+  app.post<{ Params: { id: string } }>('/api/v1/workspaces/:id/gitlab/preview', (req) => engine.gitlab.preview(actorOf(req), req.params.id, bodyOf(req)));
+  // Safe to repeat: the confirmation hash pins what will happen, and every step looks before it creates.
+  app.post<{ Params: { id: string } }>('/api/v1/workspaces/:id/gitlab/apply', (req) => {
+    keyOf(req);
+    return engine.gitlab.apply(actorOf(req), req.params.id, bodyOf(req));
+  });
   command('clarifications/:questionId/answer', (rest, p) => ({ ...rest, type: 'answer', question_id: p.questionId }));
   command('clarifications/:questionId/defer', (rest, p) => ({ ...rest, type: 'defer', question_id: p.questionId }));
   command('architecture/selection', (selection) => ({ type: 'select_architecture', selection }));

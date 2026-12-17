@@ -68,6 +68,12 @@ describe('dc', () => {
     expect((await dc('defer', id, 'Q1', '--reason', 'ask legal')).code).toBe(0);
     expect((await dc('status', id)).code).toBe(20);
   });
+  it('reapprove goes to the engine, which refuses it when nothing is waiting', async () => {
+    const id = await newIteration();
+    const res = await dc('reapprove', id);
+    expect(res.code).toBe(1);
+    expect(res.err).toContain('nothing is waiting for re-approval');
+  });
   it('exits 1 for a stale revision', async () => {
     const id = await newIteration();
     const res = await dc('start', id, '--revision', '0');

@@ -16,7 +16,7 @@ const USAGE = `usage: dc <command> [options]
   status [iteration]                         show all iterations, or one
   new-workspace <name>
   new-iteration --workspace <id> --title <t> (--requirements <text> | --requirements-file <path>) [--flow feature]
-  start|pause|resume|cancel|unblock <iteration>
+  start|pause|resume|cancel|unblock|reapprove <iteration>
   answer <iteration> <question> --text <answer>
   defer <iteration> <question> --reason <text>
   select <iteration> --file <selection.json>
@@ -143,7 +143,7 @@ async function main(): Promise<number> {
       print(accepted, `created ${accepted.iteration_id}`);
       return EXIT.ok;
     }
-    case 'start': case 'pause': case 'resume': case 'cancel': case 'unblock':
+    case 'start': case 'pause': case 'resume': case 'cancel': case 'unblock': case 'reapprove':
       return send(need(args[0]), command, {});
     case 'answer':
       return send(need(args[0]), `clarifications/${encodeURIComponent(need(args[1]))}/answer`, { answer: need(values.text) });
