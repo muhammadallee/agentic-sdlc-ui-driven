@@ -51,6 +51,9 @@ function scripted(request: AgentRequest<unknown>): unknown {
   } else if (p.startsWith('/speckit-plan')) {
     note('plan');
     write(request.cwd, feature('plan.md'), '# Plan\n\nOne page.\n');
+  } else if (p.startsWith('/speckit-checklist')) {
+    agentCalls.push('checklist');
+    write(request.cwd, feature('checklists/requirements.md'), '# Requirements checklist\n\n- [ ] CHK001 Is the empty state described?\n');
   } else if (p.startsWith('/speckit-tasks')) {
     note('tasks');
     write(request.cwd, feature('tasks.md'), '# Tasks\n\n- [ ] T001 Link list\n');
@@ -247,6 +250,6 @@ it('a feature goes from intake to a merged, pipeline-verified branch', async () 
   await idle();
   expect(doc().state).toBe('COMPLETED');
 
-  expect(agentCalls).toEqual(['requirements', 'specify', 'find questions', 'apply answers', 'assess', 'design', 'plan', 'tasks', 'analyze', 'work packages', 'implement', 'converge']);
+  expect(agentCalls).toEqual(['requirements', 'specify', 'find questions', 'apply answers', 'assess', 'design', 'plan', 'checklist', 'tasks', 'analyze', 'work packages', 'implement', 'converge']);
   expect(engine.events(0).filter((e) => e.iteration_id === id && e.simulated)).toEqual([]);
 }, 180_000);

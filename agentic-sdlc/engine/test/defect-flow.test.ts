@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { simulatedRecommendation } from '../src/architecture/catalogue.ts';
@@ -210,10 +210,11 @@ describe('what the agents are told', () => {
     const { mkdirSync, writeFileSync, readFileSync } = await import('node:fs');
     const writes = (file: string) => (request: AgentRequest<unknown>) => {
       const feature = /SPECIFY_FEATURE_DIRECTORY=(\S+)/.exec(request.prompt)?.[1] ?? '';
-      mkdirSync(join(request.cwd, feature), { recursive: true });
-      writeFileSync(join(request.cwd, feature, file), `# ${file}\n`);
+      const target = join(request.cwd, feature, file);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, `# ${file}\n`);
     };
-    replies.push(writes('plan.md'), writes('tasks.md'), () => ({ findings: [] }), () => ({ work_packages: [{ id: 'WP-001', title: 'Guard delete', repository: 'frontend', depends_on: [], allowed_paths: ['src/**'], instructions: 'Add the test, then the guard.' }] }));
+    replies.push(writes('plan.md'), writes('checklists/requirements.md'), writes('tasks.md'), () => ({ findings: [] }), () => ({ work_packages: [{ id: 'WP-001', title: 'Guard delete', repository: 'frontend', depends_on: [], allowed_paths: ['src/**'], instructions: 'Add the test, then the guard.' }] }));
     await runner().run(ctx('planning', { requirements: '# Requirements\n\nREQ-001 A second Delete does nothing.\n' }));
     expect(readFileSync(join(dataDir, 'projects', ws, 'artifacts/iterations', id, 'spec.md'), 'utf8')).toContain('REQ-001 A second Delete does nothing.');
     expect(requests.at(-1)?.prompt).toContain('regression test that fails');

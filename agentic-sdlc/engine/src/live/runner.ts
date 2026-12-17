@@ -249,6 +249,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         ? data('architecture', `Keep the architecture approved in ${inherited.iteration_id}. Do not restructure anything.\n${JSON.stringify({ backend: inherited.backend, frontend: inherited.frontend }, null, 2)}`)
         : inputs(ctx, 'architecture_design');
       await skill(ctx, 'plan', `Write the implementation plan for the approved design.\n\n${architecture}`);
+      await skill(ctx, 'checklist', 'Write a checklist that tests whether the requirements in the spec are complete, unambiguous and measurable, at most 15 items, each an unticked checkbox with an id (CHK001, ...). It is for the person who approves the plan. Write it to checklists/requirements.md in the feature directory, keeping any items already there, and write no other file. Ask nothing.');
       await skill(ctx, 'tasks', 'Write the task list for the plan.');
       let findings: z.output<typeof Analysis>['findings'] = [];
       await project(ctx).step('analyze', async (dir, featureDir) => {
@@ -278,6 +279,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       const content = [
         embedded(read('PLAN')).trim(),
         embedded(read('TASKS')).trim(),
+        `## Requirements checklist\n\n${coordinator.read(`CHECKLIST-${ctx.doc.id}`).trim().replace(/^#+ .*\n+/, '')}`,
         `## Analysis\n\n${findings.map((f) => `- **${f.severity}**: ${f.summary.replaceAll('\n', ' ')}`).join('\n') || 'No findings.'}`,
         `## Work packages\n\n${renderPlanBlock(answer.work_packages)}`,
       ].join('\n\n');

@@ -1,7 +1,7 @@
 /** The document phases of a live iteration, with a scripted agent but the real coordinator and Spec Kit adapter. */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ClaudeError } from '../src/claude/runner.ts';
@@ -25,7 +25,7 @@ const agent: Agent = <T>(request: AgentRequest<T>): Promise<T> => {
   return Promise.resolve((request.schema ? request.schema.parse(value) : value) as T);
 };
 const writes = (file: string, content: string) => (request: AgentRequest<unknown>) => {
-  mkdirSync(join(request.cwd, FEATURE), { recursive: true });
+  mkdirSync(dirname(join(request.cwd, FEATURE, file)), { recursive: true });
   writeFileSync(join(request.cwd, FEATURE, file), content);
   return undefined;
 };
@@ -208,15 +208,16 @@ describe('planning', () => {
   const packages = [{ id: 'WP-001', title: 'Bookmark API', repository: 'backend', depends_on: [], allowed_paths: ['src/**'], instructions: 'Add the endpoints.' }];
   const script = (workPackages: unknown) => [
     writes('plan.md', '# Plan\n'),
+    writes('checklists/requirements.md', '# Requirements checklist\n\n- [ ] CHK001 Is the maximum number of bookmarks stated?\n'),
     writes('tasks.md', '# Tasks\n\n- [ ] T001 endpoints\n'),
     says({ findings: [{ severity: 'low', summary: 'No load target is stated.' }] }),
     says({ work_packages: workPackages }),
   ];
-  it('runs plan, tasks and analyze in that order, then asks for work packages', async () => {
+  it('runs plan, checklist, tasks and analyze in that order, then asks for work packages (AC-48)', async () => {
     await withSpec();
     replies = script(packages);
     await runner().run(ctx('planning'));
-    expect(requests.map((r) => r.prompt.match(/^\/speckit-(\w+)/)?.[1] ?? 'work packages')).toEqual(['plan', 'tasks', 'analyze', 'work packages']);
+    expect(requests.map((r) => r.prompt.match(/^\/speckit-(\w+)/)?.[1] ?? 'work packages')).toEqual(['plan', 'checklist', 'tasks', 'analyze', 'work packages']);
   });
   it('the document to approve holds the plan, the tasks, the analysis and the work packages', async () => {
     await withSpec();
@@ -226,6 +227,19 @@ describe('planning', () => {
     expect(content).toContain('T001 endpoints');
     expect(content).toContain('No load target is stated.');
     expect(parsePlanBlock(content)).toEqual(packages);
+  });
+  it('the person approving the plan is shown the requirements checklist', async () => {
+    await withSpec();
+    replies = script(packages);
+    const { content } = await runner().run(ctx('planning'));
+    expect(content).toContain('## Requirements checklist');
+    expect(content).toContain('CHK001 Is the maximum number of bookmarks stated?');
+    expect(canonical('quality/requirements-checklist.md')).toContain('CHK001');
+  });
+  it('a checklist step that produces no checklist does not pass', async () => {
+    await withSpec();
+    replies = [writes('plan.md', '# Plan\n'), () => undefined];
+    await expect(runner().run(ctx('planning'))).rejects.toThrow('checklist did not produce checklists/requirements.md');
   });
   it('tells the planner that nobody is asked anything once the plan is approved', async () => {
     await withSpec();
@@ -242,12 +256,12 @@ describe('planning', () => {
   });
   it('a critical analysis finding is for a person, so it blocks instead of being retried', async () => {
     await withSpec();
-    replies = [...script(packages).slice(0, 2), says({ findings: [{ severity: 'critical', summary: 'The spec says JavaScript and the guidelines say TypeScript.' }] })];
+    replies = [...script(packages).slice(0, 3), says({ findings: [{ severity: 'critical', summary: 'The spec says JavaScript and the guidelines say TypeScript.' }] })];
     await expect(runner().run(ctx('planning'))).rejects.toThrow(PhaseBlockedError);
   });
   it('a critical analysis finding fails the phase before anyone is asked to approve it', async () => {
     await withSpec();
-    replies = [...script(packages).slice(0, 2), says({ findings: [{ severity: 'critical', summary: 'No task covers deleting a bookmark.' }] })];
+    replies = [...script(packages).slice(0, 3), says({ findings: [{ severity: 'critical', summary: 'No task covers deleting a bookmark.' }] })];
     await expect(runner().run(ctx('planning'))).rejects.toThrow('No task covers deleting a bookmark.');
   });
 });
