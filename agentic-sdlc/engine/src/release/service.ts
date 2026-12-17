@@ -20,8 +20,8 @@ import { releaseTransitions } from '../state/transitions.ts';
 import { markdownToDocx } from './docx.ts';
 import { releaseDocuments } from './documents.ts';
 import { judgePipeline } from './evidence.ts';
-import { publishRelease, tagRelease, type PublishedAsset, type ReleaseIntent } from './execute.ts';
-import { nextVersion, planScope, versionProblem, type ComponentFacts, type Role } from './scope.ts';
+import { MANIFEST_FILE, PACKAGE, publishRelease, tagRelease, type PublishedAsset, type ReleaseIntent } from './execute.ts';
+import { latestOf, nextVersion, planScope, versionProblem, type ComponentFacts, type Role } from './scope.ts';
 
 /** Which jobs must have passed, per repository. Written by a person. */
 export interface ReleaseProfile {
@@ -83,6 +83,11 @@ const AuthorizeInput = z.strictObject({
   version: z.string(),
   confirm: z.string(),
   accept_commits: z.array(z.string()).default([]),
+});
+/** The parts of a published manifest that the next release is computed from. */
+const PublishedManifest = z.object({
+  version: z.string(),
+  components: z.partialRecord(z.enum(['frontend', 'backend', 'orchestration']), z.object({ project_id: z.int(), candidate_sha: z.string().regex(/^[0-9a-f]{40,64}$/) })),
 });
 const ReleaseCommand = z.strictObject({
   type: z.enum(['resume', 'unblock', 'cancel']),
@@ -178,13 +183,52 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
     return (await connection.gitlab.branch(projectId, branch))?.sha ?? null;
   }
 
+  /**
+   * What has been released so far. This computer's journal knows its own releases; GitLab knows everyone's,
+   * so a newer release made from another computer is read from the manifest it published.
+   */
+  async function historyOf(connection: ReleaseConnection, releases: readonly ReleaseDoc[]) {
+    const local = releases.filter((r) => r.state === 'PUBLISHED');
+    const unfinished = new Set(releases.filter((r) => !FINISHED.has(r.state)).map((r) => r.version));
+    const host = connection.projects.orchestration;
+    const remote = host === undefined ? [] : (await connection.release.releaseTags(host)).flatMap((tag) => {
+      const version = /^v(\d+\.\d+\.\d+\.\d+)$/.exec(tag)?.[1];
+      return version && !unfinished.has(version) ? [version] : [];
+    });
+    const versions = [...new Set([...local.map((r) => r.version), ...remote])];
+    const latest = latestOf(versions);
+    const own = local.find((r) => r.version === latest);
+    const baselines = new Map<Role, string>();
+    if (own || !latest || host === undefined) {
+      for (const c of own?.components ?? []) baselines.set(c.role, c.candidate);
+      return { versions, baselines, elsewhere: false, problem: null };
+    }
+    const file = await connection.release.packageFile(host, PACKAGE, latest, MANIFEST_FILE);
+    let manifest = null;
+    try {
+      manifest = file ? PublishedManifest.safeParse(JSON.parse(new TextDecoder().decode(file))).data ?? null : null;
+    } catch {
+      // Not JSON: handled like a missing file.
+    }
+    const usable = manifest?.version === latest && ROLES.every((role) => connection.projects[role] === undefined || manifest.components[role]?.project_id === connection.projects[role]);
+    if (!manifest || !usable) return { versions, baselines, elsewhere: true, problem: `${latest} was published from another computer, but its ${MANIFEST_FILE} is missing from GitLab or does not describe this workspace's repositories. Without it there is no safe starting point for the next release.` };
+    for (const role of ROLES) {
+      const sha = manifest.components[role]?.candidate_sha;
+      if (sha) baselines.set(role, sha);
+    }
+    return { versions, baselines, elsewhere: true, problem: null };
+  }
+
   async function preview(workspaceId: string, acceptCommits: readonly string[] = []): Promise<ReleasePreview> {
+    return (await look(workspaceId, acceptCommits)).seen;
+  }
+
+  async function look(workspaceId: string, acceptCommits: readonly string[]): Promise<{ seen: ReleasePreview; versions: string[] }> {
     const connection = await options.connect(workspaceId);
     const releases = list().filter((r) => r.workspace_id === workspaceId);
-    const published = releases.filter((r) => r.state === 'PUBLISHED');
-    const last = published.at(-1);
+    const history = await historyOf(connection, releases);
     const taken = new Set(releases.filter((r) => r.state !== 'CANCELED').flatMap((r) => r.iterations.map((i) => i.id)));
-    const iterations = options.iterations()
+    let iterations = options.iterations()
       .filter((i) => i.workspace_id === workspaceId && i.mode === 'live' && i.state === 'COMPLETED' && !taken.has(i.id))
       .map(({ id, title, flow }) => ({ id, title, flow }));
 
@@ -202,12 +246,12 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
         }
       }
     }
-    const problems: string[] = [];
+    const problems: string[] = history.problem ? [history.problem] : [];
     if (connection.projects.orchestration === undefined) problems.push('No orchestration project is bound to this workspace. Release documents are kept there, so a release needs one.');
-    for (const role of ROLES) {
+    for (const role of history.problem ? [] : ROLES) {
       const projectId = connection.projects[role];
       if (projectId === undefined) continue;
-      const baseline = last?.components.find((c) => c.role === role)?.candidate ?? await headOf(connection, projectId, 'master');
+      const baseline = history.baselines.get(role) ?? await headOf(connection, projectId, 'master');
       const candidate = await headOf(connection, projectId, 'main');
       if (!baseline || !candidate) {
         problems.push(`${role}: the ${baseline ? 'main' : 'master'} branch was not found, so there is nothing to compare.`);
@@ -216,21 +260,29 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
       const diff = baseline === candidate ? { treeChanged: false, commits: [] } : await connection.release.compare(projectId, baseline, candidate);
       components.push({ role, project_id: projectId, baseline, candidate, changed: diff.treeChanged, commits: diff.commits.length });
       facts.push({ role, baseline, candidate, ...diff });
-      for (const iteration of iterations) {
-        for (const commit of (await connection.release.mergedCommits(projectId, iterationBranch(iteration.id), 'main')) ?? []) approved.add(commit);
-      }
     }
+    const unreleased = new Set(facts.flatMap((f) => f.commits));
+    const alreadyOut = new Set<string>();
+    for (const iteration of iterations) {
+      const merged: string[] = [];
+      for (const { project_id } of components) merged.push(...(await connection.release.mergedCommits(project_id, iterationBranch(iteration.id), 'main')) ?? []);
+      // An iteration that arrived by handoff can have been released already, by the computer it came from.
+      if (history.elsewhere && merged.length > 0 && !merged.some((commit) => unreleased.has(commit))) alreadyOut.add(iteration.id);
+      for (const commit of merged) approved.add(commit);
+    }
+    iterations = iterations.filter((i) => !alreadyOut.has(i.id));
     const scope = planScope(facts, approved, new Set(acceptCommits));
-    if (problems.length === 0 || scope.unapproved.length > 0) problems.push(...scope.problems);
+    if (!history.problem && (problems.length === 0 || scope.unapproved.length > 0)) problems.push(...scope.problems);
     const ops = facts.find((f) => f.role === 'orchestration');
     if (problems.length === 0 && ops && scope.changed.length === 1 && scope.changed[0] === 'orchestration' && ops.commits.every((c) => leftovers.has(c))) problems.push(NOTHING_TO_RELEASE);
     const requiredJobs = options.profileFor(workspaceId)?.jobs ?? null;
 
-    return {
-      version: nextVersion(published.map((r) => r.version)),
+    const seen = {
+      version: nextVersion(history.versions),
       hash: createHash('sha256').update(JSON.stringify({ iterations, components, required_jobs: requiredJobs })).digest('hex'),
       iterations, components, unapproved: scope.unapproved, required_jobs: requiredJobs, problems,
     };
+    return { seen, versions: history.versions };
   }
 
   function documentFiles(doc: ReleaseDoc) {
@@ -252,7 +304,7 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
       required_jobs: doc.required_jobs, accepted_commits: doc.accepted_commits,
       assets: documents.map((d) => ({ name: `${d.name}.docx`, sha256: createHash('sha256').update(d.docx).digest('hex') })),
     };
-    return { name: 'release-manifest.json', content: new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`) };
+    return { name: MANIFEST_FILE, content: new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`) };
   }
   const repositoryFiles = (doc: ReleaseDoc) => documentFiles(doc).flatMap((d) => [
     { path: `artifacts/releases/${doc.version}/${d.name}.md`, content: new TextEncoder().encode(d.markdown) },
@@ -418,10 +470,9 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
       };
       assertNoneActive();
 
-      const seen = await preview(workspaceId, accept_commits);
+      const { seen, versions } = await look(workspaceId, accept_commits);
       if (seen.hash !== confirm) throw new EngineError('conflict', 'The repositories have changed since you looked at this release. Review it again.');
-      const used = list().filter((r) => r.workspace_id === workspaceId && r.state === 'PUBLISHED').map((r) => r.version);
-      const problem = versionProblem(version, used);
+      const problem = versionProblem(version, versions);
       if (problem) throw new EngineError('invalid', problem);
       if (seen.problems.length > 0) throw new EngineError('policy', seen.problems.join(' '));
 

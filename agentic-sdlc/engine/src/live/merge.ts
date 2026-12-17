@@ -75,13 +75,21 @@ export function mergeRunner(options: MergeOptions): PhaseRunner {
   async function outstanding(ctx: PhaseContext, change: Change, target: MergeTarget, projectId: number): Promise<{ done: boolean; line: string }> {
     const branch = iterationBranch(ctx.doc.id);
     // Always look before creating: an earlier attempt may have created it and never heard back.
-    let request = (await target.client.mergeRequests(projectId, branch, change.base))[0];
+    // A branch name can have been used before, for example by another computer's iteration of the same number,
+    // so a merged request only counts if the verified commit came with it.
+    const find = async () => {
+      for (const candidate of await target.client.mergeRequests(projectId, branch, change.base)) {
+        if (candidate.state !== 'merged' || await target.client.mergeRequestContains(projectId, candidate.iid, change.head)) return candidate;
+      }
+      return undefined;
+    };
+    let request = await find();
     if (!request) {
       await target.client.createMergeRequest(projectId, {
         source: branch, target: change.base, title: `${ctx.doc.id}: ${ctx.doc.title}`,
         description: `Opened by Agentic SDLC for ${ctx.doc.id}.\n\nVerified commit: ${change.head}`,
       });
-      request = (await target.client.mergeRequests(projectId, branch, change.base))[0];
+      request = await find();
       if (!request) throw new Error(`GitLab accepted the ${change.role} merge request but does not list it`);
     }
     if (request.state === 'closed') return { done: false, line: `${change.role}: ${request.web_url} was closed without being merged` };

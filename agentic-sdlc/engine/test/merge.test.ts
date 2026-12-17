@@ -68,6 +68,7 @@ function merge(role: RepositoryRole, pipeline: string | null = 'success') {
   const mr = requests(role)[0];
   if (!mr) throw new Error('no merge request to merge');
   mr.state = 'merged';
+  mr.commits = [heads[role] ?? ''];
   if (pipeline) gl.pipelines.push({ id: gl.pipelines.length + 1, project_id: mr.project_id, sha: heads[role] ?? '', status: pipeline });
 }
 
@@ -83,6 +84,18 @@ beforeEach(async () => {
 afterEach(async () => {
   await gl.close();
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+describe('a branch name that was used before', () => {
+  it('an older merged request from the same branch name does not count as this work being merged', async () => {
+    implemented('frontend', { changed: true });
+    const project = projectIds.frontend ?? 0;
+    // Another computer's I-0001, merged long ago. GitLab has also run a green pipeline for our push.
+    gl.mergeRequests.push({ iid: 1, project_id: project, source_branch: BRANCH, target_branch: 'main', title: 'someone else', state: 'merged', commits: ['c'.repeat(40)] });
+    gl.pipelines.push({ id: 1, project_id: project, sha: heads.frontend ?? '', status: 'success' });
+    await blockedWith(/waiting for .*merge_requests\/2 to be merged/);
+    expect(requests('frontend').map((mr) => mr.state)).toEqual(['merged', 'opened']);
+  });
 });
 
 describe('opening merge requests (AC-06)', () => {

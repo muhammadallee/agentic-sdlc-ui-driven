@@ -229,6 +229,10 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
         }
       }
       if (a === 'releases') {
+        if (method === 'GET' && !b) {
+          const prefix = `${project.id}/`;
+          return [200, [...fake.releases.keys()].filter((k) => k.startsWith(prefix)).map((k) => ({ tag_name: k.slice(prefix.length) }))];
+        }
         if (method === 'GET' && b) {
           const release = fake.releases.get(`${project.id}/${b}`);
           return release ? [200, { description: release.description, assets: { links: release.links } }] : [404, {}];

@@ -33,7 +33,7 @@ function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-const latestOf = (published: readonly string[]): string | undefined => [...published].sort(compareVersions).at(-1);
+export const latestOf = (published: readonly string[]): string | undefined => [...published].sort(compareVersions).at(-1);
 
 export function nextVersion(published: readonly string[]): string {
   const latest = latestOf(published);

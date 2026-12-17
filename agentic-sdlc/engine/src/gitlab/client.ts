@@ -32,6 +32,7 @@ const Levels = z.array(z.object({ access_level: z.int().nullable() }));
 const Protection = z.object({ push_access_levels: Levels, merge_access_levels: Levels, allow_force_push: z.boolean() });
 const Token = z.object({ active: z.boolean(), scopes: z.array(z.string()) });
 const MergeRequests = z.array(z.object({ iid: z.int(), state: z.enum(['opened', 'closed', 'locked', 'merged']), web_url: z.string() }));
+const MergeRequestCommits = z.array(z.object({ id: z.string() }));
 const Pipelines = z.array(z.object({ id: z.int(), status: z.string(), sha: z.string() }));
 
 export type GitLabProject = z.infer<typeof Project>;
@@ -56,6 +57,8 @@ export interface GitLabClient {
   unprotect(projectId: number, branch: string): Promise<void>;
   /** Merge requests from `source` into `target` in any state, newest first. */
   mergeRequests(projectId: number, source: string, target: string): Promise<z.infer<typeof MergeRequests>>;
+  /** Whether the merge request brings exactly this commit with it. */
+  mergeRequestContains(projectId: number, iid: number, sha: string): Promise<boolean>;
   createMergeRequest(projectId: number, request: { source: string; target: string; title: string; description: string }): Promise<void>;
   /** The newest pipeline that ran for exactly this commit, or null. */
   latestPipeline(projectId: number, sha: string): Promise<{ id: number; status: string } | null>;
@@ -152,6 +155,14 @@ export function createGitLabClient(options: { baseUrl: string; token: string; ti
     async mergeRequests(projectId, source, target) {
       const query = new URLSearchParams({ source_branch: source, target_branch: target, state: 'all', order_by: 'created_at', sort: 'desc' });
       return (await get(MergeRequests, `/projects/${projectId}/merge_requests?${query.toString()}`)) ?? [];
+    },
+    async mergeRequestContains(projectId, iid, sha) {
+      for (let page = 1; page <= 100; page++) {
+        const found = (await get(MergeRequestCommits, `/projects/${projectId}/merge_requests/${iid}/commits?per_page=100&page=${page}`)) ?? [];
+        if (found.some((commit) => commit.id === sha)) return true;
+        if (found.length < 100) return false;
+      }
+      return false;
     },
     async createMergeRequest(projectId, { source, target, title, description }) {
       await request('POST', `/projects/${projectId}/merge_requests`, { source_branch: source, target_branch: target, title, description });

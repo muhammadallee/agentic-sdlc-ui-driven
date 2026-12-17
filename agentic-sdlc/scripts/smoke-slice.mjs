@@ -124,6 +124,7 @@ try {
       // Play the person merging in GitLab, with a green pipeline on the pushed commit.
       const mr = gl.mergeRequests[0];
       mr.state = 'merged';
+      mr.commits = [git(remote, 'rev-parse', 'feature-agentic/i-0001')];
       gl.pipelines.push({ id: 1, project_id: mr.project_id, sha: git(remote, 'rev-parse', 'feature-agentic/i-0001'), status: 'success' });
       merged = true;
       run({ type: 'unblock' });

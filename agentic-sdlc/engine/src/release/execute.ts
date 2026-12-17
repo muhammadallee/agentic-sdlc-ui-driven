@@ -23,7 +23,8 @@ export type TagResult =
   | { status: 'failed'; reason: string }
   | { status: 'partial'; reason: string; done: Role[]; missing: Role[] };
 
-const PACKAGE = 'agentic-release';
+export const PACKAGE = 'agentic-release';
+export const MANIFEST_FILE = 'release-manifest.json';
 const tagName = (intent: ReleaseIntent) => `v${intent.version}`;
 /** Written into the tag. It is how a later run knows the tag is this release's own. */
 const tagMessage = (intent: ReleaseIntent) => `Agentic-SDLC release ${intent.release_id}, version ${intent.version}`;

@@ -13,6 +13,7 @@ const Pipelines = z.array(z.object({ id: z.int(), sha, ref: z.string(), source: 
 const Jobs = z.array(z.object({ id: z.int(), name: z.string(), status: z.string(), allow_failure: z.boolean() }));
 const Tag = z.object({ message: z.string().nullish(), commit: z.object({ id: sha }) });
 const Release = z.object({ description: z.string().nullish(), assets: z.object({ links: z.array(z.object({ name: z.string(), url: z.string() })) }) });
+const Releases = z.array(z.object({ tag_name: z.string() }));
 const MergeRequests = z.array(z.object({ iid: z.int(), state: z.string(), merge_commit_sha: sha.nullish(), squash_commit_sha: sha.nullish() }));
 
 export interface ReleaseLink {
@@ -30,6 +31,8 @@ export interface ReleaseClient {
   tag(projectId: number, name: string): Promise<{ sha: string; message: string } | null>;
   createTag(projectId: number, name: string, commit: string, message: string): Promise<void>;
   release(projectId: number, tag: string): Promise<{ description: string; links: ReleaseLink[] } | null>;
+  /** The tag names of every GitLab release in the project. */
+  releaseTags(projectId: number): Promise<string[]>;
   createRelease(projectId: number, release: { tag: string; name: string; description: string; links: ReleaseLink[] }): Promise<void>;
   packageFile(projectId: number, name: string, version: string, file: string): Promise<Uint8Array | null>;
   putPackageFile(projectId: number, name: string, version: string, file: string, content: Uint8Array): Promise<void>;
@@ -118,6 +121,7 @@ export function createReleaseClient(options: { baseUrl: string; token: string; t
       const found = await get(Release, `/projects/${projectId}/releases/${enc(tag)}`);
       return found ? { description: found.description ?? '', links: found.assets.links.map(({ name, url }) => ({ name, url })) } : null;
     },
+    releaseTags: async (projectId) => (await all(Releases, `/projects/${projectId}/releases`)).map((r) => r.tag_name),
     async createRelease(projectId, { tag, name, description, links }) {
       await request('POST', `/projects/${projectId}/releases`, { json: { tag_name: tag, name, description, assets: { links } } });
     },

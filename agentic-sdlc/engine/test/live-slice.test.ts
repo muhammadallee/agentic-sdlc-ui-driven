@@ -241,7 +241,7 @@ it('a feature goes from intake to a merged, pipeline-verified branch', async () 
 
   // A person merges in GitLab, and its pipeline goes green.
   const mr = gl.mergeRequests[0];
-  if (mr) mr.state = 'merged';
+  if (mr) Object.assign(mr, { state: 'merged', commits: [git(remote, 'rev-parse', 'feature-agentic/i-0001')] });
   gl.pipelines.push({ id: 1, project_id: mr?.project_id ?? 0, sha: git(remote, 'rev-parse', 'feature-agentic/i-0001'), status: 'success' });
   run({ type: 'unblock' });
   await idle();
