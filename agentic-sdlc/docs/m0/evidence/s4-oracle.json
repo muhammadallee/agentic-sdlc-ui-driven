@@ -1,0 +1,60 @@
+{
+  "spike": "S4",
+  "ranAt": "2026-12-17T01:40:48.452Z",
+  "platform": "win32-x64",
+  "dockerServer": null,
+  "checks": [
+    {
+      "name": "JDK 21: Spring Boot 4.2.0 app and Oracle integration test compile; enforcer passes",
+      "status": "PASS",
+      "detail": "BUILD SUCCESS"
+    },
+    {
+      "name": "JDK 21: no substitute database driver in the dependency tree",
+      "status": "PASS",
+      "detail": []
+    },
+    {
+      "name": "JDK 21: resolved versions",
+      "status": "PASS",
+      "detail": [
+        "hibernate-core:jar:7.4.15.Final",
+        "flyway-database-oracle:jar:12.11.0",
+        "flyway-core:jar:12.11.0",
+        "ojdbc17:jar:23.26.4.0.0",
+        "testcontainers-oracle-free:jar:2.0.5"
+      ]
+    },
+    {
+      "name": "JDK 21: migration and JPA tests against Oracle Database Free",
+      "status": "BLOCKED",
+      "detail": "Docker daemon is not reachable on this machine"
+    },
+    {
+      "name": "JDK 25: Spring Boot 4.2.0 app and Oracle integration test compile; enforcer passes",
+      "status": "PASS",
+      "detail": "BUILD SUCCESS"
+    },
+    {
+      "name": "JDK 25: no substitute database driver in the dependency tree",
+      "status": "PASS",
+      "detail": []
+    },
+    {
+      "name": "JDK 25: resolved versions",
+      "status": "PASS",
+      "detail": [
+        "hibernate-core:jar:7.4.15.Final",
+        "flyway-database-oracle:jar:12.11.0",
+        "flyway-core:jar:12.11.0",
+        "ojdbc17:jar:23.26.4.0.0",
+        "testcontainers-oracle-free:jar:2.0.5"
+      ]
+    },
+    {
+      "name": "JDK 25: migration and JPA tests against Oracle Database Free",
+      "status": "BLOCKED",
+      "detail": "Docker daemon is not reachable on this machine"
+    }
+  ]
+}
