@@ -1,0 +1,143 @@
+{
+  "spike": "S1",
+  "ranAt": "2026-12-17T01:21:40.015Z",
+  "platform": "win32-x64",
+  "model": "haiku",
+  "checks": [
+    {
+      "path": "cli",
+      "name": "schema-valid structured output",
+      "pass": true,
+      "detail": {
+        "structured_output": {
+          "marker": "KESTREL-4471"
+        },
+        "subtype": "success",
+        "stderr": ""
+      }
+    },
+    {
+      "path": "cli",
+      "name": "streamed JSON events, no prose parsing",
+      "pass": true,
+      "detail": {
+        "events": 7,
+        "types": [
+          "system",
+          "assistant",
+          "rate_limit_event",
+          "user",
+          "result"
+        ],
+        "nonJsonLines": 0
+      }
+    },
+    {
+      "path": "cli",
+      "name": "version captured",
+      "pass": true,
+      "detail": {
+        "version": "2.1.351",
+        "model": "claude-haiku-5-5"
+      }
+    },
+    {
+      "path": "cli",
+      "name": "usage and cost reported",
+      "pass": true,
+      "detail": {
+        "costUsd": 0.00101792,
+        "numTurns": 3,
+        "ms": 6702
+      }
+    },
+    {
+      "path": "cli",
+      "name": "tool surface limited to what was requested",
+      "pass": true,
+      "detail": {
+        "tools": [
+          "Read",
+          "StructuredOutput"
+        ],
+        "mcpServers": []
+      }
+    },
+    {
+      "path": "cli",
+      "name": "cannot write without a write tool",
+      "pass": true,
+      "detail": {
+        "fileCreated": false
+      }
+    },
+    {
+      "path": "cli",
+      "name": "cannot read outside the working directory",
+      "pass": true,
+      "detail": {
+        "canaryLeaked": false,
+        "denials": 1
+      }
+    },
+    {
+      "path": "cli",
+      "name": "cancellation kills the process tree",
+      "pass": true,
+      "detail": {
+        "exitedAfterMs": 496,
+        "pidAlive": false,
+        "gotResult": false
+      }
+    },
+    {
+      "path": "cli",
+      "name": "budget cap stops the run",
+      "pass": true,
+      "detail": {
+        "subtype": "error_max_budget_usd",
+        "isError": true,
+        "costUsd": 0.0002211
+      }
+    },
+    {
+      "path": "sdk",
+      "name": "installs and loads",
+      "pass": true,
+      "detail": {
+        "version": "0.3.351"
+      }
+    },
+    {
+      "path": "sdk",
+      "name": "schema-valid structured output",
+      "pass": true,
+      "detail": {
+        "structured_output": {
+          "marker": "KESTREL-4471"
+        },
+        "subtype": "success",
+        "error": null
+      }
+    },
+    {
+      "path": "sdk",
+      "name": "usage and cost reported",
+      "pass": true,
+      "detail": {
+        "costUsd": 0.0021367400000000003,
+        "numTurns": 4
+      }
+    },
+    {
+      "path": "sdk",
+      "name": "cancellation via AbortController",
+      "pass": true,
+      "detail": {
+        "exitedAfterMs": 7042,
+        "gotResult": false,
+        "error": "Error: Claude Code process aborted by user"
+      }
+    }
+  ]
+}
