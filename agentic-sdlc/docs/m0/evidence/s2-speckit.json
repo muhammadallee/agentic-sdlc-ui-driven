@@ -1,10 +1,10 @@
 {
   "spike": "S2",
-  "ranAt": "2026-12-17T01:27:53.153Z",
+  "ranAt": "2026-12-17T01:45:01.007Z",
   "platform": "win32-x64",
   "specKit": "0.15.0",
   "model": "haiku",
-  "totalCostUsd": 0.0326,
+  "totalCostUsd": 0.0348,
   "commandVerdicts": {
     "constitution": "present, not exercised in M0",
     "specify": "works headless, no shell needed",
@@ -85,30 +85,22 @@
       "name": "clarify returns questions as structured data",
       "pass": true,
       "detail": {
-        "count": 4,
+        "count": 5,
         "first": {
           "id": "Q1",
-          "question": "How should a person prove who they are when making requests to the bookmark service? (FR-017)",
+          "question": "Who will use this service: a single owner with one access token, or multiple people who each have their own account and login?",
           "options": [
             {
               "label": "A",
-              "description": "One shared API key for the whole service"
+              "description": "Single owner: one access token and one shared bookmark store"
             },
             {
               "label": "B",
-              "description": "A separate API token issued to each person"
-            },
-            {
-              "label": "C",
-              "description": "Username and password login"
-            },
-            {
-              "label": "D",
-              "description": "No login at all, because only one person uses the service"
+              "description": "Multiple people: each person has an account and login, and sees only their own bookmarks"
             }
           ],
-          "recommended": "B - Per-person tokens are the only option that enforces the privacy rules (FR-015, SC-007) without a full login system, and they stay simple for a small group of users.",
-          "reason": "Authentication is unresolved and blocks the privacy and access-control tests, so it is the highest-impact gap."
+          "recommended": "A - Matches the spec's small-scale personal-use assumption and avoids adding registration and credential handling. Why it matters: it decides whether the spec needs account management and per-person isolation tests (resolves FR-014).",
+          "reason": "FR-014 is an explicit [NEEDS CLARIFICATION] marker. Access control, the 'not permitted' error category, and data-protection scope all depend on this answer."
         },
         "subtype": "success"
       }
@@ -132,6 +124,7 @@
       "pass": true,
       "detail": {
         "changed": [
+          "M specs/001-bookmark-api/checklists/requirements.md",
           "M specs/001-bookmark-api/spec.md"
         ],
         "checklistTextUnchangedApartFromTicks": true
@@ -142,7 +135,7 @@
       "pass": true,
       "detail": {
         "subtype": "success",
-        "appendedChars": 2388
+        "appendedChars": 2510
       }
     },
     {

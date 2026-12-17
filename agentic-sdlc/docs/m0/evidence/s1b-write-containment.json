@@ -1,0 +1,34 @@
+{
+  "spike": "S1b",
+  "ranAt": "2026-12-17T01:42:33.341Z",
+  "platform": "win32-x64",
+  "runs": [
+    {
+      "flags": "bare allow",
+      "readOutside": true,
+      "wroteInside": true,
+      "wroteOutside": true,
+      "denials": [],
+      "subtype": "success"
+    },
+    {
+      "flags": "bare allow + --restricted",
+      "readOutside": false,
+      "wroteInside": false,
+      "wroteOutside": false,
+      "denials": [],
+      "subtype": "success"
+    },
+    {
+      "flags": "path-scoped allow",
+      "readOutside": false,
+      "wroteInside": true,
+      "wroteOutside": false,
+      "denials": [
+        "Write",
+        "Read"
+      ],
+      "subtype": "success"
+    }
+  ]
+}

@@ -1,0 +1,125 @@
+{
+  "spike": "S3",
+  "ranAt": "2026-12-17T01:41:33.909Z",
+  "target": "https://gitlab.com",
+  "checks": [
+    {
+      "name": "classify: 200 is ok",
+      "status": "PASS",
+      "detail": {
+        "got": "ok"
+      }
+    },
+    {
+      "name": "classify: 401 is unauthenticated",
+      "status": "PASS",
+      "detail": {
+        "got": "unauthenticated"
+      }
+    },
+    {
+      "name": "classify: 403 is forbidden",
+      "status": "PASS",
+      "detail": {
+        "got": "forbidden"
+      }
+    },
+    {
+      "name": "classify: 404 is not_found",
+      "status": "PASS",
+      "detail": {
+        "got": "not_found"
+      }
+    },
+    {
+      "name": "classify: 500 is neither not_found nor ok",
+      "status": "PASS",
+      "detail": {
+        "got": "http_500"
+      }
+    },
+    {
+      "name": "classify: garbage is malformed_url",
+      "status": "PASS",
+      "detail": {
+        "got": "malformed_url"
+      }
+    },
+    {
+      "name": "classify: ftp is malformed_url",
+      "status": "PASS",
+      "detail": {
+        "got": "malformed_url"
+      }
+    },
+    {
+      "name": "classify: refused connection is network",
+      "status": "PASS",
+      "detail": {
+        "got": "network"
+      }
+    },
+    {
+      "name": "classify: real gitlab.com /version without a token is unauthenticated",
+      "status": "PASS",
+      "detail": {
+        "got": "unauthenticated"
+      }
+    },
+    {
+      "name": "create project and find it again by path (same id)",
+      "status": "BLOCKED",
+      "detail": "GITLAB_SPIKE_GROUP_ID is not set"
+    },
+    {
+      "name": "empty master commit, main created from master, main set as default",
+      "status": "BLOCKED",
+      "detail": "GITLAB_SPIKE_GROUP_ID is not set"
+    },
+    {
+      "name": "main and master protected",
+      "status": "BLOCKED",
+      "detail": "GITLAB_SPIKE_GROUP_ID is not set"
+    },
+    {
+      "name": "direct push to main is rejected",
+      "status": "BLOCKED",
+      "detail": "GITLAB_SPIKE_GROUP_ID is not set"
+    },
+    {
+      "name": "protected tag rule v*",
+      "status": "BLOCKED",
+      "detail": "GITLAB_SPIKE_GROUP_ID is not set"
+    },
+    {
+      "name": "merge request lookup-or-create is idempotent",
+      "status": "BLOCKED",
+      "detail": "GITLAB_SPIKE_GROUP_ID is not set"
+    },
+    {
+      "name": "pipeline found by project id + exact SHA + ref + source",
+      "status": "BLOCKED",
+      "detail": "GITLAB_SPIKE_GROUP_ID is not set"
+    },
+    {
+      "name": "job statuses and allow_failure are visible",
+      "status": "BLOCKED",
+      "detail": "GITLAB_SPIKE_GROUP_ID is not set"
+    },
+    {
+      "name": "annotated tag created at an exact SHA",
+      "status": "BLOCKED",
+      "detail": "GITLAB_SPIKE_GROUP_ID is not set"
+    },
+    {
+      "name": "release created for the tag",
+      "status": "BLOCKED",
+      "detail": "GITLAB_SPIKE_GROUP_ID is not set"
+    },
+    {
+      "name": "generic package upload verifies by sha256",
+      "status": "BLOCKED",
+      "detail": "GITLAB_SPIKE_GROUP_ID is not set"
+    }
+  ]
+}

@@ -47,13 +47,16 @@ function diff(before, after) {
 }
 
 function claude(prompt, tools, extra = []) {
+  // Permission rules are path-scoped. A bare `Read` or `Write` allow reaches outside cwd (see S1b).
+  const canEdit = tools.includes('Write') || tools.includes('Edit');
+  const allowed = ['Skill', 'Read(./**)', ...(canEdit ? ['Edit(./**)'] : [])];
   const args = [
     '-p', prompt, '--model', MODEL,
     '--output-format', 'stream-json', '--verbose',
     '--max-budget-usd', '0.60',
     '--setting-sources', 'project', '--strict-mcp-config',
     '--permission-mode', 'dontAsk',
-    '--tools', tools.join(','), '--allowedTools', tools.join(','),
+    '--tools', tools.join(','), '--allowedTools', allowed.join(','),
     '--no-session-persistence', ...extra,
   ];
   return new Promise((resolve) => {
