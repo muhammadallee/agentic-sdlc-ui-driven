@@ -87,6 +87,8 @@ export interface IterationDoc {
   fix: { gate: GateId; target_phase: PhaseName; comment: string } | null;
   blocker: string | null;
   policy_hash: string;
+  /** What people have added to this iteration's spending limit. */
+  budget_extra_usd?: number;
   simulation: { verify_failures: number };
   created_at: string;
   updated_at: string;
@@ -123,6 +125,7 @@ export const Command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('reapprove') }),
   z.strictObject({ type: z.literal('capture_fix') }),
   z.strictObject({ type: z.literal('authorize_new_run') }),
+  z.strictObject({ type: z.literal('raise_budget'), amount_usd: z.number().positive().max(10_000) }),
   z.strictObject({ type: z.literal('answer'), question_id: text, answer: text }),
   z.strictObject({ type: z.literal('defer'), question_id: text, reason: text }),
   z.strictObject({ type: z.literal('select_architecture'), selection: z.unknown() }),

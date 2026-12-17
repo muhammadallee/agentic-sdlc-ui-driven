@@ -24,7 +24,7 @@ import { resolveTransition, TransitionError } from '../state/machine.ts';
 import type { Role } from '../state/states.ts';
 import { iterationTransitions, phaseTransitions } from '../state/transitions.ts';
 import { EngineError } from './errors.ts';
-import { parsePhaseOutput, PhaseBlockedError, type PhaseRunner } from './phase-runner.ts';
+import { parsePhaseOutput, PhaseBlockedError, type AgentRuns, type PhaseRunner } from './phase-runner.ts';
 import {
   Command, CreateIterationInput, CreateWorkspaceInput, GATE_AFTER, PHASES,
   type Accepted, type Actor, type EngineEvent, type GateId, type IterationDoc, type PhaseName,
@@ -40,6 +40,8 @@ export interface EngineOptions {
   gitlab?: GitLabOptions;
   /** Does the work of live iterations. Without it only simulated iterations can run. */
   liveRunner?: PhaseRunner;
+  /** How much the agents of one iteration may spend before a person is asked. */
+  iterationBudgetUsd?: number;
   /** Artificial duration of each simulated phase, so a person can watch the UI move. */
   phaseDelayMs?: number;
   /** Fault-injection points for tests. */
@@ -57,7 +59,25 @@ export interface ArtifactVersion {
   current: boolean;
 }
 
+export interface AgentRunRecord {
+  id: string;
+  phase: PhaseName;
+  label: string;
+  status: 'running' | 'succeeded' | 'failed' | 'interrupted';
+  cost_usd: number;
+  error: string | null;
+  started_at: string;
+  ended_at: string | null;
+}
+
+export interface IterationWork {
+  budget: { limit_usd: number; spent_usd: number };
+  runs: AgentRunRecord[];
+}
+
 export interface Engine {
+  /** What the agents of an iteration have done and spent. */
+  work(iterationId: string): IterationWork;
   readonly gitlab: WorkspaceGitLab;
   /** Coordinated releases. They move only when `releases.tick()` is called: that is network work. */
   readonly releases: ReleaseService;
@@ -160,8 +180,41 @@ export function openEngine(options: EngineOptions): Engine {
     addJob: db.prepare<[string, string, string, number, string]>("INSERT INTO jobs (id, iteration_id, phase, generation, status, started_at) VALUES (?, ?, ?, ?, 'running', ?)"),
     endJob: db.prepare<[string, string | null, string, string]>('UPDATE jobs SET status = ?, error = ?, ended_at = ? WHERE id = ?'),
     interruptJobs: db.prepare<[string]>("UPDATE jobs SET status = 'interrupted', error = 'engine stopped while the job was running', ended_at = ? WHERE status = 'running'"),
+    addRun: db.prepare<[string, string, string, string, string]>("INSERT INTO agent_runs (id, iteration_id, phase, label, status, started_at) VALUES (?, ?, ?, ?, 'running', ?)"),
+    endRun: db.prepare<[string, string | null, number, string, string]>('UPDATE agent_runs SET status = ?, error = ?, cost_usd = ?, ended_at = ? WHERE id = ?'),
+    interruptRuns: db.prepare<[string]>("UPDATE agent_runs SET status = 'interrupted', ended_at = ? WHERE status = 'running'"),
+    runs: db.prepare<[string], AgentRunRecord>('SELECT id, phase, label, status, cost_usd, error, started_at, ended_at FROM agent_runs WHERE iteration_id = ? ORDER BY rowid'),
+    lastFailures: db.prepare<[string, string, number], { error: string | null }>("SELECT error FROM jobs WHERE iteration_id = ? AND phase = ? AND generation = ? AND status = 'failed' ORDER BY rowid DESC LIMIT 2"),
     attempts: db.prepare<[string, string, number], { n: number }>('SELECT count(*) AS n FROM jobs WHERE iteration_id = ? AND phase = ? AND generation = ?'),
   };
+
+  function budgetOf(doc: IterationDoc): IterationWork['budget'] {
+    const spent = sql.runs.all(doc.id).reduce((total, run) => total + run.cost_usd, 0);
+    return { limit_usd: (options.iterationBudgetUsd ?? 10) + (doc.budget_extra_usd ?? 0), spent_usd: Math.round(spent * 100) / 100 };
+  }
+
+  function agentRuns(id: string, phase: PhaseName): AgentRuns {
+    return {
+      async track(label, run) {
+        const { limit_usd, spent_usd } = budgetOf(load(id));
+        if (spent_usd >= limit_usd) throw new PhaseBlockedError(`This iteration has reached its spending limit of $${limit_usd.toFixed(2)} (spent $${spent_usd.toFixed(2)}). Raise the limit to continue, or cancel the iteration.`);
+        const runId = randomUUID();
+        sql.addRun.run(runId, id, phase, label, now());
+        let cost = 0;
+        const end = (status: string, error: string | null) => {
+          if (!closed) sql.endRun.run(status, error, cost, now(), runId);
+        };
+        try {
+          const result = await run((usd) => void (cost += usd));
+          end('succeeded', null);
+          return result;
+        } catch (e) {
+          end('failed', e instanceof Error ? e.message : String(e));
+          throw e;
+        }
+      },
+    };
+  }
 
   function load(id: string): IterationDoc {
     const row = sql.getIteration.get(id);
@@ -295,6 +348,8 @@ export function openEngine(options: EngineOptions): Engine {
       if (doc.mode === 'live' && !options.liveRunner) return { kind: 'block', reason: NO_LIVE_RUNNER };
       if (record.status === 'FAILED') {
         if (record.error_class === 'needs_person') return { kind: 'block', reason: record.error ?? `${phase} needs a person to look at it` };
+        const [last, previous] = doc.mode === 'live' ? sql.lastFailures.all(doc.id, phase, record.generation) : [];
+        if (last?.error && last.error === previous?.error) return { kind: 'block', reason: `${phase} failed twice in the same way, so it was not tried again: ${last.error}` };
         const used = sql.attempts.get(doc.id, phase, record.generation)?.n ?? 0;
         if (used >= policy.limits.max_job_attempts) return { kind: 'block', reason: `${phase} failed ${used} times: ${record.error ?? 'unknown error'}` };
       }
@@ -436,7 +491,7 @@ export function openEngine(options: EngineOptions): Engine {
       for (const [name, artifact] of Object.entries(doc.artifacts) as [PhaseName, { path: string; sha256: string }][]) {
         inputs[name] = readFileSync(resolveInside(options.dataDir, artifact.path), 'utf8');
       }
-      output = parsePhaseOutput(phase, await runner.run({ doc, phase, generation, inputs, findings: doc.findings ?? null, signal }));
+      output = parsePhaseOutput(phase, await runner.run({ doc, phase, generation, inputs, findings: doc.findings ?? null, signal, agents: agentRuns(doc.id, phase) }));
       if (closed) throw new Error('the engine closed while this phase was running');
       const absolute = resolveInside(options.dataDir, path);
       mkdirSync(dirname(absolute), { recursive: true });
@@ -523,6 +578,7 @@ export function openEngine(options: EngineOptions): Engine {
   function recover(): void {
     atomically(() => {
       sql.interruptJobs.run(now());
+      sql.interruptRuns.run(now());
       for (const row of sql.listIterations.all()) {
         const doc = JSON.parse(row.doc) as IterationDoc;
         let changed = false;
@@ -613,6 +669,13 @@ export function openEngine(options: EngineOptions): Engine {
         verification.error_class = null;
         break;
       }
+      case 'raise_budget': {
+        if (doc.state === 'COMPLETED' || doc.state === 'CANCELED') throw new EngineError('conflict', 'this iteration is over');
+        doc.budget_extra_usd = (doc.budget_extra_usd ?? 0) + command.amount_usd;
+        doc.revision += 1;
+        emit(doc, 'budget.raised', actor, { amount_usd: command.amount_usd });
+        break;
+      }
       case 'reapprove': {
         const packet = doc.reapproval;
         if (doc.state !== 'REAPPROVAL_REQUIRED' || !packet) throw new EngineError('conflict', 'nothing is waiting for re-approval');
@@ -670,6 +733,8 @@ export function openEngine(options: EngineOptions): Engine {
       case 'defer': return 'defer_clarification';
       // Confirming an architecture is an approval-grade decision.
       case 'select_architecture': return 'gate_approve';
+      // So is allowing more money to be spent.
+      case 'raise_budget': return 'gate_approve';
       case 'reapprove': return 'reapprove';
       case 'capture_fix': case 'authorize_new_run': return c.type;
       case 'decide_gate': return c.decision?.action === 'FIX' ? 'gate_fix' : c.decision?.action === 'SKIP' ? 'gate_skip' : 'gate_approve';
@@ -701,6 +766,11 @@ export function openEngine(options: EngineOptions): Engine {
     gitlab,
     releases,
     live: options.liveRunner !== undefined,
+    work(iterationId) {
+      const doc = load(iterationId);
+      return { budget: budgetOf(doc), runs: sql.runs.all(doc.id) };
+    },
+
     artifacts(iterationId) {
       const doc = load(iterationId);
       const dir = resolveInside(options.dataDir, `artifacts/${doc.id}`);

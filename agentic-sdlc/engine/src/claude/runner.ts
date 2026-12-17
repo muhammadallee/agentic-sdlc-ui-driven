@@ -14,10 +14,13 @@ export type ClaudeErrorKind = 'unavailable' | 'unsafe_workspace' | 'timeout' | '
 
 export class ClaudeError extends Error {
   readonly kind: ClaudeErrorKind;
-  constructor(kind: ClaudeErrorKind, message: string) {
+  /** What the run had cost when it failed, if the CLI reported it. */
+  readonly costUsd: number;
+  constructor(kind: ClaudeErrorKind, message: string, costUsd = 0) {
     super(message);
     this.name = 'ClaudeError';
     this.kind = kind;
+    this.costUsd = costUsd;
   }
 }
 
@@ -147,8 +150,8 @@ export function runClaude<T = undefined>(request: ClaudeRequest<T>): Promise<Cla
       if (stopped) return reject(stopped);
       const end = result as Event | null;
       if (!end) return reject(new ClaudeError('failed', ['the agent process ended without reporting a result', complaint.trim().split(/\r?\n/)[0]?.slice(0, 300)].filter(Boolean).join(': ')));
-      if (end.subtype === 'error_max_budget_usd') return reject(new ClaudeError('budget', `the agent reached its spending limit of $${request.budgetUsd}`));
-      if (end.subtype !== 'success' || end.is_error) return reject(new ClaudeError('failed', `the agent reported ${end.subtype ?? 'an error'}`));
+      if (end.subtype === 'error_max_budget_usd') return reject(new ClaudeError('budget', `the agent reached its spending limit of $${request.budgetUsd}`, end.total_cost_usd ?? 0));
+      if (end.subtype !== 'success' || end.is_error) return reject(new ClaudeError('failed', `the agent reported ${end.subtype ?? 'an error'}`, end.total_cost_usd ?? 0));
       let output: T | undefined;
       if (request.schema) {
         const parsed = request.schema.safeParse(end.structured_output);

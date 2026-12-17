@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { PhaseBlockedError, type PhaseContext, type PhaseRunner } from '../engine/phase-runner.ts';
 import { ensureRepository, git, iterationBranch, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
 import { data, preamble } from './prompt.ts';
-import type { Agent } from './runner.ts';
+import { agentFor, type Agent } from './runner.ts';
 import { executionOrder, isProtectedPath, matchesAllowed, mayOverlap, parsePlanBlock, type PlannedPackage } from './work-packages.ts';
 
 export interface ImplementationOptions {
@@ -126,7 +126,7 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
         const content = ctx.inputs[phase];
         return content === undefined ? [] : [data(phase, content)];
       });
-      await options.agent({
+      await agentFor(options.agent, ctx, pkg.id)({
         cwd: workTree, access: 'edit', signal: ctx.signal,
         prompt: [
           preamble(options.guidelinesDir, ctx),

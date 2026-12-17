@@ -8,6 +8,11 @@ import { z } from 'zod';
 import type { Recommendation } from '../architecture/catalogue.ts';
 import type { IterationDoc, PhaseName } from './types.ts';
 
+/** Records the agent runs of a phase and refuses to start one once the iteration's spending limit is reached. */
+export interface AgentRuns {
+  track<T>(label: string, run: (onCost: (usd: number) => void) => Promise<T>): Promise<T>;
+}
+
 export interface PhaseContext {
   /** A snapshot taken when the attempt started. Changing it changes nothing. */
   doc: IterationDoc;
@@ -18,6 +23,7 @@ export interface PhaseContext {
   /** What the previous verification found wrong, when this pass exists to fix that. */
   findings: string | null;
   signal: AbortSignal;
+  agents?: AgentRuns;
 }
 
 const text = z.string().trim().min(1);

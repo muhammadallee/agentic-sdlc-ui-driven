@@ -197,8 +197,10 @@ describe('failures', () => {
     expect(doc()).toMatchObject({ state: 'WAITING_GATE', gate: { id: 'G1' } });
   });
   it('an ordinary error is retried only up to the attempt limit', async () => {
+    let attempt = 0;
     script.requirements = () => {
-      throw new Error('connection reset');
+      // Different each time: the same failure twice in a row stops earlier than the limit.
+      throw new Error(`connection reset after ${++attempt}s`);
     };
     await toG1();
     expect(doc().state).toBe('BLOCKED');

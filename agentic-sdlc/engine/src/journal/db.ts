@@ -25,6 +25,12 @@ CREATE INDEX IF NOT EXISTS jobs_by_phase ON jobs (iteration_id, phase, generatio
 CREATE TABLE IF NOT EXISTS gitlab_bindings (
   workspace_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (workspace_id, key)
 );
+CREATE TABLE IF NOT EXISTS agent_runs (
+  id TEXT PRIMARY KEY, iteration_id TEXT NOT NULL, phase TEXT NOT NULL, label TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'failed', 'interrupted')),
+  cost_usd REAL NOT NULL DEFAULT 0, error TEXT, started_at TEXT NOT NULL, ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS agent_runs_by_iteration ON agent_runs (iteration_id);
 CREATE TABLE IF NOT EXISTS releases (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
 PRAGMA user_version = 1;
 `;

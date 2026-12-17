@@ -16,7 +16,7 @@ import { resolveInside } from '../platform/paths.ts';
 import { runSpecKitStep } from '../speckit/adapter.ts';
 import { data, preamble } from './prompt.ts';
 import { git, iterationBranch, repositoryPath, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
-import type { Agent } from './runner.ts';
+import { agentFor, type Agent } from './runner.ts';
 
 export interface VerificationOptions {
   dataDir: string;
@@ -129,7 +129,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
       },
       invoke: async ({ dir, featureDir }) => {
         const at = (file: string) => join(dir, featureDir, file);
-        const verdict = await options.agent({
+        const verdict = await agentFor(options.agent, ctx, 'converge')({
           cwd: dir, access: 'edit', schema: Verdict, signal: ctx.signal,
           prompt: [
             '/speckit-converge',

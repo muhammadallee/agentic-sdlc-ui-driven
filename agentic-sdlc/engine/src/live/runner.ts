@@ -24,17 +24,29 @@ export interface AgentRequest<T> {
   access: 'read' | 'edit';
   schema?: z.ZodType<T>;
   signal: AbortSignal;
+  /** Told what the run cost, whether or not it succeeded, when that is known. */
+  onCost?: (usd: number) => void;
 }
 /** One bounded agent run. With a schema it resolves to the validated answer. */
 export type Agent = <T = undefined>(request: AgentRequest<T>) => Promise<T>;
+
+/** The same agent, with its runs recorded against the phase that is asking. */
+export function agentFor(agent: Agent, ctx: PhaseContext, label: string): Agent {
+  const { agents } = ctx;
+  if (!agents) return agent;
+  return (request) => agents.track(label, (onCost) => agent({ ...request, onCost }));
+}
 
 export function claudeAgent(options: { model: string; budgetUsd: number; timeoutMs: number; run?: RunClaude }): Agent {
   const run = options.run ?? runClaude;
   return async (request) => {
     try {
-      const result = await run({ ...request, model: options.model, budgetUsd: options.budgetUsd, timeoutMs: options.timeoutMs });
+      const { onCost, ...rest } = request;
+      const result = await run({ ...rest, model: options.model, budgetUsd: options.budgetUsd, timeoutMs: options.timeoutMs });
+      onCost?.(result.costUsd);
       return result.output as never;
     } catch (e) {
+      if (e instanceof ClaudeError && e.costUsd > 0) request.onCost?.(e.costUsd);
       if (e instanceof ClaudeError && (e.kind === 'budget' || e.kind === 'unavailable' || e.kind === 'unsafe_workspace')) throw new PhaseBlockedError(e.message);
       throw e;
     }
@@ -92,7 +104,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
     mkdirSync(work, { recursive: true });
     const cwd = mkdtempSync(join(work, `${ctx.doc.id}-${ctx.phase}-`));
     try {
-      return await options.agent({ cwd, prompt, access: 'read', schema, signal: ctx.signal });
+      return await agentFor(options.agent, ctx, ctx.phase)({ cwd, prompt, access: 'read', schema, signal: ctx.signal });
     } finally {
       rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
@@ -122,7 +134,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
 
   async function skill(ctx: PhaseContext, name: StepName, extra: string): Promise<void> {
     await project(ctx).step(name, async (dir, featureDir) => {
-      await options.agent({
+      await agentFor(options.agent, ctx, ctx.phase)({
         cwd: dir, access: 'edit', signal: ctx.signal,
         prompt: `/speckit-${name}\n\n${preamble(options.guidelinesDir, ctx)}\n\n${paths(dir, featureDir)}\nSPECIFY_FEATURE_DIRECTORY=${featureDir}\n\n${extra}`,
       });
@@ -145,7 +157,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       const before = coordinator.get(`SPEC-${ctx.doc.id}`).content_hash;
       let found: z.output<typeof Questions>['questions'] = [];
       await step('clarify', async (dir, featureDir) => {
-        const answer = await options.agent({
+        const answer = await agentFor(options.agent, ctx, ctx.phase)({
           cwd: dir, access: 'read', schema: Questions, signal: ctx.signal,
           prompt: `/speckit-clarify\n\n${preamble(options.guidelinesDir, ctx)}\n\n${paths(dir, featureDir)}\n\nEXTRACTION run. Do the ambiguity scan from the skill against the spec, then stop: change no file. Return at most five questions whose answers would change what gets built, with ids Q1, Q2, ... Return none if nothing important is open. Never ask about something the requirements already decide, and never recommend an answer that contradicts them. A person will answer the questions in another screen.\n\n${data('requirements', ctx.inputs.requirements ?? ctx.doc.requirements)}`,
         });
@@ -217,7 +229,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       await skill(ctx, 'tasks', 'Write the task list for the plan.');
       let findings: z.output<typeof Analysis>['findings'] = [];
       await project(ctx).step('analyze', async (dir, featureDir) => {
-        const answer = await options.agent({
+        const answer = await agentFor(options.agent, ctx, ctx.phase)({
           cwd: dir, access: 'read', schema: Analysis, signal: ctx.signal,
           prompt: `/speckit-analyze\n\n${preamble(options.guidelinesDir, ctx)}\n\n${paths(dir, featureDir)}\n\nReturn the findings. Change no file. Use critical only for something that would make implementation build the wrong thing or miss a requirement.`,
         });
