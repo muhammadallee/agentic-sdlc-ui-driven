@@ -26,7 +26,7 @@ const Organization = z.strictObject({
   recommended: text, rationale: text, evidence: z.array(text), options: z.array(Option).min(1), dependency_rules: z.array(text),
 });
 
-export const RecommendationSchema: z.ZodType<Recommendation> = z.strictObject({
+export const RecommendationSchema: z.ZodType<Recommendation, Recommendation> = z.strictObject({
   simulated: z.boolean(),
   requirements_revision: text,
   missing_information: z.array(text),

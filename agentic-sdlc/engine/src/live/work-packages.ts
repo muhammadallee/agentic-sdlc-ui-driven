@@ -1,0 +1,94 @@
+/**
+ * Work packages as proposed by the planning phase (plan section 4.3).
+ *
+ * They live in one fenced block inside the planning document, so what a person approves at G4 is
+ * exactly what implementation later executes. A package says where an agent may write. It never
+ * says what to execute: verification commands come from configuration a person wrote.
+ */
+import { z } from 'zod';
+
+const text = z.string().trim().min(1);
+const PackageId = z.string().regex(/^WP-[A-Z0-9][A-Z0-9-]*$/);
+
+export const PlannedPackage = z.strictObject({
+  id: PackageId,
+  title: text,
+  repository: z.enum(['backend', 'frontend']),
+  depends_on: z.array(PackageId),
+  allowed_paths: z.array(text).min(1),
+  instructions: text,
+});
+export type PlannedPackage = z.output<typeof PlannedPackage>;
+
+// Files that control git, the agent or the pipeline that judges the agent's work.
+const PROTECTED_SEGMENTS = new Set(['.git', '.claude', '.mcp.json', '.gitlab-ci.yml', '.gitattributes', '.gitmodules']);
+
+function isSafePattern(path: string): boolean {
+  if (/[\\\0:]/.test(path) || path.startsWith('/')) return false;
+  const segments = path.split('/');
+  if (segments.some((s) => s === '' || s === '.' || s === '..' || PROTECTED_SEGMENTS.has(s.toLowerCase()))) return false;
+  // A wildcard in the first segment would grant the whole repository.
+  return !segments[0]?.includes('*');
+}
+
+function cyclic(packages: readonly PlannedPackage[]): string[] {
+  const remaining = new Map(packages.map((p) => [p.id, p]));
+  for (let removed = true; removed; ) {
+    removed = false;
+    for (const [id, p] of remaining) {
+      if (p.depends_on.some((dep) => remaining.has(dep))) continue;
+      remaining.delete(id);
+      removed = true;
+    }
+  }
+  return [...remaining.keys()].sort();
+}
+
+export function planProblems(packages: readonly PlannedPackage[]): string[] {
+  if (packages.length === 0) return ['the plan has no work packages'];
+  const problems: string[] = [];
+  const ids = new Set<string>();
+  for (const p of packages) {
+    if (ids.has(p.id)) problems.push(`${p.id} appears more than once`);
+    ids.add(p.id);
+  }
+  for (const p of packages) {
+    for (const dep of p.depends_on) if (!ids.has(dep)) problems.push(`${p.id} depends on ${dep}, which is not in the plan`);
+    for (const path of p.allowed_paths) if (!isSafePattern(path)) problems.push(`${p.id} may not be given the path ${path}`);
+  }
+  if (problems.length > 0) return problems;
+  const cycle = cyclic(packages);
+  return cycle.length > 0 ? [`these packages depend on each other in a cycle: ${cycle.join(', ')}`] : [];
+}
+
+/** Dependency order. Among packages that are ready at the same time, the lowest id goes first. */
+export function executionOrder(packages: readonly PlannedPackage[]): PlannedPackage[] {
+  const ordered: PlannedPackage[] = [];
+  const done = new Set<string>();
+  const waiting = [...packages].sort((a, b) => (a.id < b.id ? -1 : 1));
+  while (waiting.length > 0) {
+    const index = waiting.findIndex((p) => p.depends_on.every((dep) => done.has(dep)));
+    const [next] = index < 0 ? [] : waiting.splice(index, 1);
+    if (!next) throw new Error('the work packages cannot be ordered');
+    ordered.push(next);
+    done.add(next.id);
+  }
+  return ordered;
+}
+
+const BLOCK = /^```json work-packages\n([\s\S]*?)\n```$/gm;
+
+export function renderPlanBlock(packages: readonly PlannedPackage[]): string {
+  return '```json work-packages\n' + JSON.stringify(packages, null, 2) + '\n```\n';
+}
+
+export function parsePlanBlock(document: string): PlannedPackage[] {
+  const blocks = [...document.matchAll(BLOCK)];
+  const body = blocks[0]?.[1];
+  if (body === undefined) throw new Error('the planning document has no work-packages block');
+  if (blocks.length > 1) throw new Error('the planning document has more than one work-packages block');
+  const packages = z.array(PlannedPackage).parse(JSON.parse(body));
+  const problems = planProblems(packages);
+  if (problems.length > 0) throw new Error(problems.join('; '));
+  return packages;
+}
