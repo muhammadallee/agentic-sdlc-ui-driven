@@ -584,6 +584,26 @@ export function openEngine(options: EngineOptions): Engine {
       case 'decide_gate':
         decide(actor, doc, command.gate_id, command.decision);
         break;
+      case 'capture_fix': {
+        move(doc, 'capture_fix', actor, ['diff_captured']);
+        const verification = doc.phases.verification;
+        verification.generation += 1;
+        verification.error = null;
+        verification.error_class = null;
+        break;
+      }
+      case 'authorize_new_run': {
+        move(doc, 'authorize_new_run', actor, ['bounded_budget_given'], { passes_max: doc.passes.max + 1 });
+        doc.passes.max += 1;
+        doc.passes.current_counted = false;
+        movePhase(doc, 'implementation', 'invalidate', ['upstream_changed']);
+        doc.phases.implementation.generation += 1;
+        const verification = doc.phases.verification;
+        verification.generation += 1;
+        verification.error = null;
+        verification.error_class = null;
+        break;
+      }
       case 'reapprove': {
         const packet = doc.reapproval;
         if (doc.state !== 'REAPPROVAL_REQUIRED' || !packet) throw new EngineError('conflict', 'nothing is waiting for re-approval');
@@ -642,6 +662,7 @@ export function openEngine(options: EngineOptions): Engine {
       // Confirming an architecture is an approval-grade decision.
       case 'select_architecture': return 'gate_approve';
       case 'reapprove': return 'reapprove';
+      case 'capture_fix': case 'authorize_new_run': return c.type;
       case 'decide_gate': return c.decision?.action === 'FIX' ? 'gate_fix' : c.decision?.action === 'SKIP' ? 'gate_skip' : 'gate_approve';
       default: return null;
     }

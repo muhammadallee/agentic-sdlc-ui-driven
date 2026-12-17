@@ -121,6 +121,8 @@ export const Command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('cancel') }),
   z.strictObject({ type: z.literal('unblock') }),
   z.strictObject({ type: z.literal('reapprove') }),
+  z.strictObject({ type: z.literal('capture_fix') }),
+  z.strictObject({ type: z.literal('authorize_new_run') }),
   z.strictObject({ type: z.literal('answer'), question_id: text, answer: text }),
   z.strictObject({ type: z.literal('defer'), question_id: text, reason: text }),
   z.strictObject({ type: z.literal('select_architecture'), selection: z.unknown() }),

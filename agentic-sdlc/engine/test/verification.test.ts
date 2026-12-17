@@ -1,0 +1,260 @@
+/** Verification of a live iteration against real git repositories and real child processes. */
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { openCoordinator } from '../src/artifacts/coordinator.ts';
+import { PhaseBlockedError, type PhaseContext } from '../src/engine/phase-runner.ts';
+import type { IterationDoc } from '../src/engine/types.ts';
+import type { WorkspaceLiveConfig } from '../src/live/repositories.ts';
+import type { Agent, AgentRequest } from '../src/live/runner.ts';
+import { verificationRunner } from '../src/live/verification.ts';
+
+const guidelinesDir = fileURLToPath(new URL('../../guidelines', import.meta.url));
+const TASKS = '# Tasks\n\n- [X] T001 Save a bookmark\n';
+
+let tmp: string;
+let dataDir: string;
+let config: WorkspaceLiveConfig;
+let requests: AgentRequest<unknown>[];
+let converge: (dir: string) => void;
+let oracle: { ready: boolean; reason: string };
+
+const agent: Agent = <T>(request: AgentRequest<T>): Promise<T> => {
+  requests.push(request);
+  converge(request.cwd);
+  return Promise.resolve(undefined as T);
+};
+let passes = 1;
+const ctx = (): PhaseContext => ({
+  doc: { id: 'I-0001', workspace_id: 'ws-1', title: 'Bookmarks', flow: 'feature', mode: 'live', passes: { used: passes, max: 3, current_counted: true } } as IterationDoc,
+  phase: 'verification', generation: 1, inputs: {}, findings: null, signal: new AbortController().signal,
+});
+const run = () => verificationRunner({
+  dataDir, guidelinesDir, agent,
+  configFor: () => config,
+  oracleFor: () => oracle,
+  specKitInit: (dir) => {
+    mkdirSync(join(dir, '.specify'), { recursive: true });
+    return Promise.resolve();
+  },
+}).run(ctx());
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8' }).trim();
+}
+function files(dir: string, contents: Record<string, string>) {
+  for (const [path, content] of Object.entries(contents)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content);
+  }
+}
+/** A repository whose iteration branch adds `contents` on top of main, where the engine expects it. */
+function implemented(role: 'backend' | 'frontend', contents: Record<string, string>) {
+  const work = join(tmp, `seed-${role}`);
+  mkdirSync(work);
+  git(work, 'init', '-q', '-b', 'main');
+  files(work, { 'README.md': 'seed\n' });
+  git(work, 'add', '-A');
+  git(work, 'commit', '-q', '-m', 'seed');
+  git(work, 'checkout', '-q', '-b', 'feature-agentic/i-0001');
+  files(work, contents);
+  git(work, 'add', '-A');
+  git(work, 'commit', '-q', '--allow-empty', '-m', 'work');
+  const target = join(dataDir, `repositories/ws-1/I-0001/${role}.git`);
+  mkdirSync(dirname(target), { recursive: true });
+  git(tmp, 'clone', '-q', '--bare', work, target);
+}
+const node = (script: string): string[] => [process.execPath, '-e', script];
+function configure(checks: string[][], role: 'backend' | 'frontend' = 'frontend') {
+  config = { repositories: { [role]: { remote: 'unused', base: 'main', checks } } };
+}
+
+beforeEach(async () => {
+  tmp = mkdtempSync(join(tmpdir(), 'agentic-verify-'));
+  dataDir = join(tmp, 'data');
+  const root = join(dataDir, 'projects/ws-1');
+  mkdirSync(root, { recursive: true });
+  const coordinator = openCoordinator(root);
+  for (const [kind, name, content] of [['SPEC', 'spec', '# Spec\n'], ['PLAN', 'plan', '# Plan\n'], ['TASKS', 'tasks', TASKS]] as const) {
+    await coordinator.register({ artifact_id: `${kind}-I-0001`, kind: name, canonical_path: `artifacts/iterations/I-0001/${name}.md`, owner: 'spec-kit', scope: { type: 'iteration', iteration_id: 'I-0001' }, base_commit: '0'.repeat(40) }, content);
+  }
+  requests = [];
+  passes = 1;
+  converge = () => undefined;
+  oracle = { ready: true, reason: '' };
+});
+afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+
+describe('checks', () => {
+  it('pass when every configured command exits 0 and nothing remains to be done', async () => {
+    implemented('frontend', { 'src/app.js': 'export {}\n' });
+    configure([node('process.exit(0)')]);
+    const output = await run();
+    expect(output.verification).toEqual({ passed: true, findings: '' });
+  });
+  it('run against a checkout of the iteration branch', async () => {
+    implemented('frontend', { 'src/app.js': 'export {}\n' });
+    configure([node("process.exit(require('fs').existsSync('src/app.js') ? 0 : 1)")]);
+    expect((await run()).verification?.passed).toBe(true);
+  });
+  it('fail with the end of the output when a command exits non-zero', async () => {
+    implemented('frontend', {});
+    configure([node("console.log('BookmarkList shows 2 items, expected 3'); process.exit(1)")]);
+    const output = await run();
+    expect(output.verification?.passed).toBe(false);
+    expect(output.verification?.findings).toContain('BookmarkList shows 2 items, expected 3');
+  });
+  it('no agent is consulted once a check has failed, so none can talk it into passing', async () => {
+    implemented('frontend', {});
+    configure([node('process.exit(1)')]);
+    await run();
+    expect(requests).toEqual([]);
+  });
+  it('fail when a command does not exist', async () => {
+    implemented('frontend', {});
+    configure([['no-such-program-7731']]);
+    expect((await run()).verification?.passed).toBe(false);
+  });
+  it('a repository with no checks configured blocks: nothing can be called verified', async () => {
+    implemented('frontend', {});
+    configure([]);
+    await expect(run()).rejects.toThrow(PhaseBlockedError);
+    await expect(run()).rejects.toThrow(/no checks are configured for the frontend/);
+  });
+  it('an iteration with no implemented repository blocks', async () => {
+    configure([node('process.exit(0)')]);
+    await expect(run()).rejects.toThrow(PhaseBlockedError);
+  });
+  it('checks do not receive credentials from the service environment', async () => {
+    implemented('frontend', {});
+    process.env.DEPLOY_API_TOKEN = 'do-not-leak';
+    process.env.AWS_SECRET_ACCESS_KEY = 'do-not-leak';
+    try {
+      configure([node("process.exit(Object.values(process.env).includes('do-not-leak') ? 1 : 0)")]);
+      expect((await run()).verification?.passed).toBe(true);
+    } finally {
+      delete process.env.DEPLOY_API_TOKEN;
+      delete process.env.AWS_SECRET_ACCESS_KEY;
+    }
+  });
+});
+
+describe('static rules on what was added', () => {
+  it('a committed credential fails verification, naming the file and not the value', async () => {
+    const token = ['glpat', 'Zx9Qw8Er7Ty6Ui5Op4As'].join('-');
+    implemented('frontend', { 'src/config.js': `export const t = '${token}';\n` });
+    configure([node('process.exit(0)')]);
+    const output = await run();
+    expect(output.verification?.passed).toBe(false);
+    expect(output.verification?.findings).toContain('src/config.js');
+    expect(JSON.stringify(output)).not.toContain(token);
+  });
+  it('a private key fails verification', async () => {
+    implemented('frontend', { 'keys/dev.pem': ['-----BEGIN', 'PRIVATE KEY-----\nabc\n'].join(' ') });
+    configure([node('process.exit(0)')]);
+    expect((await run()).verification?.findings).toContain('keys/dev.pem');
+  });
+  it.each([
+    ['pom.xml', '<artifactId>h2</artifactId>'],
+    ['pom.xml', '<artifactId>postgresql</artifactId>'],
+    ['pom.xml', '<artifactId>mysql-connector-j</artifactId>'],
+    ['build.gradle', "runtimeOnly 'org.xerial:sqlite-jdbc'"],
+  ])('a database other than Oracle in %s fails verification: %s (AC-56)', async (file, line) => {
+    implemented('backend', { [file]: `${line}\n` });
+    configure([node('process.exit(0)')], 'backend');
+    const output = await run();
+    expect(output.verification?.passed).toBe(false);
+    expect(output.verification?.findings).toContain('Oracle');
+  });
+});
+
+describe('Oracle (AC-57)', () => {
+  it('backend work cannot be verified without a ready Oracle environment', async () => {
+    implemented('backend', { 'src/App.java': 'class App {}\n' });
+    configure([node('process.exit(0)')], 'backend');
+    oracle = { ready: false, reason: 'No Oracle profile is linked to this workspace.' };
+    await expect(run()).rejects.toThrow(PhaseBlockedError);
+    await expect(run()).rejects.toThrow(/No Oracle profile is linked/);
+  });
+  it('frontend-only work does not need it', async () => {
+    implemented('frontend', {});
+    configure([node('process.exit(0)')]);
+    oracle = { ready: false, reason: 'No Oracle profile is linked to this workspace.' };
+    expect((await run()).verification?.passed).toBe(true);
+  });
+});
+
+describe('convergence', () => {
+  it('asks the Spec Kit skill, with the implemented code in front of it', async () => {
+    implemented('frontend', { 'src/app.js': 'export {}\n' });
+    configure([node('process.exit(0)')]);
+    let sawCode = false;
+    converge = (dir) => {
+      sawCode = execFileSync(process.execPath, ['-e', "console.log(require('fs').existsSync('code/frontend/src/app.js'))"], { cwd: dir, encoding: 'utf8' }).trim() === 'true';
+    };
+    await run();
+    expect(requests[0]?.prompt).toMatch(/^\/speckit-converge/);
+    expect(sawCode).toBe(true);
+  });
+  it('remaining work it appends fails verification and becomes the findings', async () => {
+    implemented('frontend', {});
+    configure([node('process.exit(0)')]);
+    converge = (dir) => appendFileSync(join(dir, 'specs/I-0001/tasks.md'), '\n## Phase 2: Convergence\n\n- [ ] T002 Deleting a bookmark is not implemented\n');
+    const output = await run();
+    expect(output.verification?.passed).toBe(false);
+    expect(output.verification?.findings).toContain('T002 Deleting a bookmark is not implemented');
+  });
+  it('a converge run that rewrites earlier tasks is rejected', async () => {
+    implemented('frontend', {});
+    configure([node('process.exit(0)')]);
+    converge = (dir) => writeFileSync(join(dir, 'specs/I-0001/tasks.md'), '# Tasks\n\nall good\n');
+    await expect(run()).rejects.toThrow(/may only append/);
+  });
+  it('a converge run that edits the code is rejected', async () => {
+    implemented('frontend', { 'src/app.js': 'export {}\n' });
+    configure([node('process.exit(0)')]);
+    converge = (dir) => writeFileSync(join(dir, 'code/frontend/src/app.js'), 'changed\n');
+    await expect(run()).rejects.toThrow(/not allowed to write/);
+  });
+});
+
+describe('the manual-fix report (AC-13)', () => {
+  const report = () => join(dataDir, 'projects/ws-1/artifacts/iterations/I-0001/quality/manual-fix-required.md');
+  it('is not written while unattended passes remain', async () => {
+    implemented('frontend', {});
+    configure([node('process.exit(1)')]);
+    await run();
+    expect(existsSync(report())).toBe(false);
+  });
+  it('is written when the last pass fails, with what failed, the branch and where to push', async () => {
+    implemented('frontend', {});
+    configure([node("console.log('delete button does nothing'); process.exit(1)")]);
+    passes = 3;
+    await run();
+    const text = readFileSync(report(), 'utf8');
+    expect(text).toContain('delete button does nothing');
+    expect(text).toContain('feature-agentic/i-0001');
+    expect(text).toContain(join(dataDir, 'repositories', 'ws-1', 'I-0001', 'frontend.git'));
+  });
+  it('is replaced when a manual fix fails too', async () => {
+    implemented('frontend', {});
+    passes = 3;
+    configure([node("console.log('first problem'); process.exit(1)")]);
+    await run();
+    configure([node("console.log('second problem'); process.exit(1)")]);
+    await run();
+    const text = readFileSync(report(), 'utf8');
+    expect(text).toContain('second problem');
+    expect(text).not.toContain('first problem');
+  });
+  it('is not written for a verification that passes', async () => {
+    implemented('frontend', {});
+    configure([node('process.exit(0)')]);
+    passes = 3;
+    await run();
+    expect(existsSync(report())).toBe(false);
+  });
+});

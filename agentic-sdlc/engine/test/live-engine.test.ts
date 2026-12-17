@@ -247,3 +247,52 @@ describe('stopping', () => {
     expect(doc()).toMatchObject({ state: 'PAUSED', phases: { requirements: { status: 'SUCCEEDED' } } });
   });
 });
+
+describe('after the last unattended pass (AC-13)', () => {
+  const failing = () => ({ content: 'report', verification: { passed: false, findings: 'deleteBookmark is not implemented' } });
+  async function exhausted() {
+    script.verification = failing;
+    await toG4();
+    approve('G4');
+    await idle();
+  }
+  it('three failed passes stop the iteration for a person, and no fourth pass starts', async () => {
+    await exhausted();
+    expect(doc()).toMatchObject({ state: 'MANUAL_FIX_REQUIRED', passes: { used: 3, max: 3 }, findings: 'deleteBookmark is not implemented' });
+    expect(called('implementation')).toHaveLength(3);
+  });
+  it('capturing a manual fix verifies again without running implementation', async () => {
+    await exhausted();
+    script = {};
+    run({ type: 'capture_fix' });
+    await idle();
+    expect(doc()).toMatchObject({ state: 'WAITING_GATE', gate: { id: 'G5' }, passes: { used: 3 } });
+    expect(called('implementation')).toHaveLength(3);
+    expect(called('verification')).toHaveLength(4);
+  });
+  it('a manual fix that does not fix it comes back to the person', async () => {
+    await exhausted();
+    run({ type: 'capture_fix' });
+    await idle();
+    expect(doc().state).toBe('MANUAL_FIX_REQUIRED');
+    expect(called('implementation')).toHaveLength(3);
+  });
+  it('one more unattended pass happens only when a person grants it, and it is counted', async () => {
+    await exhausted();
+    run({ type: 'authorize_new_run' });
+    await idle();
+    expect(doc()).toMatchObject({ state: 'MANUAL_FIX_REQUIRED', passes: { used: 4, max: 4 } });
+    expect(called('implementation')).toHaveLength(4);
+    const granted = engine.events(0).filter((e) => e.type === 'manual_fix.new_run_authorized');
+    expect(granted.map((e) => e.actor.id)).toEqual(['ali']);
+  });
+  it.each(['operator', 'viewer', 'worker'] as const)('a %s cannot grant another pass', async (role) => {
+    await exhausted();
+    expect(() => engine.execute({ id: 'x', role }, id, { type: 'authorize_new_run' }, { idempotency_key: randomUUID(), expected_revision: doc().revision })).toThrow(/may not/);
+  });
+  it.each(['capture_fix', 'authorize_new_run'] as const)('%s is refused when the iteration is not waiting for a manual fix', async (type) => {
+    await toG1();
+    expect(() => run({ type })).toThrow();
+    expect(doc().state).toBe('WAITING_GATE');
+  });
+});

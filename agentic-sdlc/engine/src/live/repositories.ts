@@ -60,10 +60,15 @@ export async function git(args: string[], context: GitContext = {}): Promise<str
   return stdout;
 }
 
+/** Where the bare clone for one iteration and repository lives, whether or not it exists yet. */
+export function repositoryPath(dataDir: string, workspaceId: string, iterationId: string, role: RepositoryRole): string {
+  mkdirSync(join(dataDir, 'repositories'), { recursive: true });
+  return resolveInside(join(dataDir, 'repositories'), `${workspaceId}/${iterationId}/${role}.git`);
+}
+
 /** Returns the bare clone for this iteration and repository, creating it and the iteration branch if needed. */
 export async function ensureRepository(dataDir: string, workspaceId: string, iterationId: string, role: RepositoryRole, config: RepositoryConfig, env: NodeJS.ProcessEnv = {}): Promise<string> {
-  mkdirSync(join(dataDir, 'repositories'), { recursive: true });
-  const gitDir = resolveInside(join(dataDir, 'repositories'), `${workspaceId}/${iterationId}/${role}.git`);
+  const gitDir = repositoryPath(dataDir, workspaceId, iterationId, role);
   if (!existsSync(gitDir)) {
     mkdirSync(dirname(gitDir), { recursive: true });
     // Cloned beside its final place and moved, so an interrupted clone is never mistaken for a repository.
