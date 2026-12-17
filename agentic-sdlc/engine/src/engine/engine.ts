@@ -57,6 +57,8 @@ export interface ArtifactVersion {
 
 export interface Engine {
   readonly gitlab: WorkspaceGitLab;
+  /** Whether this engine can run live iterations. */
+  readonly live: boolean;
   artifacts(iterationId: string): ArtifactVersion[];
   readArtifact(iterationId: string, phase: string, generation: number): string;
   createWorkspace(actor: Actor, input: unknown, meta: { idempotency_key: string }): Workspace;
@@ -670,6 +672,7 @@ export function openEngine(options: EngineOptions): Engine {
 
   const engine: Engine = {
     policy,
+    live: options.liveRunner !== undefined,
     gitlab: workspaceGitLab(db, options.gitlab, {
       assertWorkspace: (id) => {
         if (!sql.getWorkspace.get(id)) throw new EngineError('not_found', `workspace ${id} does not exist`);

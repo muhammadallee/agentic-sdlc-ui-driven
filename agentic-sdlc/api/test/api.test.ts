@@ -287,3 +287,64 @@ describe('M2 routes', () => {
     expect(res.json<{ error: { code: string } }>().error.code).toBe('forbidden');
   });
 });
+
+describe('live mode and manual fixes (M3)', () => {
+  async function exhausted(): Promise<string> {
+    const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();
+    const id = (await post('/api/v1/iterations', { workspace_id: ws.id, title: 'Bookmarks', flow: 'feature', requirements: 'Save bookmarks.', simulation: { verify_failures: 3 } })).json<{ iteration_id: string }>().iteration_id;
+    const owner = { id: 'owner', role: 'owner' as const };
+    const run = (command: Parameters<Engine['execute']>[2]) => engine.execute(owner, id, command, { idempotency_key: randomUUID(), expected_revision: revision(id) });
+    const approve = (gate: 'G1' | 'G2' | 'G3' | 'G4') => run({ type: 'decide_gate', gate_id: gate, decision: { action: 'APPROVE' } });
+    run({ type: 'start' });
+    await engine.runUntilIdle();
+    approve('G1');
+    await engine.runUntilIdle();
+    for (const q of engine.getIteration(id).questions?.items ?? []) run({ type: 'answer', question_id: q.id, answer: q.recommended });
+    await engine.runUntilIdle();
+    approve('G2');
+    await engine.runUntilIdle();
+    run({ type: 'select_architecture', selection: { backend: { organization: 'feature_based', topology: 'modular_monolith', optional_patterns: [] }, frontend: { organization: 'feature_based_spa' } } });
+    await engine.runUntilIdle();
+    approve('G3');
+    await engine.runUntilIdle();
+    approve('G4');
+    await engine.runUntilIdle();
+    expect(engine.getIteration(id).state).toBe('MANUAL_FIX_REQUIRED');
+    return id;
+  }
+  it('reports that live mode is off when the service has no live runner', async () => {
+    expect((await get('/api/v1/capabilities')).json()).toEqual({ live: false });
+  });
+  it('reports that live mode is on when it has one', async () => {
+    await app.close();
+    engine.close();
+    engine = openEngine({ dataDir, liveRunner: { run: () => Promise.reject(new Error('unused')) } });
+    app = buildServer({ engine, auth, port: () => PORT });
+    expect((await get('/api/v1/capabilities')).json()).toEqual({ live: true });
+  });
+  it('refuses a live iteration when live mode is off', async () => {
+    const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();
+    const res = await post('/api/v1/iterations', { workspace_id: ws.id, title: 'x', flow: 'feature', requirements: 'y', mode: 'live' });
+    expect(res.statusCode).toBe(422);
+  });
+  it('a pushed fix is captured and verification runs again', async () => {
+    const id = await exhausted();
+    const res = await post(`/api/v1/iterations/${id}/manual-fix/capture`, { expected_revision: revision(id) });
+    expect(res.statusCode).toBe(202);
+    expect(engine.getIteration(id).state).toBe('VERIFYING');
+  });
+  it('the owner can grant one more pass', async () => {
+    const id = await exhausted();
+    const res = await post(`/api/v1/iterations/${id}/manual-fix/authorize`, { expected_revision: revision(id) });
+    expect(res.statusCode).toBe(202);
+    expect(engine.getIteration(id)).toMatchObject({ state: 'RUNNING', passes: { max: 4 } });
+  });
+  it('a viewer can do neither', async () => {
+    const id = await exhausted();
+    ({ cookie, csrf } = await signIn('viewer'));
+    for (const action of ['capture', 'authorize']) {
+      const res = await post(`/api/v1/iterations/${id}/manual-fix/${action}`, { expected_revision: revision(id) });
+      expect(res.statusCode).toBe(403);
+    }
+  });
+});

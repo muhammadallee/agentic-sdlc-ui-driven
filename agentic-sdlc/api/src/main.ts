@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /** Starts Mission Control: engine, scheduler, API and the built UI, on loopback only. */
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { EngineError, openEngine, type Engine } from '@agentic-sdlc/engine';
+import { assertSpecKitVersion, claudeAgent, createLiveService, EngineError, initSpecKit, openEngine, type Engine, type LiveService } from '@agentic-sdlc/engine';
 import { createAuth } from './auth.ts';
 import { gitlabTokens } from './credentials.ts';
 import { buildServer } from './server.ts';
@@ -19,6 +20,11 @@ const { values } = parseArgs({
     role: { type: 'string', default: 'owner' },
     'phase-delay': { type: 'string', default: '1200' },
     'no-open': { type: 'boolean', default: false },
+    // Live iterations call Claude and cost money, so they are off unless asked for.
+    live: { type: 'boolean', default: false },
+    'live-model': { type: 'string', default: 'sonnet' },
+    'live-budget': { type: 'string', default: '2' },
+    'live-timeout-minutes': { type: 'string', default: '30' },
   },
 });
 
@@ -35,9 +41,35 @@ if (!existsSync(join(uiDir, 'index.html'))) {
 }
 
 const dataDir = resolve(values['data-dir']);
+const gitlab = gitlabTokens();
+
+let live: LiveService | null = null;
+if (values.live) {
+  const budgetUsd = Number(values['live-budget']);
+  const minutes = Number(values['live-timeout-minutes']);
+  if (!(budgetUsd > 0) || !(minutes > 0)) {
+    console.error('--live-budget and --live-timeout-minutes must be positive numbers');
+    process.exit(2);
+  }
+  const specify = join(root, 'runtime', 'tools', 'spec-kit-1.5.1', process.platform === 'win32' ? 'Scripts/specify.exe' : 'bin/specify');
+  try {
+    await assertSpecKitVersion(async () => (await promisify(execFile)(specify, ['--version'], { env: { ...process.env, PYTHONIOENCODING: 'utf-8' } })).stdout);
+  } catch (e) {
+    console.error(`Live mode needs the pinned Spec Kit at ${specify}\n${e instanceof Error ? e.message : String(e)}`);
+    process.exit(20);
+  }
+  live = createLiveService({
+    dataDir, guidelinesDir: join(root, 'guidelines'),
+    agent: claudeAgent({ model: values['live-model'], budgetUsd, timeoutMs: minutes * 60_000 }),
+    specKitInit: initSpecKit(specify),
+    tokenFor: (origin) => gitlab.tokenFor(origin),
+  });
+}
+
 let engine: Engine;
 try {
-  engine = openEngine({ dataDir, phaseDelayMs: Number(values['phase-delay']), gitlab: gitlabTokens() });
+  engine = openEngine({ dataDir, phaseDelayMs: Number(values['phase-delay']), gitlab, ...(live ? { liveRunner: live.runner } : {}) });
+  live?.attach(engine);
 } catch (e) {
   if (e instanceof EngineError && e.code === 'locked') {
     console.error(`Mission Control is already running for ${dataDir}. Stop that instance first.`);

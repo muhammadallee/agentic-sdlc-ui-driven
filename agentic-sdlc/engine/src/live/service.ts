@@ -5,7 +5,6 @@
  * a file a person writes. Nothing an agent produces is read as configuration.
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { z } from 'zod';
 import type { Engine } from '../engine/engine.ts';
 import { PhaseBlockedError, type PhaseRunner } from '../engine/phase-runner.ts';

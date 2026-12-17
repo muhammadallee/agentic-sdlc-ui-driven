@@ -119,6 +119,7 @@ export function buildServer(options: ServerOptions) {
   });
 
   app.get('/api/v1/policy', () => engine.policy);
+  app.get('/api/v1/capabilities', () => ({ live: engine.live }));
 
   app.get('/api/v1/workspaces', () =>
     engine.listWorkspaces().map(({ id, name, created_at }) => ({ id, name, created_at })));
@@ -160,6 +161,8 @@ export function buildServer(options: ServerOptions) {
   });
   command('clarifications/:questionId/answer', (rest, p) => ({ ...rest, type: 'answer', question_id: p.questionId }));
   command('clarifications/:questionId/defer', (rest, p) => ({ ...rest, type: 'defer', question_id: p.questionId }));
+  command('manual-fix/capture', () => ({ type: 'capture_fix' }));
+  command('manual-fix/authorize', () => ({ type: 'authorize_new_run' }));
   command('architecture/selection', (selection) => ({ type: 'select_architecture', selection }));
   command('gates/:gateId/decision', (decision, p) => ({ type: 'decide_gate', gate_id: p.gateId, decision }));
 
