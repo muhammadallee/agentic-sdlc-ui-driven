@@ -157,3 +157,73 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: CLI first for faster engine testing (explicitly ruled out by the plan).
 - Impact: Every capability is reachable from the UI the day it exists.
 - Revisit when: Not expected to change.
+
+## AUTO-ADR-016: TypeScript 6 instead of the prototype's TypeScript 7
+- Status: Accepted (auto-default), settles the TypeScript half of AUTO-ADR-014
+- Date: 2026-12-17 · Milestone: M0
+- Question: The UI prototype uses TypeScript 7. Can we?
+- Context: We tried it. typescript-eslint 8.76.0 requires TypeScript below 6.1, so npm refuses to install the two together. Linting is mandatory (plan §5.5). 6.0.3 installed, typechecked and linted.
+- Decision: Pin TypeScript 6.0.3.
+- Alternatives considered: TS 7 with `--legacy-peer-deps` (an unsupported combination under our main quality gate); TS 7 without linting (breaks §5.5).
+- Impact: Nothing visible. The ported UI code compiles under 6.0.3 instead of 7.
+- Revisit when: typescript-eslint supports TypeScript 7.
+
+## AUTO-ADR-017: SQLite library
+- Status: Accepted (auto-default), settles the SQLite half of AUTO-ADR-014
+- Date: 2026-12-17 · Milestone: M0
+- Question: Built-in `node:sqlite` or `better-sqlite3` for the journal?
+- Context: Both worked on Windows. The built-in one is experimental on Node 22. better-sqlite3 installed from a prebuilt binary in about 8 seconds.
+- Decision: better-sqlite3 13.2.0, behind an interface so it can be swapped.
+- Alternatives considered: `node:sqlite` (experimental API underneath the component that must be most reliable).
+- Impact: One native dependency.
+- Revisit when: `node:sqlite` is stable on the Node version we pin.
+
+## AUTO-ADR-018: How agent file access is restricted
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M0
+- Question: Spec Kit needs the agent to write files. Which permission flags let it do that without giving it the rest of the disk?
+- Context: We tested three. A plain `--allowedTools Write` let the agent write a file outside its workspace and read another one there, with no warning. `--restricted` blocked both but also blocked the write it was supposed to make. Path-scoped rules allowed the inside write and denied both outside attempts.
+- Decision: Every agent run uses `--permission-mode dontAsk` with `Read(./**)` and, only where writing is needed, `Edit(./**)`. No bare file-tool allow rules anywhere.
+- Alternatives considered: Bare allow rules (unsafe, demonstrated); `--restricted` alone (does not do the job); trusting the prompt to keep the agent in place (not a control).
+- Impact: This is a security boundary for M3 onwards. It gets a regression test, and the probe is re-run on every Claude Code upgrade.
+- Revisit when: Claude Code is upgraded, or we add an OS-level sandbox.
+
+## AUTO-ADR-019: Claude Code CLI or Agent SDK
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M0
+- Question: Should the engine call Claude through the CLI or the SDK?
+- Context: Both passed the spike. Killing the CLI took about half a second; aborting the SDK took about seven. The SDK adds a dependency that wraps the same binary.
+- Decision: CLI, behind an adapter interface.
+- Alternatives considered: Agent SDK (kept as the fallback; its `maxTurns` option is its main advantage).
+- Impact: Runs are bounded by dollars and wall-clock time, not by turn count.
+- Revisit when: We need a hard turn limit, or the CLI's stream format changes.
+
+## AUTO-ADR-020: Docker was not working on this machine
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M0
+- Question: Docker Desktop's processes were running (since 24 November) but its engine did not answer, and the WSL Ubuntu disk is missing. Do we restart Docker Desktop to unblock the Oracle and Linux checks?
+- Context: Restarting would kill a program the owner had running, and might take other containers or work with it. The two checks can run later unchanged.
+- Decision: Do not touch it. Build both checks so each is a single command, mark them BLOCKED, and report the unblock step.
+- Alternatives considered: Force-restarting Docker Desktop (not ours to stop); installing Oracle natively (heavy, system-wide, hard to undo); testing on H2 instead (forbidden).
+- Impact: "Runs against real Oracle" and "runs on Linux" are unproven at the M0 review.
+- Revisit when: Docker is working.
+
+## AUTO-ADR-021: What a blocked release does when it is unblocked
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M0
+- Question: The plan names a BLOCKED release state but not where a release goes after the blocker is fixed. Back to where it was?
+- Context: Plan §7.3 requires fresh evidence after any fix or new commit. Returning straight to READY_TO_TAG would let old pipeline results authorise a tag.
+- Decision: An unblocked release returns to AUTHORIZED and walks merges, docs and pipelines again. Each step is idempotent, so finished work is only re-checked.
+- Alternatives considered: Return to the previous state (can skip re-verification); require a brand new release (loses the authorisation and audit trail for no gain).
+- Impact: Unblocking can take a little longer. It cannot produce a tag on stale evidence.
+- Revisit when: M4 builds release coordination.
+
+## AUTO-ADR-022: Where the tracked copy of UI.zip lives
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M0
+- Question: UI.zip was supplied in the project root, but the design source belongs with the UI. Move it?
+- Context: DESIGN.md references the package by hash.
+- Decision: Commit a byte-identical copy at `agentic-sdlc/ui/design-source/UI.zip`. Leave the original where it was and git-ignore it.
+- Alternatives considered: Moving the original (rearranges a file the owner placed).
+- Impact: One tracked copy. You can delete the root one whenever you like.
+- Revisit when: Never.
