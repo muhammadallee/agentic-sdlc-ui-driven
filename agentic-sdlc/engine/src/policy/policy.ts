@@ -26,6 +26,7 @@ const PolicyFile = z.strictObject({
     max_job_attempts: z.int().min(1).max(10),
   }),
   gates: z.strictObject({
+    G0: mandatoryGate,
     G1: skippableGate,
     G2: skippableGate,
     G3: mandatoryGate,

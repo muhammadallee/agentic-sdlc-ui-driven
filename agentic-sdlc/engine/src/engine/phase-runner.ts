@@ -46,6 +46,8 @@ const Assessed = z.strictObject({ affected: z.boolean(), rationale: text });
 export const ImpactSchema = z.strictObject({ specification: Assessed, architecture: Assessed });
 
 export const PhaseOutputSchema = z.strictObject({
+  /** Discovery of a brownfield iteration: the facts the engine itself acts on. */
+  baseline: z.strictObject({ database: z.enum(['oracle', 'none', 'other', 'unknown']) }).optional(),
   /** Requirements of a defect fix: which later stages the defect touches. */
   impact: ImpactSchema.optional(),
   /** The document a person will read and approve. Kept exactly as produced, so it is not trimmed. */
@@ -69,7 +71,8 @@ export class PhaseBlockedError extends Error {
 }
 
 /** What each phase must return in addition to its document. */
-const REQUIRED: Partial<Record<PhaseName, 'questions' | 'recommendation' | 'verification'>> = {
+const REQUIRED: Partial<Record<PhaseName, 'questions' | 'recommendation' | 'verification' | 'baseline'>> = {
+  discovery: 'baseline',
   specify: 'questions',
   architecture_assess: 'recommendation',
   verification: 'verification',

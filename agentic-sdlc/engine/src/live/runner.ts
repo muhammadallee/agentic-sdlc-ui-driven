@@ -60,7 +60,7 @@ export interface LiveRunnerOptions {
   /** Prepares a directory for Spec Kit (`specify init`). */
   specKitInit: (dir: string) => Promise<void>;
   /** Runners for the phases that work on source code and GitLab. */
-  code?: Partial<Record<'implementation' | 'verification' | 'merge', PhaseRunner>>;
+  code?: Partial<Record<'discovery' | 'implementation' | 'verification' | 'merge', PhaseRunner>>;
 }
 
 const text = z.string().trim().min(1);
@@ -147,6 +147,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         preamble(options.guidelinesDir, ctx),
         'Turn the intake below into a requirements document in Markdown: numbered requirements (REQ-001, ...), each with measurable acceptance criteria, then the gaps and assumptions. Do not invent scope.',
         data('intake', ctx.doc.requirements),
+        ...(ctx.inputs.discovery ? ['This is an existing system. A person approved the baseline below; write requirements for the change only, and keep what the baseline shows as it is.', inputs(ctx, 'discovery')] : []),
       ];
       const { defect } = ctx.doc;
       if (!defect) {
@@ -190,7 +191,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       const assessment = await ask(ctx, Assessment, [
         preamble(options.guidelinesDir, ctx),
         'Recommend a backend organisation, a deployment topology, optional patterns and a frontend organisation for this specification. Recommend the simplest option that satisfies the real requirements and tie each rationale to requirement ids. Persistence is Oracle Database and is not up for choice. A person makes the final selection.',
-        inputs(ctx, 'requirements', 'clarify_apply'),
+        inputs(ctx, 'discovery', 'requirements', 'clarify_apply'),
       ].join('\n\n'));
       const catalogue = simulatedRecommendation(ctx.doc.requirements);
       const recommendation: Recommendation = {
@@ -286,7 +287,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
     run(ctx) {
       const phase = phases[ctx.phase];
       if (phase) return phase(ctx);
-      const delegate = options.code?.[ctx.phase as 'implementation' | 'verification' | 'merge'];
+      const delegate = options.code?.[ctx.phase as 'discovery' | 'implementation' | 'verification' | 'merge'];
       if (delegate) return delegate.run(ctx);
       return Promise.reject(new PhaseBlockedError(`${ctx.phase} is not configured for live iterations on this service.`));
     },

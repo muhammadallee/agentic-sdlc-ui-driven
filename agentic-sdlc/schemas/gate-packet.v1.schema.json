@@ -9,6 +9,7 @@
     "gate_id": {
       "type": "string",
       "enum": [
+        "G0",
         "G1",
         "G2",
         "G3",

@@ -27,7 +27,7 @@ import { iterationTransitions, phaseTransitions } from '../state/transitions.ts'
 import { EngineError } from './errors.ts';
 import { parsePhaseOutput, PhaseBlockedError, type AgentRuns, type PhaseRunner } from './phase-runner.ts';
 import {
-  Command, CreateIterationInput, CreateWorkspaceInput, GATE_AFTER, PHASES,
+  ALL_PHASES, Command, CreateIterationInput, CreateWorkspaceInput, GATE_AFTER, phasesOf,
   type Accepted, type Actor, type EngineEvent, type GateId, type Impact, type IterationDoc, type PhaseName,
   type PhaseRecord, type Question, type Workspace,
 } from './types.ts';
@@ -133,6 +133,7 @@ const defaultGuidelinesDir = fileURLToPath(new URL('../../../guidelines', import
 
 /** The phases whose work each gate approves. */
 const GATE_COVERS: Record<GateId, readonly PhaseName[]> = {
+  G0: ['discovery'],
   G1: ['requirements'],
   G2: ['specify', 'clarify_apply'],
   G3: ['architecture_assess', 'architecture_design'],
@@ -342,7 +343,7 @@ export function openEngine(options: EngineOptions): Engine {
     }
     if (doc.state === 'FIX_REQUESTED') return { kind: 'fix_dispatch' };
     if (doc.state !== 'RUNNING' && doc.state !== 'VERIFYING') return { kind: 'idle' };
-    for (const phase of PHASES) {
+    for (const phase of phasesOf(doc.flow)) {
       const record = doc.phases[phase];
       if (record.status === 'SUCCEEDED' || record.status === 'SKIPPED') {
         if (phase === 'specify' && !doc.questions?.items.every((q) => q.answer)) return { kind: 'ask', waitingFor: 'questions' };
@@ -381,8 +382,9 @@ export function openEngine(options: EngineOptions): Engine {
 
   /** Marks `target` and everything after it as needing to run again, and withdraws the approvals that covered them. */
   function invalidateFrom(doc: IterationDoc, target: PhaseName): void {
-    const from = PHASES.indexOf(target);
-    for (const phase of PHASES.slice(from)) {
+    const order = phasesOf(doc.flow);
+    const from = order.indexOf(target);
+    for (const phase of order.slice(from)) {
       const record = doc.phases[phase];
       if (record.status === 'SUCCEEDED' || record.status === 'SKIPPED') movePhase(doc, phase, 'invalidate', ['upstream_changed']);
       if (record.status !== 'PENDING') record.generation += 1;
@@ -392,12 +394,13 @@ export function openEngine(options: EngineOptions): Engine {
       const gate = GATE_AFTER[phase];
       if (gate) Reflect.deleteProperty(doc.gates, gate);
     }
-    if (from <= PHASES.indexOf('specify')) doc.questions = null;
-    if (from <= PHASES.indexOf('architecture_assess')) {
+    if (from <= order.indexOf('specify')) doc.questions = null;
+    if (from <= order.indexOf('architecture_assess')) {
       doc.architecture = null;
       doc.inherited_architecture = null;
     }
-    if (from <= PHASES.indexOf('requirements')) doc.impact = null;
+    if (from <= order.indexOf('requirements')) doc.impact = null;
+    if (target === 'discovery') doc.baseline = null;
     doc.passes.current_counted = false;
   }
 
@@ -589,6 +592,7 @@ export function openEngine(options: EngineOptions): Engine {
         if (phase === 'verification') doc.findings = null;
         if (phase === 'specify' && outcome.output?.questions) doc.questions = { items: outcome.output.questions.map((q) => ({ ...q, answer: null })) };
         if (phase === 'architecture_assess' && outcome.output?.recommendation) doc.architecture = { recommendation: outcome.output.recommendation, selection: null };
+        if (phase === 'discovery') doc.baseline = outcome.output?.baseline ?? { database: 'unknown' };
         if (phase === 'requirements' && doc.flow === 'defect_fix') doc.impact = outcome.output?.impact ?? (doc.mode === 'live' ? null : simulatedImpact());
         doc.artifacts[phase] = { path: outcome.path, sha256: outcome.sha256 };
         movePhase(doc, phase, 'succeed', ['outputs_validated'], { attempt, side_effect: outcome.side_effect });
@@ -605,7 +609,7 @@ export function openEngine(options: EngineOptions): Engine {
       for (const row of sql.listIterations.all()) {
         const doc = JSON.parse(row.doc) as IterationDoc;
         let changed = false;
-        for (const phase of PHASES) {
+        for (const phase of phasesOf(doc.flow)) {
           const record = doc.phases[phase];
           if (record.status !== 'RUNNING') continue;
           record.error_class = 'interrupted';
@@ -630,7 +634,7 @@ export function openEngine(options: EngineOptions): Engine {
         move(doc, 'unblock', actor, ['blocker_resolved', 'previous_state_recorded']);
         doc.blocker = null;
         // A person looked at it and chose to continue: failed phases get a fresh set of attempts.
-        for (const phase of PHASES) {
+        for (const phase of phasesOf(doc.flow)) {
           const record = doc.phases[phase];
           if (record.status === 'FAILED' && record.error_class !== 'verification_failed') {
             record.generation += 1;
@@ -755,6 +759,7 @@ export function openEngine(options: EngineOptions): Engine {
 
     switch (decision.action) {
       case 'APPROVE':
+        if (gateId === 'G0' && doc.baseline?.database === 'other' && !decision.comment?.trim()) throw new EngineError('policy', 'This application does not use Oracle. To approve the baseline, name the approved Oracle migration or compatibility plan in the comment.');
         if (decision.omit?.length) omitStages(doc, gateId, [...new Set(decision.omit)], record);
         move(doc, 'gate_approve', actor, verified, { gate_id: gateId });
         doc.gates[gateId] = { status: 'APPROVED', ...record, comment: decision.comment?.trim() || null, ...(open?.guideline_hashes ? { guideline_hashes: open.guideline_hashes } : {}) };
@@ -766,7 +771,7 @@ export function openEngine(options: EngineOptions): Engine {
         break;
       case 'FIX': {
         if (!rules.fix_targets.includes(decision.target_phase)) throw new EngineError('invalid', `${decision.target_phase} is not a valid Fix target for ${gateId}; choose one of ${rules.fix_targets.join(', ')}`);
-        const rerunsImplementation = PHASES.indexOf(decision.target_phase as PhaseName) <= PHASES.indexOf('implementation');
+        const rerunsImplementation = ALL_PHASES.indexOf(decision.target_phase as PhaseName) <= ALL_PHASES.indexOf('implementation');
         if (rerunsImplementation && doc.passes.used >= doc.passes.max) throw new EngineError('policy', `All ${doc.passes.max} implementation passes have been used, and this Fix would need another. Approve what is here or cancel the iteration.`);
         move(doc, 'gate_fix', actor, [...verified, 'comment_present', 'target_phase_valid'], { gate_id: gateId, target_phase: decision.target_phase, comment: decision.comment });
         doc.fix = { gate: gateId, target_phase: decision.target_phase as PhaseName, comment: decision.comment };
@@ -886,12 +891,12 @@ export function openEngine(options: EngineOptions): Engine {
       const versions: ArtifactVersion[] = [];
       for (const name of readdirSync(dir)) {
         const match = /^([a-z_]+)\.g(\d+)\.md$/.exec(name);
-        const phase = PHASES.find((p) => p === match?.[1]);
+        const phase = ALL_PHASES.find((p) => p === match?.[1]);
         if (!match || !phase) continue;
         const path = `artifacts/${doc.id}/${name}`;
         versions.push({ phase, generation: Number(match[2]), path, current: doc.artifacts[phase]?.path === path });
       }
-      return versions.sort((a, b) => PHASES.indexOf(a.phase) - PHASES.indexOf(b.phase) || a.generation - b.generation);
+      return versions.sort((a, b) => ALL_PHASES.indexOf(a.phase) - ALL_PHASES.indexOf(b.phase) || a.generation - b.generation);
     },
     readArtifact(iterationId, phase, generation) {
       // Only paths that the listing produced can be read, so the arguments never become a path.
@@ -926,7 +931,7 @@ export function openEngine(options: EngineOptions): Engine {
           ...input,
           ...(defect ? { defect } : {}),
           state: 'DRAFT', previous_state: null, revision: 0, waiting_for: null,
-          phases: Object.fromEntries(PHASES.map((p) => [p, freshPhase()])) as IterationDoc['phases'],
+          phases: Object.fromEntries(phasesOf(parsed.data.flow).map((p) => [p, freshPhase()])) as IterationDoc['phases'],
           passes: { used: 0, max: policy.limits.max_implementation_passes, current_counted: false },
           gate: null, gates: {}, questions: null, architecture: null, artifacts: {}, fix: null, blocker: null,
           policy_hash: policy.hash, created_at: at, updated_at: at,

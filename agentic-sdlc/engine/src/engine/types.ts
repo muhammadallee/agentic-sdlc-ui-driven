@@ -12,11 +12,17 @@ export const PHASES = [
   'requirements', 'specify', 'clarify_apply', 'architecture_assess', 'architecture_design',
   'planning', 'implementation', 'verification', 'merge',
 ] as const;
-export type PhaseName = (typeof PHASES)[number];
+/** Every phase there is. Only a brownfield iteration has `discovery`. */
+export const ALL_PHASES = ['discovery', ...PHASES] as const;
+export type PhaseName = (typeof ALL_PHASES)[number];
+export function phasesOf(flow: IterationDoc['flow']): readonly PhaseName[] {
+  return flow === 'brownfield' ? ALL_PHASES : PHASES;
+}
 
-export type GateId = 'G1' | 'G2' | 'G3' | 'G4' | 'G5';
+/** G0 is the baseline approval of a brownfield iteration. */
+export type GateId = 'G0' | 'G1' | 'G2' | 'G3' | 'G4' | 'G5';
 export const GATE_AFTER: Partial<Record<PhaseName, GateId>> = {
-  requirements: 'G1', clarify_apply: 'G2', architecture_design: 'G3', planning: 'G4', verification: 'G5',
+  discovery: 'G0', requirements: 'G1', clarify_apply: 'G2', architecture_design: 'G3', planning: 'G4', verification: 'G5',
 };
 
 export interface PhaseRecord {
@@ -84,6 +90,8 @@ export interface IterationDoc {
   /** Present on defect fixes. */
   defect?: DefectReport;
   impact?: Impact | null;
+  /** Present on brownfield iterations once discovery has run. */
+  baseline?: { database: 'oracle' | 'none' | 'other' | 'unknown' } | null;
   /** The approved architecture a defect fix keeps, when its own architecture stage was left out. */
   inherited_architecture?: { iteration_id: string; backend: Selection['backend']; frontend: Selection['frontend'] } | null;
   state: IterationState;
@@ -153,7 +161,7 @@ export const Command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('answer'), question_id: text, answer: text }),
   z.strictObject({ type: z.literal('defer'), question_id: text, reason: text }),
   z.strictObject({ type: z.literal('select_architecture'), selection: z.unknown() }),
-  z.strictObject({ type: z.literal('decide_gate'), gate_id: z.enum(['G1', 'G2', 'G3', 'G4', 'G5']), decision: GateDecision }),
+  z.strictObject({ type: z.literal('decide_gate'), gate_id: z.enum(['G0', 'G1', 'G2', 'G3', 'G4', 'G5']), decision: GateDecision }),
 ]);
 export type Command = z.input<typeof Command>;
 

@@ -5,6 +5,11 @@ limits:
   max_implementation_passes: 3
   max_job_attempts: 3
 gates:
+  G0:
+    title: Existing system baseline
+    skippable: false
+    skip_forbidden_reason: Nothing is planned in an existing system before a person has approved the baseline.
+    fix_targets: [discovery]
   G1:
     title: Requirements
     skippable: true

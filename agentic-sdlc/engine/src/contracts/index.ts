@@ -78,7 +78,7 @@ export const IterationStateDoc = z
 
 // --- Gates (1.5) -------------------------------------------------------------
 
-export const GateId = z.enum(['G1', 'G2', 'G3', 'G4', 'G5']);
+export const GateId = z.enum(['G0', 'G1', 'G2', 'G3', 'G4', 'G5']);
 
 export const GatePacket = z
   .strictObject({

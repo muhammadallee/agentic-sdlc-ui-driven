@@ -22,6 +22,7 @@ export interface Guideline {
 }
 
 const PHASE_STAGES: Record<PhaseName, readonly Stage[]> = {
+  discovery: ['brownfield'],
   requirements: ['requirements'],
   specify: ['spec'],
   clarify_apply: ['clarify'],
@@ -36,7 +37,7 @@ const PHASE_STAGES: Record<PhaseName, readonly Stage[]> = {
 
 export function stagesFor(phase: PhaseName, flow: IterationDoc['flow']): Stage[] {
   const stages = [...PHASE_STAGES[phase]];
-  if (flow === 'brownfield' && stages.length > 0) stages.push('brownfield');
+  if (flow === 'brownfield' && stages.length > 0 && !stages.includes('brownfield')) stages.push('brownfield');
   return stages;
 }
 

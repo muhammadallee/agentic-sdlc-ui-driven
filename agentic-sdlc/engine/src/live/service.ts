@@ -12,6 +12,7 @@ import { createGitLabClient } from '../gitlab/client.ts';
 import { portability, type Portability } from '../portable/handoff.ts';
 import { withWriterLease } from '../portable/lease.ts';
 import { resolveInside } from '../platform/paths.ts';
+import { discoveryRunner } from './discovery.ts';
 import { implementationRunner } from './implementation.ts';
 import { mergeRunner, type MergeTarget } from './merge.ts';
 import type { RepositoryRole, WorkspaceLiveConfig } from './repositories.ts';
@@ -104,6 +105,7 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
   const runner = createLiveRunner({
     dataDir, guidelinesDir, agent, specKitInit,
     code: {
+      discovery: discoveryRunner({ dataDir, guidelinesDir, agent, configFor }),
       implementation: leased(implementationRunner({ dataDir, guidelinesDir, agent, configFor })),
       verification: verificationRunner({
         dataDir, guidelinesDir, agent, specKitInit, configFor,
