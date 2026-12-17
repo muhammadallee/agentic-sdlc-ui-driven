@@ -42,7 +42,7 @@ export const iterationTransitions: readonly Transition<IterationState>[] = [
 
   t('ask_clarification', ['RUNNING'], 'WAITING_CLARIFICATION', ENGINE, 'clarification.requested'),
   t('clarifications_answered', ['WAITING_CLARIFICATION'], 'RUNNING', ['owner', 'approver', 'operator'], 'clarification.completed', ['no_open_questions'], ['schedule_next_phase']),
-  t('defer_clarification', ['WAITING_CLARIFICATION'], 'BLOCKED', ['owner', 'approver', 'operator'], 'clarification.deferred', [], ['record_blocker']),
+  t('defer_clarification', ['WAITING_CLARIFICATION'], 'BLOCKED', ['owner', 'approver', 'operator'], 'clarification.deferred', [], ['record_previous_state', 'record_blocker']),
 
   t('open_gate', ['RUNNING', 'VERIFYING'], 'WAITING_GATE', ENGINE, 'gate.opened', [], ['snapshot_gate_inputs']),
   t('gate_approve', ['WAITING_GATE'], 'RUNNING', DECIDERS, 'gate.approved', ['gate_revision_matches', 'gate_inputs_unchanged'], ['schedule_next_phase']),

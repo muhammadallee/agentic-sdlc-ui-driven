@@ -2,7 +2,7 @@
  * Path containment for anything that reads or writes on behalf of an agent or a manifest.
  * Input paths are portable (repo-relative, forward slashes); output is a native absolute path.
  */
-import { existsSync, realpathSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 function isWithin(root: string, candidate: string): boolean {
@@ -11,22 +11,36 @@ function isWithin(root: string, candidate: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
+/** True if something is at this path, including a link whose target is gone. */
+function entryExists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Resolves links and junctions in the longest existing prefix, then re-attaches the rest. */
 function realPathAllowingMissing(path: string): string {
   const missing: string[] = [];
   let current = path;
-  while (!existsSync(current)) {
+  while (!entryExists(current)) {
     const parent = dirname(current);
     if (parent === current) return path;
     missing.unshift(basename(current));
     current = parent;
   }
-  return join(realpathSync.native(current), ...missing);
+  try {
+    return join(realpathSync.native(current), ...missing);
+  } catch {
+    throw new Error(`path goes through a link that cannot be resolved: ${JSON.stringify(path)}`);
+  }
 }
 
 export function resolveInside(root: string, portable: string): string {
   const segments = portable.split('/');
-  if (portable === '' || /[\\\0]/.test(portable) || /^(\/|[A-Za-z]:)/.test(portable) || segments.includes('..')) {
+  if (portable === '' || /[\\\0:]/.test(portable) || portable.startsWith('/') || segments.includes('..')) {
     throw new Error(`not a portable path inside the root: ${JSON.stringify(portable)}`);
   }
   const realRoot = realpathSync.native(root);

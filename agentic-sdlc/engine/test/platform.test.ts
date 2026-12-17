@@ -23,7 +23,7 @@ describe('resolveInside', () => {
   it('resolves a file that does not exist yet', () => {
     expect(resolveInside(root, 'src/new/deep/file.ts').endsWith(join('src', 'new', 'deep', 'file.ts'))).toBe(true);
   });
-  it.each(['../outside/x', 'src/../../outside/x', '..', '/etc/passwd', 'C:/Windows/win.ini', 'C:win.ini', '\\\\server\\share\\x', 'src\\..\\..\\x', 'src/a\0b', ''])(
+  it.each(['../outside/x', 'src/../../outside/x', '..', '/etc/passwd', 'C:/Windows/win.ini', 'C:win.ini', '\\\\server\\share\\x', 'src\\..\\..\\x', 'src/a\0b', '', 'src/a.txt:hidden', 'src/a.txt::$DATA'])(
     'rejects %j', (p) => {
       expect(() => resolveInside(root, p)).toThrow(/outside|portable/);
     },
@@ -31,6 +31,13 @@ describe('resolveInside', () => {
   it('rejects a path that escapes through a link to a directory outside the root', () => {
     symlinkSync(join(tmp, 'outside'), join(root, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
     expect(() => resolveInside(root, 'escape/secret.txt')).toThrow(/outside/);
+  });
+  it('rejects a dangling link, which would otherwise look like a file that does not exist yet', () => {
+    mkdirSync(join(tmp, 'gone'));
+    symlinkSync(join(tmp, 'gone'), join(root, 'dangling'), process.platform === 'win32' ? 'junction' : 'dir');
+    rmSync(join(tmp, 'gone'), { recursive: true });
+    expect(() => resolveInside(root, 'dangling/x')).toThrow(/outside|link/);
+    expect(() => resolveInside(root, 'dangling')).toThrow(/outside|link/);
   });
   it('allows a link that stays inside the root', () => {
     symlinkSync(join(root, 'src'), join(root, 'alias'), process.platform === 'win32' ? 'junction' : 'dir');

@@ -49,10 +49,20 @@ describe('iteration', () => {
     bad.repositories.frontend = { ...repo, branch: 'main' };
     expect(c.Iteration.safeParse(bad).success).toBe(false);
   });
-  it('rejects a remote with embedded credentials', () => {
+  it.each([
+    'https://oauth2:glpat-abc123@gitlab.example.com/org/x.git',
+    'https://glpat-abc123@gitlab.example.com/org/x.git',
+    'HTTP://token@gitlab.example.com/org/x.git',
+    'ssh://git:secret@gitlab.example.com/org/x.git',
+  ])('rejects a remote with embedded credentials: %s', (remote) => {
     const bad = structuredClone(iteration);
-    bad.repositories.frontend = { ...repo, remote: 'https://oauth2:glpat-abc123@gitlab.example.com/org/x.git' };
+    bad.repositories.frontend = { ...repo, remote };
     expect(c.Iteration.safeParse(bad).success).toBe(false);
+  });
+  it.each(['https://gitlab.example.com/org/x.git', 'ssh://git@gitlab.example.com/org/x.git', 'git@gitlab.example.com:org/x.git'])('accepts the credential-free remote %s', (remote) => {
+    const ok = structuredClone(iteration);
+    ok.repositories.frontend = { ...repo, remote };
+    expect(c.Iteration.safeParse(ok).success).toBe(true);
   });
 });
 
@@ -205,8 +215,15 @@ describe('release manifest', () => {
   it('rejects a tag that does not match the release version', () => {
     expect(c.ReleaseManifest.safeParse(withComponents({ frontend: { ...changed, tag: 'v9.9.9.9' } })).success).toBe(false);
   });
-  it('rejects a changed component with no required pipeline evidence', () => {
+  it('rejects a changed component with no required pipeline evidence once ready to tag', () => {
     expect(c.ReleaseManifest.safeParse(withComponents({ frontend: { ...changed, required_pipeline_ids: [] } })).success).toBe(false);
+  });
+  it('accepts a draft whose pipelines do not exist yet', () => {
+    const draft = { ...withComponents({ frontend: { ...changed, required_pipeline_ids: [] } }), state: 'DRAFT', all_required_pipelines_succeeded: false };
+    expect(c.ReleaseManifest.safeParse(draft).success).toBe(true);
+  });
+  it('rejects a release in which nothing changed (AC-34)', () => {
+    expect(c.ReleaseManifest.safeParse(withComponents({ frontend: unchanged, orchestration: unchanged })).success).toBe(false);
   });
   it.each(['1.0.0', '1.0.0.0.0', 'v1.0.0.0', '1.0.-1.0', '1.0.a.0'])('rejects version %s', (version) => {
     expect(c.ReleaseVersion.safeParse(version).success).toBe(false);

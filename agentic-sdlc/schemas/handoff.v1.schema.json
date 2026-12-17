@@ -48,7 +48,14 @@
           "remote": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^(?![a-z+]+:\\/\\/[^/@]*:[^/@]*@).+$"
+            "allOf": [
+              {
+                "pattern": "^(?!https?:\\/\\/[^/]*@).+$"
+              },
+              {
+                "pattern": "^(?![a-z+]+:\\/\\/[^/@]*:[^/@]*@).+$"
+              }
+            ]
           },
           "branch": {
             "type": "string",

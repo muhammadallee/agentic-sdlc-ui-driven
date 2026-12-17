@@ -58,7 +58,14 @@
             "remote": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^(?![a-z+]+:\\/\\/[^/@]*:[^/@]*@).+$"
+              "allOf": [
+                {
+                  "pattern": "^(?!https?:\\/\\/[^/]*@).+$"
+                },
+                {
+                  "pattern": "^(?![a-z+]+:\\/\\/[^/@]*:[^/@]*@).+$"
+                }
+              ]
             },
             "base_branch": {
               "type": "string",
@@ -92,7 +99,14 @@
             "remote": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^(?![a-z+]+:\\/\\/[^/@]*:[^/@]*@).+$"
+              "allOf": [
+                {
+                  "pattern": "^(?!https?:\\/\\/[^/]*@).+$"
+                },
+                {
+                  "pattern": "^(?![a-z+]+:\\/\\/[^/@]*:[^/@]*@).+$"
+                }
+              ]
             },
             "base_branch": {
               "type": "string",
@@ -126,7 +140,14 @@
             "remote": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^(?![a-z+]+:\\/\\/[^/@]*:[^/@]*@).+$"
+              "allOf": [
+                {
+                  "pattern": "^(?!https?:\\/\\/[^/]*@).+$"
+                },
+                {
+                  "pattern": "^(?![a-z+]+:\\/\\/[^/@]*:[^/@]*@).+$"
+                }
+              ]
             },
             "base_branch": {
               "type": "string",

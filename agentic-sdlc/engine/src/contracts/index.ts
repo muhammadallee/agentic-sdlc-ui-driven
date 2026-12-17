@@ -20,8 +20,10 @@ const portablePath = text.regex(
   /^(?!\/)(?![A-Za-z]:)(?!.*\\)(?!(?:.*\/)?\.\.(?:\/|$)).+$/,
   'expected a portable repo-relative path',
 );
-/** A git remote that does not carry a password or token in its userinfo. */
-const remote = text.regex(/^(?![a-z+]+:\/\/[^/@]*:[^/@]*@).+$/i, 'remote must not contain credentials');
+/** A git remote with no password or token. HTTP(S) may carry no userinfo at all, since a bare token fits there. */
+const remote = text
+  .regex(/^(?!https?:\/\/[^/]*@).+$/i, 'an http(s) remote must not contain credentials')
+  .regex(/^(?![a-z+]+:\/\/[^/@]*:[^/@]*@).+$/i, 'remote must not contain a password');
 
 const iterationId = z.string().regex(/^I-\d{4,}$/);
 const releaseId = z.string().regex(/^R-\d{4,}$/);
@@ -230,9 +232,12 @@ export const ReleaseManifest = z
       if (comp.changed && comp.tag !== `v${m.version}`) {
         ctx.addIssue({ code: 'custom', path: [...path, 'tag'], message: `a changed component must be tagged v${m.version}` });
       }
-      if (comp.changed && comp.required_pipeline_ids.length === 0) {
+      if (NEEDS_GREEN_PIPELINES.includes(m.state) && comp.changed && comp.required_pipeline_ids.length === 0) {
         ctx.addIssue({ code: 'custom', path: [...path, 'required_pipeline_ids'], message: 'a changed component needs pipeline evidence' });
       }
+    }
+    if (!Object.values(m.components).some((comp) => comp.changed)) {
+      ctx.addIssue({ code: 'custom', path: ['components'], message: 'a release needs at least one changed component' });
     }
     if (NEEDS_GREEN_PIPELINES.includes(m.state) && !m.all_required_pipelines_succeeded) {
       ctx.addIssue({ code: 'custom', path: ['state'], message: `${m.state} requires all required pipelines to have succeeded` });

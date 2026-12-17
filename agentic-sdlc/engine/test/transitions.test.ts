@@ -84,6 +84,11 @@ describe('iteration safety rules', () => {
   it('another automated run after exhaustion needs a human', () => {
     for (const t of by(iterationTransitions, 'authorize_new_run')) expect(t.roles).not.toContain('engine');
   });
+  it('every way into PAUSED or BLOCKED records the state to return to', () => {
+    const into = iterationTransitions.filter((t) => t.to === 'PAUSED' || t.to === 'BLOCKED');
+    expect(into.length).toBeGreaterThan(0);
+    for (const t of into) expect(t.effects, t.id).toContain('record_previous_state');
+  });
   it('resume returns to the state that was paused', () => {
     expect(by(iterationTransitions, 'resume').map((t) => t.to)).toEqual(['@previous']);
   });
