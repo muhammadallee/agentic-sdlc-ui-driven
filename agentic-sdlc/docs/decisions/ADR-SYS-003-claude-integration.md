@@ -1,7 +1,7 @@
 # ADR-SYS-003: Drive Claude Code through the CLI
 
 ## Status
-Proposed for approval at the M0 review.
+Accepted 2026-12-17 (owner waived milestone approval stops, AUTO-ADR-024).
 
 ## Context
 Plan §4.1 asks for a compatibility spike before choosing between the Claude Code CLI and the Agent SDK. Both passed structured output, usage reporting and cancellation in S1.

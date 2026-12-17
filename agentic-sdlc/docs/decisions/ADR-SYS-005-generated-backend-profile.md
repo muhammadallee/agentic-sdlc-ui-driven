@@ -1,7 +1,7 @@
 # ADR-SYS-005: Java and Oracle profile for generated backends
 
 ## Status
-Proposed for approval at the M0 review. Live Oracle verification is still outstanding.
+Accepted 2026-12-17 (owner waived milestone approval stops, AUTO-ADR-024). Live Oracle verification is still outstanding.
 
 ## Context
 Generated backends must use Spring Boot 4.x with Oracle Database only; the plan recommends Java 21 subject to compatibility (§5.1, §5.4).

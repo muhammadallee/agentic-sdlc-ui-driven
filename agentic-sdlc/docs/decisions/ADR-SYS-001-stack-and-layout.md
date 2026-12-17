@@ -1,7 +1,7 @@
 # ADR-SYS-001: Orchestration stack and workspace layout
 
 ## Status
-Proposed for approval at the M0 review.
+Accepted 2026-12-17 (owner waived milestone approval stops, AUTO-ADR-024).
 
 ## Context
 The plan requires a Node/TypeScript core, a React UI and pinned versions chosen after a compatibility spike (§1.1), with the directory layout from §2.1. The supplied UI prototype uses TypeScript 7.

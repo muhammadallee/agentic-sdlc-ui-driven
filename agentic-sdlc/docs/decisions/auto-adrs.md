@@ -227,3 +227,23 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Moving the original (rearranges a file the owner placed).
 - Impact: One tracked copy. You can delete the root one whenever you like.
 - Revisit when: Never.
+
+## AUTO-ADR-023: Spec Kit 1.5.1 instead of the installed 0.15.0
+- Status: Accepted (owner asked for it, conditional on the spike passing)
+- Date: 2026-12-17 · Milestone: M0
+- Question: M0 pinned Spec Kit 0.15.0 only because it was already installed. The latest stable release is 1.5.1. Can we use it?
+- Context: A major version apart, and our adapter depends on skill names, a PowerShell script and which files each command writes. The S2 spike was run unchanged against 1.5.1 and passed 14/14.
+- Decision: Pin 1.5.1 at commit `76b80b5f439b7413978c2b28c752a09f92918b3e`. The engine will use its own install from that commit. The global `specify` on the machine is left as it was.
+- Alternatives considered: Staying on 0.15.0 (no reason left to); upgrading the global install (would change a tool used outside this project); pinning the tag only (tags can move).
+- Impact: Nothing to migrate, because nothing was built on Spec Kit yet. If you run `specify` by hand you will still get 0.15.0.
+- Revisit when: A later release has something we need. Re-run S2 first.
+
+## AUTO-ADR-024: No approval stop between milestones
+- Status: Accepted (decided by owner)
+- Date: 2026-12-17 · Milestone: M0 onwards
+- Question: The approved plan stopped for a review after M0 and after M1. Should work keep waiting at those points?
+- Context: After the M0 report the owner said: "go on onwards without asking me for milestone starting or continuing non-stop work".
+- Decision: Continue from milestone to milestone. Each still ends with tests and a written evidence report before the next begins. M0's toolchain lock and system ADRs count as accepted.
+- Alternatives considered: Keeping the stops (directly against the instruction).
+- Impact: You review after the fact instead of before. Each milestone sits on its own branch, so any of them can be rejected or reworked. Things that could not be verified stay marked blocked; this waiver does not turn them into passes.
+- Revisit when: You want a stop back at any point.

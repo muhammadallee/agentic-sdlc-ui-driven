@@ -1,6 +1,6 @@
 # M0 compatibility report
 
-**Date:** 2026-12-17 · **Branch:** `feature-agentic/m0-feasibility` · **Machine:** Windows 10, Node 22.23.3 · **Status:** awaiting owner review. No M1 work has started.
+**Date:** 2026-12-17 · **Branch:** `feature-agentic/m0-feasibility` · **Machine:** Windows 10, Node 22.23.3 · **Status:** closed. The owner waived the review stop on 2026-12-17 (AUTO-ADR-024); Spec Kit was re-verified on 1.5.1 the same day.
 
 ## Summary
 
@@ -12,7 +12,7 @@ The risky assumptions about Claude Code and Spec Kit hold: the plan's UI-driven 
 |---|---|---|---|
 | S0 Toolchain | What can we pin? | **PASS** (TypeScript 6.0.3, not 7) | [s0-toolchain.json](evidence/s0-toolchain.json) |
 | S1 Claude adapter | Can the engine drive Claude Code headlessly and safely? | **PASS** 13/13, with one mandatory flag rule (finding F1) | [s1-claude-adapter.json](evidence/s1-claude-adapter.json), [s1b-write-containment.json](evidence/s1b-write-containment.json) |
-| S2 Spec Kit 0.15.0 | Do specify, clarify and converge work without a terminal or chat? | **PASS** 14/14 for those three; the other five commands are present but not exercised | [s2-speckit.json](evidence/s2-speckit.json) |
+| S2 Spec Kit 1.5.1 | Do specify, clarify and converge work without a terminal or chat? | **PASS** 14/14 for those three; the other five commands are present but not exercised | [s2-speckit-1.5.1.json](evidence/s2-speckit-1.5.1.json), earlier run on [0.15.0](evidence/s2-speckit-0.15.0.json) |
 | S3 GitLab | Projects, protection, MRs, pipeline-by-SHA, tags, releases | **BLOCKED** (11 live checks). Error classification PASS 9/9 | [s3-gitlab.json](evidence/s3-gitlab.json) |
 | S4 Oracle | Does Spring Boot 4 + Flyway work against real Oracle? | **BLOCKED** for the live run. Compiles on JDK 21 and 25, Oracle-only rule enforced | [s4-oracle.json](evidence/s4-oracle.json) |
 | S5 Cross-platform | Paths, launchers, credential store | **PASS** 8/8 on Windows. Linux **BLOCKED** (Docker) | [s5-platform-win32.json](evidence/s5-platform-win32.json) |
@@ -30,7 +30,7 @@ The risky assumptions about Claude Code and Spec Kit hold: the plan's UI-driven 
 | same + `--restricted` | no | no | no |
 | `--allowedTools Skill,Read(./**),Edit(./**)` | yes | no | no |
 
-**F2. Spec Kit's `converge` exists.** The planning-stage worry that it might not is closed. All eight commands the plan names ship in 0.15.0.
+**F2. Spec Kit's `converge` exists.** The planning-stage worry that it might not is closed. All eight commands the plan names ship in 1.5.1 (and in 0.15.0).
 
 **F3. `clarify` fits the UI as two runs.** One read-only run returns questions as structured data; a second applies the human's answers. By design it may also flip checkboxes in `checklists/requirements.md`, so the coordinator's write policy has to allow that and nothing more.
 
@@ -81,12 +81,9 @@ Neither item blocks M1, which is a simulated flow. Oracle must be green before M
 - Add the Host-header check for DNS rebinding with the first API route (threat T01).
 - Agent child processes get an allow-listed environment, not the engine's environment (threat T14).
 
-## Decisions for the review
+## Review outcome
 
-1. Approve `toolchain.lock.json` (currently `PENDING_APPROVAL`).
-2. Approve or amend ADR-SYS-001 to 006 in [docs/decisions/](../decisions/).
-3. Skim [auto-adrs.md](../decisions/auto-adrs.md) for any default you want to overturn.
-4. Approve starting M1 with the GitLab and Docker items still blocked.
+The owner asked for work to continue without milestone approval stops. `toolchain.lock.json` and ADR-SYS-001 to 006 are accepted on that basis and can still be changed. M1 starts with the GitLab and Docker items blocked.
 
 ## How this was verified
 

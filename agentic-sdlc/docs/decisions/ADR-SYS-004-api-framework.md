@@ -1,7 +1,7 @@
 # ADR-SYS-004: Fastify for the local control API
 
 ## Status
-Proposed for approval at the M0 review.
+Accepted 2026-12-17 (owner waived milestone approval stops, AUTO-ADR-024).
 
 ## Context
 Mission Control needs a loopback REST API with cookie auth, Origin and CSRF checks, structured validation errors and SSE (§1.1, §10). This was not a risky unknown, so M0 did not spike it; it is exercised for the first time in M1.

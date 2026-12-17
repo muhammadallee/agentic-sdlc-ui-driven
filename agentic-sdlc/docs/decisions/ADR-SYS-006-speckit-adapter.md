@@ -1,10 +1,10 @@
 # ADR-SYS-006: Shape of the Spec Kit adapter
 
 ## Status
-Proposed for approval at the M0 review.
+Accepted 2026-12-17 (owner waived milestone approval stops, AUTO-ADR-024).
 
 ## Context
-Spec Kit 0.15.0 ships every command the plan names, including `converge`, as Claude Code skills. `clarify` is written as a conversation, and `clarify` and `converge` begin by running a PowerShell script (spike S2).
+Spec Kit 1.5.1 (first spiked on 0.15.0) ships every command the plan names, including `converge`, as Claude Code skills. `clarify` is written as a conversation, and `clarify` and `converge` begin by running a PowerShell script (spike S2).
 
 ## Decision
 - Run each command in an engine-built temporary workspace that is not a git repository.
@@ -19,7 +19,7 @@ Spec Kit 0.15.0 ships every command the plan names, including `converge`, as Cla
 - File symlinks into canonical paths: not available on this Windows machine (S5: `EPERM`).
 
 ## Consequences
-S2 passed 14/14 with this shape on Spec Kit 0.15.0. `plan`, `checklist`, `tasks`, `analyze` and `constitution` are present but were not exercised in M0; M3 verifies each before relying on it.
+S2 passed 14/14 with this shape on Spec Kit 0.15.0, and again unchanged on 1.5.1, which is the pinned version (AUTO-ADR-023). The engine uses a `specify` installed from the pinned commit and does not rely on whatever is on PATH. `plan`, `checklist`, `tasks`, `analyze` and `constitution` are present but were not exercised in M0; M3 verifies each before relying on it.
 
 ## Related Requirements
 Plan §3.3, §4.1, §4.4; AC-14, AC-22, AC-23, AC-48.

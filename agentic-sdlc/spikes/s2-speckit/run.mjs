@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// S2: does Spec Kit 0.15.0 work the way the plan needs, headlessly, in a throwaway workspace?
+// S2: does Spec Kit work the way the plan needs, headlessly, in a throwaway workspace?
+// SPECIFY_BIN selects the `specify` executable to test (default: the one on PATH).
 //  - specify writes a spec without creating a git repo or branch
 //  - clarify splits into "extract questions" (read-only) and "apply answers" (UI answers in between)
 //  - converge only appends to tasks.md
@@ -22,6 +23,9 @@ const env = Object.fromEntries(
   Object.entries(process.env).filter(([k]) => !/^CLAUDE(CODE|_CODE_|_PID)/i.test(k)),
 );
 env.PYTHONIOENCODING = 'utf-8';
+const SPECIFY = process.env.SPECIFY_BIN ?? 'specify';
+const VERSION = execFileSync(SPECIFY, ['--version'], { env, encoding: 'utf8' }).match(/\d+\.\d+\.\d+/)?.[0];
+if (!VERSION) throw new Error(`cannot read a version from ${SPECIFY} --version`);
 
 const ws = mkdtempSync(join(tmpdir(), 'agentic-s2-'));
 const FEATURE = 'specs/001-bookmark-api';
@@ -90,13 +94,13 @@ const check = (name, pass, detail) => {
 const commandVerdicts = {};
 
 try {
-  execFileSync('specify', ['init', '--here', '--force', '--integration', 'claude', '--script', 'ps', '--ignore-agent-tools'],
+  execFileSync(SPECIFY, ['init', '--here', '--force', '--integration', 'claude', '--script', 'ps', '--ignore-agent-tools'],
     { cwd: ws, env, stdio: 'ignore', timeout: 120_000 });
   const skills = readdirSync(join(ws, '.claude/skills')).sort();
   for (const c of ['constitution', 'specify', 'clarify', 'plan', 'checklist', 'tasks', 'analyze', 'converge']) {
     commandVerdicts[c] = skills.includes(`speckit-${c}`) ? 'present, not exercised in M0' : 'MISSING';
   }
-  check('all eight required commands exist in 0.15.0', !Object.values(commandVerdicts).includes('MISSING'), { skills });
+  check(`all eight required commands exist in ${VERSION}`, !Object.values(commandVerdicts).includes('MISSING'), { skills });
   check('init creates no git repository', !existsSync(join(ws, '.git')), {});
 
   // --- specify
@@ -204,8 +208,9 @@ check('staging workspace is deleted afterwards', !existsSync(ws), {});
 
 const evidence = {
   spike: 'S2', ranAt: new Date().toISOString(), platform: `${process.platform}-${process.arch}`,
-  specKit: '0.15.0', model: MODEL, totalCostUsd: Number(totalCost.toFixed(4)), commandVerdicts, checks,
+  specKit: VERSION, model: MODEL, totalCostUsd: Number(totalCost.toFixed(4)), commandVerdicts, checks,
 };
 const text = JSON.stringify(evidence, null, 2).split(JSON.stringify(ws).slice(1, -1)).join('<tmp>');
-writeFileSync(join(evidenceDir, 's2-speckit.json'), text + '\n');
+writeFileSync(join(evidenceDir, `s2-speckit-${VERSION}.json`), text + '\n');
+process.exitCode = checks.every((c) => c.pass) ? 0 : 1;
 console.log(`\n${checks.filter((c) => c.pass).length}/${checks.length} checks passed, $${totalCost.toFixed(4)}`);

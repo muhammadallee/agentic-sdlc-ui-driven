@@ -1,7 +1,7 @@
 # ADR-SYS-002: SQLite library for the execution journal
 
 ## Status
-Proposed for approval at the M0 review.
+Accepted 2026-12-17 (owner waived milestone approval stops, AUTO-ADR-024).
 
 ## Context
 The engine needs a local durable journal and queue with transactional state-plus-event writes (§1.1, §1.6). Both `node:sqlite` and `better-sqlite3` work on this machine.
