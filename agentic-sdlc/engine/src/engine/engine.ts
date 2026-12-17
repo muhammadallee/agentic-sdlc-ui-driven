@@ -28,7 +28,7 @@ import { EngineError } from './errors.ts';
 import { parsePhaseOutput, PhaseBlockedError, type AgentRuns, type PhaseRunner } from './phase-runner.ts';
 import {
   Command, CreateIterationInput, CreateWorkspaceInput, GATE_AFTER, PHASES,
-  type Accepted, type Actor, type EngineEvent, type GateId, type IterationDoc, type PhaseName,
+  type Accepted, type Actor, type EngineEvent, type GateId, type Impact, type IterationDoc, type PhaseName,
   type PhaseRecord, type Question, type Workspace,
 } from './types.ts';
 
@@ -120,6 +120,11 @@ type Outcome =
   | { error: string; needsPerson: boolean };
 
 const ENGINE_ACTOR: Actor = { id: 'engine', role: 'engine' };
+
+const simulatedImpact = (): Impact => ({
+  specification: { affected: false, rationale: 'Simulated assessment: the specified behaviour is unchanged.' },
+  architecture: { affected: false, rationale: 'Simulated assessment: the fix stays inside one component.' },
+});
 const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
 const now = (): string => new Date().toISOString();
 const defaultPolicyPath = fileURLToPath(new URL('../../../policy.yaml', import.meta.url));
@@ -341,7 +346,7 @@ export function openEngine(options: EngineOptions): Engine {
       const record = doc.phases[phase];
       if (record.status === 'SUCCEEDED' || record.status === 'SKIPPED') {
         if (phase === 'specify' && !doc.questions?.items.every((q) => q.answer)) return { kind: 'ask', waitingFor: 'questions' };
-        if (phase === 'architecture_assess' && !doc.architecture?.selection) return { kind: 'ask', waitingFor: 'architecture_selection' };
+        if (phase === 'architecture_assess' && record.status !== 'SKIPPED' && !doc.architecture?.selection) return { kind: 'ask', waitingFor: 'architecture_selection' };
         const gate = GATE_AFTER[phase];
         if (gate && !doc.gates[gate]) {
           try {
@@ -388,7 +393,11 @@ export function openEngine(options: EngineOptions): Engine {
       if (gate) Reflect.deleteProperty(doc.gates, gate);
     }
     if (from <= PHASES.indexOf('specify')) doc.questions = null;
-    if (from <= PHASES.indexOf('architecture_assess')) doc.architecture = null;
+    if (from <= PHASES.indexOf('architecture_assess')) {
+      doc.architecture = null;
+      doc.inherited_architecture = null;
+    }
+    if (from <= PHASES.indexOf('requirements')) doc.impact = null;
     doc.passes.current_counted = false;
   }
 
@@ -580,6 +589,7 @@ export function openEngine(options: EngineOptions): Engine {
         if (phase === 'verification') doc.findings = null;
         if (phase === 'specify' && outcome.output?.questions) doc.questions = { items: outcome.output.questions.map((q) => ({ ...q, answer: null })) };
         if (phase === 'architecture_assess' && outcome.output?.recommendation) doc.architecture = { recommendation: outcome.output.recommendation, selection: null };
+        if (phase === 'requirements' && doc.flow === 'defect_fix') doc.impact = outcome.output?.impact ?? (doc.mode === 'live' ? null : simulatedImpact());
         doc.artifacts[phase] = { path: outcome.path, sha256: outcome.sha256 };
         movePhase(doc, phase, 'succeed', ['outputs_validated'], { attempt, side_effect: outcome.side_effect });
       }
@@ -704,6 +714,35 @@ export function openEngine(options: EngineOptions): Engine {
     }
   }
 
+  /** Records that a defect fix does not need some stages. Refused unless the assessment on record says so. */
+  function omitStages(doc: IterationDoc, gateId: GateId, omitted: ('specification' | 'architecture')[], record: { actor_id: string; actor_role: Actor['role']; timestamp: string }): void {
+    if (doc.flow !== 'defect_fix') throw new EngineError('policy', 'only a defect fix can leave stages out');
+    if (gateId !== 'G1') throw new EngineError('policy', 'which stages a defect fix needs can only be decided at G1');
+    for (const stage of omitted) {
+      const assessed = doc.impact?.[stage];
+      if (!assessed) throw new EngineError('policy', `there is no impact assessment for the ${stage}, so it cannot be left out`);
+      if (assessed.affected) throw new EngineError('policy', `the assessment says the ${stage} is affected by this defect (${assessed.rationale}), so it cannot be left out`);
+    }
+    if (omitted.includes('architecture')) {
+      const source = engine.listIterations()
+        .filter((i) => i.workspace_id === doc.workspace_id && i.mode === doc.mode && i.state === 'COMPLETED' && i.architecture?.selection)
+        .sort((a, b) => (a.updated_at < b.updated_at ? -1 : 1))
+        .at(-1);
+      const selection = source?.architecture?.selection;
+      if (!source || !selection) throw new EngineError('policy', 'this workspace has no approved architecture for the fix to keep, so the architecture stage cannot be left out');
+      doc.inherited_architecture = { iteration_id: source.id, backend: selection.backend, frontend: selection.frontend };
+    }
+    const stages = {
+      specification: { phases: ['specify', 'clarify_apply'], gate: 'G2' },
+      architecture: { phases: ['architecture_assess', 'architecture_design'], gate: 'G3' },
+    } as const;
+    for (const stage of omitted) {
+      for (const phase of stages[stage].phases) movePhase(doc, phase, 'skip', ['human_skip_or_non_applicability_recorded']);
+      if (stage === 'specification') doc.questions = { items: [] };
+      doc.gates[stages[stage].gate] = { status: 'NOT_APPLICABLE', ...record, comment: null, rationale: doc.impact?.[stage].rationale ?? '' };
+    }
+  }
+
   function decide(actor: Actor, doc: IterationDoc, gateId: GateId, decision: Extract<Command, { type: 'decide_gate' }>['decision']): void {
     const open = doc.gate;
     const fixingStaleApproval = decision.action === 'FIX' && doc.state === 'REAPPROVAL_REQUIRED' && doc.reapproval?.gates.some((g) => g.id === gateId);
@@ -716,6 +755,7 @@ export function openEngine(options: EngineOptions): Engine {
 
     switch (decision.action) {
       case 'APPROVE':
+        if (decision.omit?.length) omitStages(doc, gateId, [...new Set(decision.omit)], record);
         move(doc, 'gate_approve', actor, verified, { gate_id: gateId });
         doc.gates[gateId] = { status: 'APPROVED', ...record, comment: decision.comment?.trim() || null, ...(open?.guideline_hashes ? { guideline_hashes: open.guideline_hashes } : {}) };
         break;
@@ -880,9 +920,11 @@ export function openEngine(options: EngineOptions): Engine {
       return once(meta.idempotency_key, ['createIteration', actor, parsed.data], () => {
         if (!sql.getWorkspace.get(parsed.data.workspace_id)) throw new EngineError('not_found', `workspace ${parsed.data.workspace_id} does not exist`);
         const at = now();
+        const { defect, ...input } = parsed.data;
         const doc: IterationDoc = {
           id: `I-${String((sql.lastIteration.get()?.n ?? 0) + 1).padStart(4, '0')}`,
-          ...parsed.data,
+          ...input,
+          ...(defect ? { defect } : {}),
           state: 'DRAFT', previous_state: null, revision: 0, waiting_for: null,
           phases: Object.fromEntries(PHASES.map((p) => [p, freshPhase()])) as IterationDoc['phases'],
           passes: { used: 0, max: policy.limits.max_implementation_passes, current_counted: false },

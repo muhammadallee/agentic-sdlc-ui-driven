@@ -119,7 +119,12 @@ export const GatePacket = z
   });
 
 export const GateDecision = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('APPROVE'), comment: z.string().optional() }),
+  z.strictObject({
+    action: z.literal('APPROVE'),
+    comment: z.string().optional(),
+    /** Defect fixes only, at G1: stages the approver confirms do not apply. */
+    omit: z.array(z.enum(['specification', 'architecture'])).optional(),
+  }),
   z.strictObject({ action: z.literal('FIX'), comment: text, target_phase: text }),
   z.strictObject({ action: z.literal('SKIP'), rationale: text, risk: text, compensating_control: text }),
 ]);

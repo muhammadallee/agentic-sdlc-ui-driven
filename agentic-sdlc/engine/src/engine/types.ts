@@ -26,8 +26,21 @@ export interface PhaseRecord {
   error: string | null;
 }
 
+/** Whether a defect touches what a stage decides, and why the assessor thinks so. */
+export interface Impact {
+  specification: { affected: boolean; rationale: string };
+  architecture: { affected: boolean; rationale: string };
+}
+
+export interface DefectReport {
+  id: string;
+  reproduction: string;
+  expected: string;
+}
+
 export interface GateRecord {
-  status: 'APPROVED' | 'SKIPPED';
+  /** NOT_APPLICABLE: a person confirmed at G1 that a defect fix does not need this stage. */
+  status: 'APPROVED' | 'SKIPPED' | 'NOT_APPLICABLE';
   actor_id: string;
   actor_role: Role;
   timestamp: string;
@@ -68,6 +81,11 @@ export interface IterationDoc {
   /** What the last verification found wrong, for the next implementation pass. */
   findings?: string | null;
   requirements: string;
+  /** Present on defect fixes. */
+  defect?: DefectReport;
+  impact?: Impact | null;
+  /** The approved architecture a defect fix keeps, when its own architecture stage was left out. */
+  inherited_architecture?: { iteration_id: string; backend: Selection['backend']; frontend: Selection['frontend'] } | null;
   state: IterationState;
   previous_state: IterationState | null;
   revision: number;
@@ -114,8 +132,12 @@ export const CreateIterationInput = z.strictObject({
   title: text.max(200),
   flow: z.enum(['feature', 'defect_fix', 'brownfield']),
   requirements: text,
+  defect: z.strictObject({ id: text.max(120), reproduction: text, expected: text }).optional(),
   mode: z.enum(['simulated', 'live']).default('simulated'),
   simulation: z.strictObject({ verify_failures: z.int().nonnegative().default(0) }).default({ verify_failures: 0 }),
+}).superRefine((input, ctx) => {
+  if (input.flow === 'defect_fix' && !input.defect) ctx.addIssue({ code: 'custom', path: ['defect'], message: 'a defect fix needs the defect id, how to reproduce it and the expected behaviour' });
+  if (input.flow !== 'defect_fix' && input.defect) ctx.addIssue({ code: 'custom', path: ['defect'], message: 'defect details belong to a defect fix' });
 });
 
 export const Command = z.discriminatedUnion('type', [

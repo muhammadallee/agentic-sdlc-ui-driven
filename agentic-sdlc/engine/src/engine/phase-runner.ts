@@ -42,7 +42,12 @@ export const RecommendationSchema: z.ZodType<Recommendation, Recommendation> = z
   frontend: Organization,
 });
 
+const Assessed = z.strictObject({ affected: z.boolean(), rationale: text });
+export const ImpactSchema = z.strictObject({ specification: Assessed, architecture: Assessed });
+
 export const PhaseOutputSchema = z.strictObject({
+  /** Requirements of a defect fix: which later stages the defect touches. */
+  impact: ImpactSchema.optional(),
   /** The document a person will read and approve. Kept exactly as produced, so it is not trimmed. */
   content: z.string().refine((value) => value.trim().length > 0, 'the document is empty'),
   questions: z.array(z.strictObject({ id: text, question: text, context: z.string(), options: z.array(text), recommended: text })).optional(),

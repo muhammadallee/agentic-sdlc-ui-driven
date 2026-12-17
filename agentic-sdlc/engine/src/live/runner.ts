@@ -10,7 +10,7 @@ import {
   BACKEND_ORGANIZATIONS, FRONTEND_ORGANIZATIONS, OPTIONAL_PATTERNS, TOPOLOGIES,
   simulatedRecommendation, type Recommendation,
 } from '../architecture/catalogue.ts';
-import { PhaseBlockedError, type PhaseContext, type PhaseOutput, type PhaseRunner } from '../engine/phase-runner.ts';
+import { ImpactSchema, PhaseBlockedError, type PhaseContext, type PhaseOutput, type PhaseRunner } from '../engine/phase-runner.ts';
 import type { PhaseName } from '../engine/types.ts';
 import { ClaudeError, runClaude, type RunClaude } from '../claude/runner.ts';
 import { resolveInside } from '../platform/paths.ts';
@@ -143,12 +143,22 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
 
   const phases: Partial<Record<PhaseName, (ctx: PhaseContext) => Promise<PhaseOutput>>> = {
     async requirements(ctx) {
-      const answer = await ask(ctx, z.strictObject({ document: text }), [
+      const task = [
         preamble(options.guidelinesDir, ctx),
         'Turn the intake below into a requirements document in Markdown: numbered requirements (REQ-001, ...), each with measurable acceptance criteria, then the gaps and assumptions. Do not invent scope.',
         data('intake', ctx.doc.requirements),
+      ];
+      const { defect } = ctx.doc;
+      if (!defect) {
+        const answer = await ask(ctx, z.strictObject({ document: text }), task.join('\n\n'));
+        return { content: `${answer.document}\n` };
+      }
+      const answer = await ask(ctx, z.strictObject({ document: text, impact: ImpactSchema }), [
+        ...task,
+        data('defect', `Defect: ${defect.id}\n\nHow to reproduce it:\n${defect.reproduction}\n\nWhat should happen instead:\n${defect.expected}`),
+        'This is a defect fix. Also return the impact assessment: whether fixing it changes the specified behaviour (specification) and whether it changes the approved architecture (architecture), each with a one-sentence rationale. If you are not sure, say it is affected. A person decides which stages to leave out.',
       ].join('\n\n'));
-      return { content: `${answer.document}\n` };
+      return { content: `${answer.document}\n`, impact: answer.impact };
     },
 
     async specify(ctx) {
@@ -225,7 +235,17 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
     },
 
     async planning(ctx) {
-      await skill(ctx, 'plan', `Write the implementation plan for the approved design.\n\n${inputs(ctx, 'architecture_design')}`);
+      // A defect fix may have no specification stage. The approved requirements are then what is planned from.
+      const id = `SPEC-${ctx.doc.id}`;
+      const { coordinator } = project(ctx);
+      if (ctx.doc.defect && !coordinator.list().some((entry) => entry.artifact_id === id)) {
+        await coordinator.register({ artifact_id: id, kind: 'spec', canonical_path: `artifacts/iterations/${ctx.doc.id}/spec.md`, owner: 'spec-kit', scope: { type: 'iteration', iteration_id: ctx.doc.id }, base_commit: '0'.repeat(40) }, ctx.inputs.requirements ?? ctx.doc.requirements);
+      }
+      const inherited = ctx.doc.inherited_architecture;
+      const architecture = inherited
+        ? data('architecture', `Keep the architecture approved in ${inherited.iteration_id}. Do not restructure anything.\n${JSON.stringify({ backend: inherited.backend, frontend: inherited.frontend }, null, 2)}`)
+        : inputs(ctx, 'architecture_design');
+      await skill(ctx, 'plan', `Write the implementation plan for the approved design.\n\n${architecture}`);
       await skill(ctx, 'tasks', 'Write the task list for the plan.');
       let findings: z.output<typeof Analysis>['findings'] = [];
       await project(ctx).step('analyze', async (dir, featureDir) => {
@@ -243,6 +263,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         preamble(options.guidelinesDir, ctx),
         'Split the tasks below into work packages for implementation agents. Each package belongs to one repository (backend or frontend), lists the narrowest paths it needs to write, relative to that repository, and says what to build and which tests to write. Use ids WP-001, WP-002, ... and depends_on for ordering. Never include CI configuration, .git or .claude in the paths.',
         'The packages run as soon as a person approves this plan, and nobody is asked anything in between. Never tell a package to wait for a confirmation, a decision, a review or another gate. Where something is still open, decide it here: follow the requirements, including any file names and languages they state.',
+        ...(ctx.doc.defect ? [`This fixes defect ${ctx.doc.defect.id}. Where the repository can run tests, the first thing the first package does is add a regression test that fails because of the defect, before changing the code. If that is not feasible, its instructions must say why.`] : []),
         data('requirements', ctx.doc.requirements),
         data('plan', read('PLAN')),
         data('tasks', read('TASKS')),

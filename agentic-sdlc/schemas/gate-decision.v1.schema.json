@@ -10,6 +10,16 @@
         },
         "comment": {
           "type": "string"
+        },
+        "omit": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "specification",
+              "architecture"
+            ]
+          }
         }
       },
       "required": [
