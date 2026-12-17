@@ -337,3 +337,73 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Invalidating every approval on any change (a typo in the planning guideline would reopen requirements); invalidating nothing until the next gate (work would continue under rules nobody approved).
 - Impact: Editing something in `global/` reopens every approved gate of every active iteration.
 - Revisit when: That proves too blunt for global files.
+
+## AUTO-ADR-034: Live runs are off unless the service is started for them
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M3
+- Question: Once real phases exist, what stops somebody from spending money and running agents by accident?
+- Context: Plan §4, §10. Live phases call a paid model and run code on the host.
+- Decision: The service offers live iterations only when started with `--live`, and each iteration is simulated unless the person picks Live when creating it. Every model call has a budget and a timeout.
+- Alternatives considered: Live by default (a demo click would cost money); replacing the simulated flow (it is still the cheapest way to show or test the gates).
+- Impact: Two deliberate steps before anything costs anything. Existing iterations stay simulated.
+- Revisit when: Live mode is the normal way the product is used.
+
+## AUTO-ADR-035: Work packages are part of the planning document
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M3
+- Question: Where does the split of work into packages and allowed paths live, so that what runs is what was approved?
+- Context: Plan §4.2, §4.3, G4.
+- Decision: The packages are a fenced JSON block inside the planning document. G4 approves that document by hash, and implementation parses the approved text.
+- Alternatives considered: A separate file (a second thing to hash and keep in step); deriving packages at implementation time (nobody would have approved them).
+- Impact: Changing a package or its paths means a new planning document and a new G4.
+- Revisit when: M5 needs scheduling data that does not belong in a reviewed document.
+
+## AUTO-ADR-036: A person decides which commands verify the code
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M3
+- Question: Who chooses the build and test commands for a repository?
+- Context: Plan §4.4. If an agent chooses its own checks, it can choose checks that pass.
+- Decision: Repositories and check commands come from a per-workspace JSON file in the data directory, written by a person. Nothing an agent produces is read as configuration. A repository with no checks blocks verification.
+- Alternatives considered: Detecting `npm test` or `mvn verify` (the agent can edit what those do, and silence about missing tests looks like success); letting the plan name them (the plan is model output).
+- Impact: One file to write per workspace. The commands still execute agent-written code, unsandboxed.
+- Revisit when: There is a settings screen, or checks move into a container.
+
+## AUTO-ADR-037: The engine opens the merge request and never merges it
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M3
+- Question: After G5, does the system merge?
+- Context: Plan §2.3, §6. GitLab Free has no approval rules to lean on.
+- Decision: After G5 the engine pushes the exact verified commit, without force, finds or creates the merge request, and blocks until a person has merged it and the pipeline for that commit is green.
+- Alternatives considered: Auto-merge on green (removes the last human look at what lands on main); not opening the request at all (more manual work for no added safety).
+- Impact: Every live iteration ends with a person merging in GitLab.
+- Revisit when: M4 defines coordinated merges across repositories.
+
+## AUTO-ADR-038: A manual fix is a push to the iteration branch
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M3
+- Question: After the unattended passes are used up, how does a person's fix get into the iteration?
+- Context: Plan §4.5, AC-13. The iteration branch lives in a bare repository in the data directory until G5.
+- Decision: The person clones that repository, commits and pushes to the iteration branch, then presses "I pushed a fix". Verification reads the branch again. Pressing the button does not itself count as anything.
+- Alternatives considered: Pasting a patch into the UI (awkward, loses authorship); pushing to GitLab first (would publish before G5).
+- Impact: The person needs git and access to the machine running the service.
+- Revisit when: The service runs somewhere other than the person's machine.
+
+## AUTO-ADR-039: Unchanged code cannot pass a convergence check it already failed
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M3
+- Question: Spec Kit's converge appends missing work to tasks.md. What does it mean when a later run appends nothing?
+- Context: On a real run it meant "that gap is already listed", and reading it as "nothing is missing" passed incomplete code.
+- Decision: Converge must also return the list of work still missing. In addition, the engine remembers the code converge failed; while the content is identical (empty commits included), verification fails without asking the model again.
+- Alternatives considered: Trusting the appended text alone (the bug); asking again each time (a model asked often enough will eventually say yes).
+- Impact: After a convergence failure, only a real change can lead to a pass. A wrong "missing" verdict needs a person.
+- Revisit when: A person needs a way to overrule a convergence finding.
+
+## AUTO-ADR-040: Spec Kit's plan step may write interface contracts
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M3
+- Question: Spec Kit 1.5.1's plan step writes files under `contracts/` with names it chooses. The artifact map only allowed named files.
+- Context: Plan §3.3, AC-14. Found on a real run; every plan with an interface was being rejected.
+- Decision: `artifact-map.yaml` can declare a folder for a step. Only flat files with document extensions are accepted there, each becoming its own artifact through the coordinator.
+- Alternatives considered: Telling the model not to write contracts (fights the pinned tool); allowing the whole feature directory (gives up the allowlist).
+- Impact: New Spec Kit outputs still have to be added deliberately.
+- Revisit when: The pinned Spec Kit version changes.
