@@ -77,20 +77,21 @@ describe('what the agent gets', () => {
     replies = [(dir) => {
       seen = readdirSync(dir).sort();
       app = readFileSync(join(dir, 'src/App.java'), 'utf8');
+      writes({ 'src/New.java': 'x\n' })(dir);
     }];
     await run(ctx([wp('WP-001')]));
     expect(seen).toEqual(['README.md', 'src']);
     expect(app).toBe('class App {}\n');
   });
   it('edit access, its instructions and the paths it may write', async () => {
-    replies = [() => undefined];
+    replies = [writes({ 'pom.xml': '<project/>\n' })];
     await run(ctx([wp('WP-001', { allowed_paths: ['src/main/**', 'pom.xml'] })]));
     expect(requests[0]?.access).toBe('edit');
     expect(requests[0]?.prompt).toContain('Build WP-001.');
     expect(requests[0]?.prompt).toContain('- src/main/**\n- pom.xml');
   });
   it('a directory that is gone afterwards', async () => {
-    replies = [() => undefined];
+    replies = [writes({ 'src/New.java': 'x\n' })];
     await run(ctx([wp('WP-001')]));
     expect(existsSync(requests[0]?.cwd ?? '')).toBe(false);
   });
@@ -168,11 +169,29 @@ describe('retries and passes', () => {
     expect(branchFile('src/Two.java')).toBe('two');
   });
   it('a package that needed no changes is still recorded as done', async () => {
-    replies = [() => undefined];
-    await run(ctx([wp('WP-001')]));
+    const plan = [wp('WP-001'), wp('WP-002', { depends_on: ['WP-001'] })];
+    replies = [writes({ 'src/One.java': 'one\n' }), () => undefined];
+    await run(ctx(plan));
     requests = [];
-    await run(ctx([wp('WP-001')]));
+    await run(ctx(plan));
     expect(requests).toEqual([]);
+  });
+  it('a first pass in which no package wrote anything stops and says so', async () => {
+    const plan = [wp('WP-001'), wp('WP-002', { depends_on: ['WP-001'] })];
+    replies = [() => undefined, () => undefined];
+    const stopped = run(ctx(plan));
+    await expect(stopped).rejects.toThrow(PhaseBlockedError);
+    await expect(stopped).rejects.toThrow(/finished without changing any file/);
+    expect(branchHead()).toBe(git(remote, 'rev-parse', 'main'));
+  });
+  it('after that, unblocking runs the packages again', async () => {
+    replies = [() => undefined];
+    await expect(run(ctx([wp('WP-001')]))).rejects.toThrow(/without changing any file/);
+    requests = [];
+    replies = [writes({ 'src/One.java': 'one\n' })];
+    await run(ctx([wp('WP-001')]));
+    expect(requests).toHaveLength(1);
+    expect(branchFile('src/One.java')).toBe('one');
   });
   it('the next pass runs the packages again, on top of the first, and is told what failed', async () => {
     replies = [writes({ 'src/One.java': 'broken\n' })];

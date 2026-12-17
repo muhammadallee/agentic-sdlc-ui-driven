@@ -227,6 +227,14 @@ describe('planning', () => {
     expect(content).toContain('No load target is stated.');
     expect(parsePlanBlock(content)).toEqual(packages);
   });
+  it('tells the planner that nobody is asked anything once the plan is approved', async () => {
+    await withSpec();
+    replies = script(packages);
+    await runner().run(ctx('planning'));
+    const prompt = requests.at(-1)?.prompt ?? '';
+    expect(prompt).toContain('Never tell a package to wait for a confirmation');
+    expect(prompt).toContain('<data name="requirements">\nPeople can save web bookmarks and find them again.\n</data>');
+  });
   it('an unsafe work package fails the phase', async () => {
     await withSpec();
     replies = script([{ ...packages[0], allowed_paths: ['.gitlab-ci.yml'] }]);

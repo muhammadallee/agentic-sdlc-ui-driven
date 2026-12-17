@@ -230,6 +230,8 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       const answer = await ask(ctx, Packages, [
         preamble(options.guidelinesDir, ctx),
         'Split the tasks below into work packages for implementation agents. Each package belongs to one repository (backend or frontend), lists the narrowest paths it needs to write, relative to that repository, and says what to build and which tests to write. Use ids WP-001, WP-002, ... and depends_on for ordering. Never include CI configuration, .git or .claude in the paths.',
+        'The packages run as soon as a person approves this plan, and nobody is asked anything in between. Never tell a package to wait for a confirmation, a decision, a review or another gate. Where something is still open, decide it here: follow the requirements, including any file names and languages they state.',
+        data('requirements', ctx.doc.requirements),
         data('plan', read('PLAN')),
         data('tasks', read('TASKS')),
       ].join('\n\n'));

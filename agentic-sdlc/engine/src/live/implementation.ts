@@ -70,6 +70,7 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
           `Implement work package ${pkg.id}: ${pkg.title}`,
           pkg.instructions,
           `You may create, change or delete files only under these paths. Anything else causes all of your work to be discarded:\n${pkg.allowed_paths.map((p) => `- ${p}`).join('\n')}`,
+          'A person has approved this plan and nothing is waiting for confirmation. If the instructions leave a choice open, make the choice the specification supports and build it.',
           'Write the tests for what you build. You cannot run anything; the engine runs the tests afterwards.',
           ...(ctx.findings ? [`The previous attempt failed verification. Fix what belongs to this package:\n${data('verification', ctx.findings)}`] : []),
           ...context,
@@ -93,6 +94,22 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
     }
   }
 
+  /**
+   * A branch with no changes has nothing to verify, and verifying it would spend the passes on the same
+   * outcome. Its empty commits are taken back, so that unblocking runs the packages again.
+   */
+  async function refuseEmptyImplementation(ctx: PhaseContext, config: WorkspaceLiveConfig, gitDirs: Map<RepositoryRole, string>): Promise<void> {
+    const branch = `refs/heads/${iterationBranch(ctx.doc.id)}`;
+    const empty: { gitDir: string; base: string; head: string }[] = [];
+    for (const [role, gitDir] of gitDirs) {
+      const base = `refs/heads/${config.repositories[role]?.base ?? 'main'}`;
+      if ((await git(['diff', '--name-only', `${base}...${branch}`], { gitDir })).trim()) return;
+      empty.push({ gitDir, base: (await git(['merge-base', base, branch], { gitDir })).trim(), head: (await git(['rev-parse', branch], { gitDir })).trim() });
+    }
+    for (const { gitDir, base, head } of empty) await git(['update-ref', branch, base, head], { gitDir });
+    throw new PhaseBlockedError('Implementation finished without changing any file, so there is nothing to verify. Read the work packages in the approved plan: one of them may be telling the agent to wait for a decision. Unblock to run them again, or cancel the iteration.');
+  }
+
   return {
     async run(ctx) {
       const packages = planFrom(ctx);
@@ -107,6 +124,7 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
         const gitDir = gitDirs.get(pkg.repository);
         if (gitDir) await runPackage(ctx, gitDir, pkg);
       }
+      if (!ctx.findings) await refuseEmptyImplementation(ctx, config, gitDirs);
 
       const sections = [`# Implementation, pass ${ctx.doc.passes.used}`];
       for (const [role, gitDir] of gitDirs) {
