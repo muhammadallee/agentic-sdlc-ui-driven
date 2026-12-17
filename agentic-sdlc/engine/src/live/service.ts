@@ -9,6 +9,8 @@ import { z } from 'zod';
 import type { Engine } from '../engine/engine.ts';
 import { PhaseBlockedError, type PhaseRunner } from '../engine/phase-runner.ts';
 import { createGitLabClient } from '../gitlab/client.ts';
+import { portability, type Portability } from '../portable/handoff.ts';
+import { withWriterLease } from '../portable/lease.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { implementationRunner } from './implementation.ts';
 import { mergeRunner, type MergeTarget } from './merge.ts';
@@ -52,6 +54,7 @@ export interface LiveServiceOptions {
 
 export interface LiveService {
   runner: PhaseRunner;
+  portable: Portability;
   /** The runners read workspace facts from the engine, and the engine needs the runner to open. */
   attach(engine: Pick<Engine, 'gitlab' | 'readiness'>): void;
 }
@@ -64,6 +67,28 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
   };
   const configFor = (workspaceId: string) => readConfig(options.dataDir, workspaceId);
   const { dataDir, guidelinesDir, agent, specKitInit } = options;
+
+  const portable = portability({
+    dataDir, configFor,
+    async envFor(remote) {
+      let origin: string;
+      try {
+        origin = new URL(remote).origin;
+      } catch {
+        return {}; // A local path.
+      }
+      if (origin === 'null') return {};
+      const token = await options.tokenFor(origin);
+      if (!token) return {};
+      // Scoped to the origin, and passed through the environment so it is not in the process list or git config.
+      return {
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: `http.${origin}/.extraHeader`,
+        GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`oauth2:${token}`).toString('base64')}`,
+      };
+    },
+  });
+  const leased = (runner: PhaseRunner) => withWriterLease(runner, (id) => portable.claim(id));
 
   async function gitlabFor(workspaceId: string): Promise<MergeTarget | null> {
     const bound = attached().gitlab.repositories(workspaceId);
@@ -79,7 +104,7 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
   const runner = createLiveRunner({
     dataDir, guidelinesDir, agent, specKitInit,
     code: {
-      implementation: implementationRunner({ dataDir, guidelinesDir, agent, configFor }),
+      implementation: leased(implementationRunner({ dataDir, guidelinesDir, agent, configFor })),
       verification: verificationRunner({
         dataDir, guidelinesDir, agent, specKitInit, configFor,
         oracleFor: (workspaceId) => {
@@ -87,11 +112,12 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
           return { ready: readiness.status === 'READY', reason: readiness.reasons.join(' ') };
         },
       }),
-      merge: mergeRunner({ dataDir, configFor, gitlabFor }),
+      merge: leased(mergeRunner({ dataDir, configFor, gitlabFor })),
     },
   });
   return {
     runner,
+    portable,
     attach: (value) => {
       engine = value;
     },

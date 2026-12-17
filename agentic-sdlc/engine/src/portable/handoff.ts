@@ -39,6 +39,8 @@ export interface HandoffBundle extends Omit<z.infer<typeof Bundle>, 'iteration'>
 export type JournalRows = Pick<HandoffBundle, 'jobs' | 'agent_runs'>;
 
 export interface Portability {
+  /** Makes this computer the writer of a workspace, or throws if another one is. */
+  claim(workspaceId: string): Promise<void>;
   /** Publishes the code and documents of an iteration and gives up this machine's writer lease. */
   pack(doc: IterationDoc, workspace: Workspace, rows: JournalRows): Promise<HandoffBundle>;
   /** Verifies a handoff file without changing anything. */
@@ -77,6 +79,10 @@ export function portability(options: {
   };
 
   return {
+    async claim(workspaceId) {
+      await (await leaseFor(workspaceId))?.acquire();
+    },
+
     async pack(doc, workspace, rows) {
       const repositories: HandoffBundle['repositories'] = [];
       const config = options.configFor(doc.workspace_id);

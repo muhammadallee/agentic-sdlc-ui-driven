@@ -8,9 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openEngine, type Engine } from '../src/engine/engine.ts';
-import type { PhaseRunner } from '../src/engine/phase-runner.ts';
-import type { Actor, Command } from '../src/engine/types.ts';
-import { writerLease } from '../src/portable/lease.ts';
+import type { PhaseContext, PhaseRunner } from '../src/engine/phase-runner.ts';
+import type { Actor, Command, IterationDoc } from '../src/engine/types.ts';
+import { withWriterLease, writerLease } from '../src/portable/lease.ts';
 import { portability, type HandoffBundle } from '../src/portable/handoff.ts';
 import { ensureRepository, git, repositoryPath, type WorkspaceLiveConfig } from '../src/live/repositories.ts';
 
@@ -95,6 +95,31 @@ describe('the writer lease', () => {
   it('a remote that cannot be read means no lease, not a free one', async () => {
     remote = join(tmp, 'does-not-exist.git');
     await expect(lease('laptop').acquire()).rejects.toThrow(/could not verify/);
+  });
+});
+
+describe('a live phase that writes code (AC-47)', () => {
+  const ran: string[] = [];
+  const phase = (name: string) => {
+    const portable = portability({ dataDir: join(tmp, name), configFor: config, envFor: () => Promise.resolve({}) });
+    mkdirSync(join(tmp, name), { recursive: true });
+    const guarded = withWriterLease({ run: () => { ran.push(name); return Promise.resolve({ content: 'done' }); } }, (id) => portable.claim(id));
+    return guarded.run({ doc: { workspace_id: 'ws-1' } as IterationDoc } as PhaseContext);
+  };
+  beforeEach(() => void ran.splice(0));
+  it('runs on the first computer', async () => {
+    await phase('a');
+    expect(ran).toEqual(['a']);
+  });
+  it('does not start on a second computer while the first holds the workspace', async () => {
+    await phase('a');
+    await expect(phase('b')).rejects.toThrow(/being worked on from/);
+    expect(ran).toEqual(['a']);
+  });
+  it('does not start when the repository cannot be asked', async () => {
+    remote = join(tmp, 'gone.git');
+    await expect(phase('a')).rejects.toThrow(/could not verify/);
+    expect(ran).toEqual([]);
   });
 });
 

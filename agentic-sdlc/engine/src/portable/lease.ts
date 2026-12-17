@@ -8,11 +8,21 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { PhaseBlockedError } from '../engine/phase-runner.ts';
+import { PhaseBlockedError, type PhaseRunner } from '../engine/phase-runner.ts';
 import { git } from '../live/repositories.ts';
 import { resolveInside } from '../platform/paths.ts';
 
 const Held = z.object({ host: z.string(), state: z.enum(['held', 'released']) });
+
+/** A phase that only starts once this computer holds the writer lease of the workspace. */
+export function withWriterLease(runner: PhaseRunner, claim: (workspaceId: string) => Promise<void>): PhaseRunner {
+  return {
+    async run(ctx) {
+      await claim(ctx.doc.workspace_id);
+      return runner.run(ctx);
+    },
+  };
+}
 
 export interface WriterLease {
   /** The machine holding the lease, or null. */
