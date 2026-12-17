@@ -1,0 +1,128 @@
+import { z } from 'zod';
+import type { Recommendation, Selection } from '../architecture/catalogue.ts';
+import { GateDecision, OracleProfileRef } from '../contracts/index.ts';
+import type { IterationState, PhaseState, Role } from '../state/states.ts';
+
+export interface Actor {
+  id: string;
+  role: Role;
+}
+
+export const PHASES = [
+  'requirements', 'specify', 'clarify_apply', 'architecture_assess', 'architecture_design',
+  'planning', 'implementation', 'verification', 'merge',
+] as const;
+export type PhaseName = (typeof PHASES)[number];
+
+export type GateId = 'G1' | 'G2' | 'G3' | 'G4' | 'G5';
+export const GATE_AFTER: Partial<Record<PhaseName, GateId>> = {
+  requirements: 'G1', clarify_apply: 'G2', architecture_design: 'G3', planning: 'G4', verification: 'G5',
+};
+
+export interface PhaseRecord {
+  status: PhaseState;
+  generation: number;
+  error_class: 'infrastructure' | 'interrupted' | 'verification_failed' | null;
+  error: string | null;
+}
+
+export interface GateRecord {
+  status: 'APPROVED' | 'SKIPPED';
+  actor_id: string;
+  actor_role: Role;
+  timestamp: string;
+  comment: string | null;
+  rationale?: string;
+  risk?: string;
+  compensating_control?: string;
+}
+
+export interface Question {
+  id: string;
+  question: string;
+  context: string;
+  options: string[];
+  recommended: string;
+  answer: { text: string; actor_id: string; timestamp: string } | null;
+}
+
+export interface IterationDoc {
+  id: string;
+  workspace_id: string;
+  title: string;
+  flow: 'feature' | 'defect_fix' | 'brownfield';
+  requirements: string;
+  state: IterationState;
+  previous_state: IterationState | null;
+  revision: number;
+  waiting_for: 'questions' | 'architecture_selection' | null;
+  phases: Record<PhaseName, PhaseRecord>;
+  passes: { used: number; max: number; current_counted: boolean };
+  gate: { id: GateId; opened_at: string; artifact_hashes: Record<string, string> } | null;
+  gates: Partial<Record<GateId, GateRecord>>;
+  questions: { items: Question[] } | null;
+  architecture: {
+    recommendation: Recommendation;
+    selection: (Selection & { actor_id: string; timestamp: string }) | null;
+  } | null;
+  artifacts: Partial<Record<PhaseName, { path: string; sha256: string }>>;
+  fix: { gate: GateId; target_phase: PhaseName; comment: string } | null;
+  blocker: string | null;
+  policy_hash: string;
+  simulation: { verify_failures: number };
+  created_at: string;
+  updated_at: string;
+}
+
+const text = z.string().trim().min(1);
+
+export const CreateWorkspaceInput = z.strictObject({
+  name: text.max(120),
+  oracle_profile: OracleProfileRef.nullish(),
+});
+export interface Workspace {
+  id: string;
+  name: string;
+  oracle_profile: z.infer<typeof OracleProfileRef> | null;
+  created_at: string;
+}
+
+export const CreateIterationInput = z.strictObject({
+  workspace_id: text,
+  title: text.max(200),
+  flow: z.enum(['feature', 'defect_fix', 'brownfield']),
+  requirements: text,
+  simulation: z.strictObject({ verify_failures: z.int().nonnegative().default(0) }).default({ verify_failures: 0 }),
+});
+
+export const Command = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('start') }),
+  z.strictObject({ type: z.literal('pause') }),
+  z.strictObject({ type: z.literal('resume') }),
+  z.strictObject({ type: z.literal('cancel') }),
+  z.strictObject({ type: z.literal('unblock') }),
+  z.strictObject({ type: z.literal('answer'), question_id: text, answer: text }),
+  z.strictObject({ type: z.literal('defer'), question_id: text, reason: text }),
+  z.strictObject({ type: z.literal('select_architecture'), selection: z.unknown() }),
+  z.strictObject({ type: z.literal('decide_gate'), gate_id: z.enum(['G1', 'G2', 'G3', 'G4', 'G5']), decision: GateDecision }),
+]);
+export type Command = z.input<typeof Command>;
+
+export interface Accepted {
+  job_id: string;
+  iteration_id: string;
+  revision: number;
+}
+
+export interface EngineEvent {
+  schema_version: 1;
+  id: number;
+  type: string;
+  occurred_at: string;
+  workspace_id: string;
+  iteration_id: string | null;
+  actor: Actor;
+  revision: number;
+  simulated: boolean;
+  data: Record<string, unknown>;
+}

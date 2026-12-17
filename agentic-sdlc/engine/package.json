@@ -11,9 +11,12 @@
     "schemas:check": "node scripts/export-schemas.ts --check"
   },
   "dependencies": {
+    "better-sqlite3": "13.2.0",
+    "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "9.6.0",
     "@types/node": "22.19.0",
     "eslint": "10.17.0",
     "typescript": "6.0.3",

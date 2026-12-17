@@ -1,0 +1,579 @@
+/**
+ * The engine: owns the journal, applies commands from people, and advances simulated work.
+ *
+ * Every change to an iteration happens inside one SQLite transaction together with its events.
+ * What to do next is derived from the persisted document (`nextAction`), so a restart needs no
+ * in-memory state to carry on.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { simulatedRecommendation, validateSelection } from '../architecture/catalogue.ts';
+import { MutationEnvelope } from '../contracts/index.ts';
+import { openJournal, type Db } from '../journal/db.ts';
+import { oracleReadiness, type OracleReadiness } from '../oracle/readiness.ts';
+import { writeFileAtomic } from '../platform/atomic-write.ts';
+import { resolveInside } from '../platform/paths.ts';
+import { parsePolicy, type Policy } from '../policy/policy.ts';
+import { resolveTransition, TransitionError } from '../state/machine.ts';
+import type { Role } from '../state/states.ts';
+import { iterationTransitions, phaseTransitions } from '../state/transitions.ts';
+import { EngineError } from './errors.ts';
+import {
+  Command, CreateIterationInput, CreateWorkspaceInput, GATE_AFTER, PHASES,
+  type Accepted, type Actor, type EngineEvent, type GateId, type IterationDoc, type PhaseName,
+  type PhaseRecord, type Question, type Workspace,
+} from './types.ts';
+
+type Awaitable = void | Promise<void>;
+
+export interface EngineOptions {
+  dataDir: string;
+  policyPath?: string;
+  /** Artificial duration of each simulated phase, so a person can watch the UI move. */
+  phaseDelayMs?: number;
+  /** Fault-injection points for tests. */
+  hooks?: {
+    beforeSideEffect?: (phase: PhaseName) => Awaitable;
+    afterSideEffect?: (phase: PhaseName) => Awaitable;
+  };
+}
+
+export interface Engine {
+  createWorkspace(actor: Actor, input: unknown, meta: { idempotency_key: string }): Workspace;
+  createIteration(actor: Actor, input: unknown, meta: { idempotency_key: string }): Accepted;
+  execute(actor: Actor, iterationId: string, command: Command, meta: { idempotency_key: string; expected_revision: number }): Accepted;
+  getIteration(id: string): IterationDoc;
+  listIterations(): IterationDoc[];
+  listWorkspaces(): Workspace[];
+  readiness(workspaceId: string): OracleReadiness;
+  events(after: number, limit?: number): EngineEvent[];
+  onEvent(listener: (event: EngineEvent) => void): () => void;
+  /** Performs one unit of scheduled work. Resolves to false when nothing is eligible. */
+  step(): Promise<boolean>;
+  runUntilIdle(): Promise<void>;
+  readonly policy: Policy;
+  close(): void;
+}
+
+const ENGINE_ACTOR: Actor = { id: 'engine', role: 'engine' };
+const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
+const now = (): string => new Date().toISOString();
+const defaultPolicyPath = fileURLToPath(new URL('../../../policy.yaml', import.meta.url));
+
+type NextAction =
+  | { kind: 'idle' }
+  | { kind: 'run'; phase: PhaseName }
+  | { kind: 'ask'; waitingFor: 'questions' | 'architecture_selection' }
+  | { kind: 'open_gate'; gate: GateId }
+  | { kind: 'begin_verification' }
+  | { kind: 'verification_failed' }
+  | { kind: 'fix_dispatch' }
+  | { kind: 'finish' }
+  | { kind: 'block'; reason: string };
+
+function freshPhase(): PhaseRecord {
+  return { status: 'PENDING', generation: 1, error_class: null, error: null };
+}
+
+function simulatedQuestions(): Question[] {
+  return [
+    { id: 'Q1', question: 'Who can see a saved record?', context: 'The requirements do not say whether records are private to a user or shared.', options: ['Only the person who created it', 'Everyone in the same department', 'All signed-in users'], recommended: 'Only the person who created it', answer: null },
+    { id: 'Q2', question: 'What happens when a record is deleted?', context: 'Deletion is required, but retention is not described.', options: ['Soft delete, keep for 30 days', 'Delete immediately'], recommended: 'Soft delete, keep for 30 days', answer: null },
+  ];
+}
+
+export function openEngine(options: EngineOptions): Engine {
+  const policy = parsePolicy(readFileSync(options.policyPath ?? defaultPolicyPath, 'utf8'));
+  const db: Db = openJournal(options.dataDir);
+  const listeners = new Set<(event: EngineEvent) => void>();
+  let pending: EngineEvent[] = [];
+  let closed = false;
+
+  const sql = {
+    getIteration: db.prepare<[string], { doc: string }>('SELECT doc FROM iterations WHERE id = ?'),
+    listIterations: db.prepare<[], { doc: string }>('SELECT doc FROM iterations ORDER BY id'),
+    putIteration: db.prepare<[string, string]>('INSERT INTO iterations (id, doc) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET doc = excluded.doc'),
+    countIterations: db.prepare<[], { n: number }>('SELECT count(*) AS n FROM iterations'),
+    getWorkspace: db.prepare<[string], { doc: string }>('SELECT doc FROM workspaces WHERE id = ?'),
+    listWorkspaces: db.prepare<[], { doc: string }>('SELECT doc FROM workspaces ORDER BY rowid'),
+    putWorkspace: db.prepare<[string, string]>('INSERT INTO workspaces (id, doc) VALUES (?, ?)'),
+    addEvent: db.prepare<[string, string, string, string | null, string, string, number, string]>(
+      'INSERT INTO events (type, occurred_at, workspace_id, iteration_id, actor_id, actor_role, revision, simulated, data) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)',
+    ),
+    events: db.prepare<[number, number], { id: number; type: string; occurred_at: string; workspace_id: string; iteration_id: string | null; actor_id: string; actor_role: Role; revision: number; simulated: number; data: string }>(
+      'SELECT * FROM events WHERE id > ? ORDER BY id LIMIT ?',
+    ),
+    getKey: db.prepare<[string], { request_hash: string; response: string }>('SELECT request_hash, response FROM idempotency WHERE key = ?'),
+    putKey: db.prepare<[string, string, string]>('INSERT INTO idempotency (key, request_hash, response) VALUES (?, ?, ?)'),
+    addJob: db.prepare<[string, string, string, number, string]>("INSERT INTO jobs (id, iteration_id, phase, generation, status, started_at) VALUES (?, ?, ?, ?, 'running', ?)"),
+    endJob: db.prepare<[string, string | null, string, string]>('UPDATE jobs SET status = ?, error = ?, ended_at = ? WHERE id = ?'),
+    interruptJobs: db.prepare<[string]>("UPDATE jobs SET status = 'interrupted', error = 'engine stopped while the job was running', ended_at = ? WHERE status = 'running'"),
+    attempts: db.prepare<[string, string, number], { n: number }>('SELECT count(*) AS n FROM jobs WHERE iteration_id = ? AND phase = ? AND generation = ?'),
+  };
+
+  function load(id: string): IterationDoc {
+    const row = sql.getIteration.get(id);
+    if (!row) throw new EngineError('not_found', `iteration ${id} does not exist`);
+    return JSON.parse(row.doc) as IterationDoc;
+  }
+
+  function emit(doc: Pick<IterationDoc, 'workspace_id' | 'revision'> & { id: string | null }, type: string, actor: Actor, data: Record<string, unknown> = {}): void {
+    const occurred_at = now();
+    const info = sql.addEvent.run(type, occurred_at, doc.workspace_id, doc.id, actor.id, actor.role, doc.revision, JSON.stringify(data));
+    pending.push({ schema_version: 1, id: Number(info.lastInsertRowid), type, occurred_at, workspace_id: doc.workspace_id, iteration_id: doc.id, actor, revision: doc.revision, simulated: true, data });
+  }
+
+  function save(doc: IterationDoc): void {
+    doc.updated_at = now();
+    sql.putIteration.run(doc.id, JSON.stringify(doc));
+  }
+
+  /** Runs `fn` in a transaction and publishes its events only after the commit. */
+  function atomically<T>(fn: () => T): T {
+    pending = [];
+    try {
+      const result = db.transaction(fn).immediate();
+      const committed = pending;
+      pending = [];
+      for (const event of committed) for (const listener of listeners) listener(event);
+      return result;
+    } catch (e) {
+      pending = [];
+      if (e instanceof TransitionError) throw new EngineError(e.code === 'forbidden_role' ? 'forbidden' : 'conflict', e.message);
+      throw e;
+    }
+  }
+
+  function once<T>(key: string, request: unknown, fn: () => T): T {
+    const hash = sha256(JSON.stringify(request));
+    return atomically(() => {
+      const seen = sql.getKey.get(key);
+      if (seen) {
+        if (seen.request_hash !== hash) throw new EngineError('conflict', 'this idempotency key was already used for a different request');
+        return JSON.parse(seen.response) as T;
+      }
+      const result = fn();
+      sql.putKey.run(key, hash, JSON.stringify(result));
+      return result;
+    });
+  }
+
+  function move(doc: IterationDoc, command: string, actor: Actor, satisfied: readonly string[] = [], data: Record<string, unknown> = {}): void {
+    const result = resolveTransition(iterationTransitions, { command, state: doc.state, previous: doc.previous_state, role: actor.role, satisfied: new Set(satisfied) });
+    doc.state = result.to;
+    doc.previous_state = result.previous;
+    doc.revision += 1;
+    emit(doc, result.event, actor, data);
+  }
+
+  function movePhase(doc: IterationDoc, phase: PhaseName, command: string, satisfied: readonly string[], data: Record<string, unknown> = {}): void {
+    const record = doc.phases[phase];
+    const result = resolveTransition(phaseTransitions, { command, state: record.status, previous: null, role: 'engine', satisfied: new Set(satisfied) });
+    record.status = result.to;
+    doc.revision += 1;
+    emit(doc, result.event, ENGINE_ACTOR, { phase, ...data });
+  }
+
+  function requireRole(actor: Actor, tableCommand: string): void {
+    const allowed = iterationTransitions.some((t) => t.command === tableCommand && t.roles.includes(actor.role));
+    if (!allowed) throw new EngineError('forbidden', `role ${actor.role} may not ${tableCommand}`);
+  }
+
+  function artifactUnchanged(path: string, hash: string): boolean {
+    const absolute = resolveInside(options.dataDir, path);
+    return existsSync(absolute) && sha256(readFileSync(absolute)) === hash;
+  }
+
+  function nextAction(doc: IterationDoc): NextAction {
+    if (doc.state === 'FIX_REQUESTED') return { kind: 'fix_dispatch' };
+    if (doc.state !== 'RUNNING' && doc.state !== 'VERIFYING') return { kind: 'idle' };
+    for (const phase of PHASES) {
+      const record = doc.phases[phase];
+      if (record.status === 'SUCCEEDED' || record.status === 'SKIPPED') {
+        if (phase === 'specify' && !doc.questions?.items.every((q) => q.answer)) return { kind: 'ask', waitingFor: 'questions' };
+        if (phase === 'architecture_assess' && !doc.architecture?.selection) return { kind: 'ask', waitingFor: 'architecture_selection' };
+        const gate = GATE_AFTER[phase];
+        if (gate && !doc.gates[gate]) return { kind: 'open_gate', gate };
+        continue;
+      }
+      if (phase === 'verification') {
+        if (doc.state === 'RUNNING') return { kind: 'begin_verification' };
+        if (record.status === 'FAILED' && record.error_class === 'verification_failed') return { kind: 'verification_failed' };
+      }
+      if (record.status === 'FAILED') {
+        const used = sql.attempts.get(doc.id, phase, record.generation)?.n ?? 0;
+        if (used >= policy.limits.max_job_attempts) return { kind: 'block', reason: `${phase} failed ${used} times: ${record.error ?? 'unknown error'}` };
+      }
+      if (phase === 'implementation' && !doc.passes.current_counted && doc.passes.used >= doc.passes.max) {
+        return { kind: 'block', reason: `all ${doc.passes.max} implementation passes have been used` };
+      }
+      return { kind: 'run', phase };
+    }
+    return { kind: 'finish' };
+  }
+
+  /** Marks `target` and everything after it as needing to run again, and withdraws the approvals that covered them. */
+  function invalidateFrom(doc: IterationDoc, target: PhaseName): void {
+    const from = PHASES.indexOf(target);
+    for (const phase of PHASES.slice(from)) {
+      const record = doc.phases[phase];
+      if (record.status === 'SUCCEEDED' || record.status === 'SKIPPED') movePhase(doc, phase, 'invalidate', ['upstream_changed']);
+      if (record.status !== 'PENDING') record.generation += 1;
+      record.error = null;
+      record.error_class = null;
+      Reflect.deleteProperty(doc.artifacts, phase);
+      const gate = GATE_AFTER[phase];
+      if (gate) Reflect.deleteProperty(doc.gates, gate);
+    }
+    if (from <= PHASES.indexOf('specify')) doc.questions = null;
+    if (from <= PHASES.indexOf('architecture_assess')) doc.architecture = null;
+    doc.passes.current_counted = false;
+  }
+
+  function applyNonPhaseAction(id: string, action: Exclude<NextAction, { kind: 'idle' } | { kind: 'run' }>): void {
+    atomically(() => {
+      const doc = load(id);
+      // Re-derive inside the transaction: a command may have landed since the scheduler looked.
+      if (JSON.stringify(nextAction(doc)) !== JSON.stringify(action)) return;
+      switch (action.kind) {
+        case 'ask':
+          if (action.waitingFor === 'questions') doc.questions ??= { items: simulatedQuestions() };
+          else doc.architecture ??= { recommendation: simulatedRecommendation(sha256(doc.requirements)), selection: null };
+          doc.waiting_for = action.waitingFor;
+          move(doc, 'ask_clarification', ENGINE_ACTOR, [], { kind: action.waitingFor });
+          break;
+        case 'open_gate': {
+          const hashes: Record<string, string> = {};
+          for (const artifact of Object.values(doc.artifacts)) hashes[artifact.path] = artifact.sha256;
+          doc.gate = { id: action.gate, opened_at: now(), artifact_hashes: hashes };
+          move(doc, 'open_gate', ENGINE_ACTOR, [], { gate_id: action.gate });
+          break;
+        }
+        case 'begin_verification':
+          move(doc, 'begin_verification', ENGINE_ACTOR, ['implementation_pass_finished']);
+          break;
+        case 'verification_failed':
+          if (doc.passes.used < doc.passes.max) {
+            const record = doc.phases.implementation;
+            movePhase(doc, 'implementation', 'invalidate', ['upstream_changed']);
+            record.generation += 1;
+            const verification = doc.phases.verification;
+            verification.generation += 1;
+            verification.error = null;
+            verification.error_class = null;
+            doc.passes.current_counted = false;
+            move(doc, 'verification_retry', ENGINE_ACTOR, ['verification_failed', 'pass_budget_remaining']);
+          } else {
+            move(doc, 'verification_exhausted', ENGINE_ACTOR, ['verification_failed', 'pass_budget_exhausted']);
+          }
+          break;
+        case 'fix_dispatch': {
+          if (!doc.fix) throw new Error(`${id} is FIX_REQUESTED without a recorded fix`);
+          invalidateFrom(doc, doc.fix.target_phase);
+          doc.fix = null;
+          move(doc, 'fix_dispatch', ENGINE_ACTOR);
+          break;
+        }
+        case 'finish':
+          move(doc, 'open_merge_requests', ENGINE_ACTOR, ['final_gate_approved', 'approvals_valid']);
+          move(doc, 'merge_started', ENGINE_ACTOR, ['merge_authorized', 'required_pipelines_succeeded']);
+          move(doc, 'all_merged', ENGINE_ACTOR, ['all_participating_mrs_merged']);
+          move(doc, 'complete', ENGINE_ACTOR);
+          break;
+        case 'block':
+          doc.blocker = action.reason;
+          move(doc, 'block', ENGINE_ACTOR, [], { reason: action.reason });
+          break;
+      }
+      save(doc);
+    });
+  }
+
+  async function runPhase(id: string, phase: PhaseName): Promise<void> {
+    const jobId = randomUUID();
+    const started = atomically(() => {
+      const doc = load(id);
+      const action = nextAction(doc);
+      if (action.kind !== 'run' || action.phase !== phase) return null;
+      const record = doc.phases[phase];
+      movePhase(doc, phase, record.status === 'PENDING' ? 'start' : 'rerun', ['attempt_budget_remaining']);
+      if (phase === 'implementation' && !doc.passes.current_counted) {
+        doc.passes.used += 1;
+        doc.passes.current_counted = true;
+      }
+      sql.addJob.run(jobId, id, phase, record.generation, now());
+      save(doc);
+      return { generation: record.generation, title: doc.title };
+    });
+    if (!started) return;
+
+    let outcome: { path: string; sha256: string; side_effect: 'written' | 'reconciled' } | { error: string };
+    try {
+      if (options.phaseDelayMs) await new Promise((r) => setTimeout(r, options.phaseDelayMs));
+      await options.hooks?.beforeSideEffect?.(phase);
+      const path = `artifacts/${id}/${phase}.g${started.generation}.md`;
+      const content = `# ${phase} (simulated)\n\nIteration ${id}: ${started.title}\nGeneration ${started.generation}\n\nNo model or tool produced this file. M3 replaces simulated phases with real ones.\n`;
+      const hash = sha256(content);
+      // Reconcile before acting: an earlier attempt may have done this and died before committing.
+      let sideEffect: 'written' | 'reconciled' = 'reconciled';
+      if (!artifactUnchanged(path, hash)) {
+        const absolute = resolveInside(options.dataDir, path);
+        mkdirSync(dirname(absolute), { recursive: true });
+        await writeFileAtomic(absolute, content);
+        sideEffect = 'written';
+      }
+      await options.hooks?.afterSideEffect?.(phase);
+      outcome = { path, sha256: hash, side_effect: sideEffect };
+    } catch (e) {
+      outcome = { error: e instanceof Error ? e.message : String(e) };
+    }
+    if (closed) return;
+
+    atomically(() => {
+      // Reload: the iteration may have been paused or canceled while the work ran.
+      // The outcome is recorded regardless; only scheduling depends on the state.
+      const doc = load(id);
+      const record = doc.phases[phase];
+      const attempt = sql.attempts.get(id, phase, record.generation)?.n ?? 0;
+      if ('error' in outcome) {
+        record.error_class = 'infrastructure';
+        record.error = outcome.error;
+        movePhase(doc, phase, 'fail', [], { attempt, error_class: 'infrastructure' });
+        sql.endJob.run('failed', outcome.error, now(), jobId);
+      } else if (phase === 'verification' && doc.passes.used <= doc.simulation.verify_failures) {
+        record.error_class = 'verification_failed';
+        record.error = 'simulated verification failure';
+        movePhase(doc, phase, 'fail', [], { attempt, error_class: 'verification_failed' });
+        sql.endJob.run('succeeded', null, now(), jobId);
+      } else {
+        record.error_class = null;
+        record.error = null;
+        doc.artifacts[phase] = { path: outcome.path, sha256: outcome.sha256 };
+        movePhase(doc, phase, 'succeed', ['outputs_validated'], { attempt, side_effect: outcome.side_effect });
+        sql.endJob.run('succeeded', null, now(), jobId);
+      }
+      save(doc);
+    });
+  }
+
+  function recover(): void {
+    atomically(() => {
+      sql.interruptJobs.run(now());
+      for (const row of sql.listIterations.all()) {
+        const doc = JSON.parse(row.doc) as IterationDoc;
+        let changed = false;
+        for (const phase of PHASES) {
+          const record = doc.phases[phase];
+          if (record.status !== 'RUNNING') continue;
+          record.error_class = 'interrupted';
+          record.error = 'the engine stopped while this phase was running';
+          movePhase(doc, phase, 'fail', [], { error_class: 'interrupted' });
+          changed = true;
+        }
+        if (changed) save(doc);
+      }
+    });
+  }
+
+  function apply(actor: Actor, doc: IterationDoc, command: Command): void {
+    switch (command.type) {
+      case 'start':
+      case 'pause':
+      case 'resume':
+      case 'cancel':
+        move(doc, command.type, actor, ['previous_state_recorded']);
+        break;
+      case 'unblock': {
+        move(doc, 'unblock', actor, ['blocker_resolved', 'previous_state_recorded']);
+        doc.blocker = null;
+        // A person looked at it and chose to continue: failed phases get a fresh set of attempts.
+        for (const phase of PHASES) {
+          const record = doc.phases[phase];
+          if (record.status === 'FAILED' && record.error_class !== 'verification_failed') record.generation += 1;
+        }
+        break;
+      }
+      case 'answer': {
+        const question = doc.questions?.items.find((q) => q.id === command.question_id);
+        if (doc.state !== 'WAITING_CLARIFICATION' || doc.waiting_for !== 'questions') throw new EngineError('conflict', 'this iteration is not waiting for clarification answers');
+        if (!question) throw new EngineError('not_found', `question ${command.question_id} does not exist`);
+        question.answer = { text: command.answer.trim(), actor_id: actor.id, timestamp: now() };
+        if (doc.questions?.items.every((q) => q.answer)) {
+          doc.waiting_for = null;
+          move(doc, 'clarifications_answered', actor, ['no_open_questions']);
+        } else {
+          doc.revision += 1;
+          emit(doc, 'clarification.answered', actor, { question_id: question.id });
+        }
+        break;
+      }
+      case 'defer': {
+        if (doc.state !== 'WAITING_CLARIFICATION' || doc.waiting_for !== 'questions') throw new EngineError('conflict', 'this iteration is not waiting for clarification answers');
+        if (!doc.questions?.items.some((q) => q.id === command.question_id && !q.answer)) throw new EngineError('not_found', `open question ${command.question_id} does not exist`);
+        doc.blocker = command.reason.trim();
+        move(doc, 'defer_clarification', actor, [], { question_id: command.question_id });
+        break;
+      }
+      case 'select_architecture': {
+        if (doc.state !== 'WAITING_CLARIFICATION' || doc.waiting_for !== 'architecture_selection' || !doc.architecture) throw new EngineError('conflict', 'this iteration is not waiting for an architecture selection');
+        const result = validateSelection(command.selection, doc.architecture.recommendation);
+        if (!result.ok) throw new EngineError('invalid', result.message);
+        doc.architecture.selection = { ...result.selection, actor_id: actor.id, timestamp: now() };
+        doc.waiting_for = null;
+        move(doc, 'clarifications_answered', actor, ['no_open_questions'], { kind: 'architecture_selection' });
+        break;
+      }
+      case 'decide_gate':
+        decide(actor, doc, command.gate_id, command.decision);
+        break;
+    }
+  }
+
+  function decide(actor: Actor, doc: IterationDoc, gateId: GateId, decision: Extract<Command, { type: 'decide_gate' }>['decision']): void {
+    const open = doc.gate;
+    if (doc.state !== 'WAITING_GATE' || open?.id !== gateId) throw new EngineError('conflict', `${gateId} is not the gate awaiting a decision`);
+    const rules = policy.gates[gateId];
+    const record = { actor_id: actor.id, actor_role: actor.role, timestamp: now() };
+    const verified = ['gate_revision_matches'];
+    if (Object.entries(open.artifact_hashes).every(([path, hash]) => artifactUnchanged(path, hash))) verified.push('gate_inputs_unchanged');
+
+    switch (decision.action) {
+      case 'APPROVE':
+        move(doc, 'gate_approve', actor, verified, { gate_id: gateId });
+        doc.gates[gateId] = { status: 'APPROVED', ...record, comment: decision.comment?.trim() || null };
+        break;
+      case 'SKIP':
+        if (!rules.skippable) throw new EngineError('policy', rules.skip_forbidden_reason ?? `${gateId} cannot be skipped`);
+        move(doc, 'gate_skip', actor, [...verified, 'gate_is_skippable', 'skip_record_complete'], { gate_id: gateId });
+        doc.gates[gateId] = { status: 'SKIPPED', ...record, comment: null, rationale: decision.rationale, risk: decision.risk, compensating_control: decision.compensating_control };
+        break;
+      case 'FIX': {
+        if (!rules.fix_targets.includes(decision.target_phase)) throw new EngineError('invalid', `${decision.target_phase} is not a valid Fix target for ${gateId}; choose one of ${rules.fix_targets.join(', ')}`);
+        move(doc, 'gate_fix', actor, [...verified, 'comment_present', 'target_phase_valid'], { gate_id: gateId, target_phase: decision.target_phase, comment: decision.comment });
+        doc.fix = { gate: gateId, target_phase: decision.target_phase as PhaseName, comment: decision.comment };
+        break;
+      }
+    }
+    doc.gate = null;
+  }
+
+  function tableCommandFor(command: unknown): string | null {
+    const c = command as { type?: unknown; decision?: { action?: unknown } } | null;
+    switch (c?.type) {
+      case 'start': case 'pause': case 'resume': case 'cancel': case 'unblock': return c.type;
+      case 'answer': return 'clarifications_answered';
+      case 'defer': return 'defer_clarification';
+      // Confirming an architecture is an approval-grade decision.
+      case 'select_architecture': return 'gate_approve';
+      case 'decide_gate': return c.decision?.action === 'FIX' ? 'gate_fix' : c.decision?.action === 'SKIP' ? 'gate_skip' : 'gate_approve';
+      default: return null;
+    }
+  }
+
+  const engine: Engine = {
+    policy,
+
+    createWorkspace(actor, input, meta) {
+      if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not create a workspace`);
+      const parsed = CreateWorkspaceInput.safeParse(input);
+      if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      return once(meta.idempotency_key, ['createWorkspace', actor, parsed.data], () => {
+        const workspace: Workspace = { id: randomUUID(), name: parsed.data.name, oracle_profile: parsed.data.oracle_profile ?? null, created_at: now() };
+        sql.putWorkspace.run(workspace.id, JSON.stringify(workspace));
+        emit({ id: null, workspace_id: workspace.id, revision: 0 }, 'workspace.created', actor, { name: workspace.name });
+        return workspace;
+      });
+    },
+
+    createIteration(actor, input, meta) {
+      requireRole(actor, 'provision');
+      const parsed = CreateIterationInput.safeParse(input);
+      if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      return once(meta.idempotency_key, ['createIteration', actor, parsed.data], () => {
+        if (!sql.getWorkspace.get(parsed.data.workspace_id)) throw new EngineError('not_found', `workspace ${parsed.data.workspace_id} does not exist`);
+        const at = now();
+        const doc: IterationDoc = {
+          id: `I-${String((sql.countIterations.get()?.n ?? 0) + 1).padStart(4, '0')}`,
+          ...parsed.data,
+          state: 'DRAFT', previous_state: null, revision: 0, waiting_for: null,
+          phases: Object.fromEntries(PHASES.map((p) => [p, freshPhase()])) as IterationDoc['phases'],
+          passes: { used: 0, max: policy.limits.max_implementation_passes, current_counted: false },
+          gate: null, gates: {}, questions: null, architecture: null, artifacts: {}, fix: null, blocker: null,
+          policy_hash: policy.hash, created_at: at, updated_at: at,
+        };
+        move(doc, 'provision', actor);
+        move(doc, 'provisioned', ENGINE_ACTOR, ['resources_verified']);
+        save(doc);
+        return { job_id: randomUUID(), iteration_id: doc.id, revision: doc.revision };
+      });
+    },
+
+    execute(actor, iterationId, rawCommand, meta) {
+      const tableCommand = tableCommandFor(rawCommand);
+      if (!tableCommand) throw new EngineError('invalid', 'unknown command type');
+      requireRole(actor, tableCommand);
+      const parsed = Command.safeParse(rawCommand);
+      if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      const envelope = MutationEnvelope.safeParse(meta);
+      if (!envelope.success) throw new EngineError('invalid', envelope.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      const { idempotency_key, expected_revision } = envelope.data;
+      return once(idempotency_key, ['execute', actor, iterationId, parsed.data, expected_revision], () => {
+        const doc = load(iterationId);
+        if (doc.revision !== expected_revision) throw new EngineError('conflict', `this iteration has changed since you loaded it (expected revision ${expected_revision}, now ${doc.revision})`);
+        apply(actor, doc, parsed.data);
+        save(doc);
+        return { job_id: randomUUID(), iteration_id: doc.id, revision: doc.revision };
+      });
+    },
+
+    getIteration: load,
+    listIterations: () => sql.listIterations.all().map((r) => JSON.parse(r.doc) as IterationDoc),
+    listWorkspaces: () => sql.listWorkspaces.all().map((r) => JSON.parse(r.doc) as Workspace),
+    readiness(workspaceId) {
+      const row = sql.getWorkspace.get(workspaceId);
+      if (!row) throw new EngineError('not_found', `workspace ${workspaceId} does not exist`);
+      return oracleReadiness((JSON.parse(row.doc) as Workspace).oracle_profile);
+    },
+    events: (after, limit = 1000) =>
+      sql.events.all(after, limit).map((r) => ({
+        schema_version: 1, id: r.id, type: r.type, occurred_at: r.occurred_at, workspace_id: r.workspace_id, iteration_id: r.iteration_id,
+        actor: { id: r.actor_id, role: r.actor_role }, revision: r.revision, simulated: r.simulated === 1,
+        data: JSON.parse(r.data) as Record<string, unknown>,
+      })),
+    onEvent(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+
+    async step() {
+      for (const doc of engine.listIterations()) {
+        const action = nextAction(doc);
+        if (action.kind === 'idle') continue;
+        if (action.kind === 'run') await runPhase(doc.id, action.phase);
+        else applyNonPhaseAction(doc.id, action);
+        return true;
+      }
+      return false;
+    },
+    async runUntilIdle() {
+      // Bounded: a full flow is well under this, so hitting it means a scheduling bug.
+      for (let i = 0; i < 2000; i++) if (closed || !(await engine.step())) return;
+      throw new Error('scheduler did not reach an idle state');
+    },
+    close() {
+      closed = true;
+      listeners.clear();
+      db.close();
+    },
+  };
+
+  try {
+    recover();
+  } catch (e) {
+    db.close();
+    throw e;
+  }
+  return engine;
+}

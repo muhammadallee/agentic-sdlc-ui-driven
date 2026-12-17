@@ -1,0 +1,45 @@
+/** The execution journal. One engine process owns the file for as long as it is open. */
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { EngineError } from '../engine/errors.ts';
+
+export type Db = Database.Database;
+
+const schema = `
+CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS iterations (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  type TEXT NOT NULL, occurred_at TEXT NOT NULL, workspace_id TEXT NOT NULL, iteration_id TEXT,
+  actor_id TEXT NOT NULL, actor_role TEXT NOT NULL, revision INTEGER NOT NULL,
+  simulated INTEGER NOT NULL, data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS idempotency (key TEXT PRIMARY KEY, request_hash TEXT NOT NULL, response TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY, iteration_id TEXT NOT NULL, phase TEXT NOT NULL, generation INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'failed', 'interrupted')),
+  error TEXT, started_at TEXT NOT NULL, ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS jobs_by_phase ON jobs (iteration_id, phase, generation);
+PRAGMA user_version = 1;
+`;
+
+export function openJournal(dataDir: string): Db {
+  mkdirSync(dataDir, { recursive: true });
+  const db = new Database(join(dataDir, 'journal.db'), { timeout: 250 });
+  try {
+    db.pragma('locking_mode = EXCLUSIVE');
+    db.pragma('journal_mode = WAL');
+    db.pragma('synchronous = FULL');
+    // The first write acquires the exclusive lock, which is then held until close().
+    db.exec(`BEGIN EXCLUSIVE; ${schema} COMMIT;`);
+  } catch (e) {
+    db.close();
+    if (e instanceof Database.SqliteError && e.code.startsWith('SQLITE_BUSY')) {
+      throw new EngineError('locked', 'another engine process already owns this data directory');
+    }
+    throw e;
+  }
+  return db;
+}
