@@ -29,6 +29,16 @@ const Config = z.strictObject({
   repositories: z.strictObject({ backend: Repository.optional(), frontend: Repository.optional() }),
 });
 
+function hasCredential(remote: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(remote);
+  } catch {
+    return false; // A local path or scp-style `git@host:path`.
+  }
+  return url.password !== '' || (/^https?:$/.test(url.protocol) && url.username !== '');
+}
+
 function readConfig(dataDir: string, workspaceId: string): WorkspaceLiveConfig {
   const file = resolveInside(dataDir, `config/workspaces/${workspaceId}.json`);
   if (!existsSync(file)) return { repositories: {} };
@@ -41,6 +51,9 @@ function readConfig(dataDir: string, workspaceId: string): WorkspaceLiveConfig {
   const parsed = Config.safeParse(raw);
   if (!parsed.success) throw new PhaseBlockedError(`${file} is not a valid live configuration: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
   const { backend, frontend } = parsed.data.repositories;
+  for (const [role, repository] of Object.entries(parsed.data.repositories)) {
+    if (repository && hasCredential(repository.remote)) throw new PhaseBlockedError(`The ${role} remote in ${file} contains a credential. Take it out of the URL: it would end up in logs and error messages. The token is read from the operating system's credential store.`);
+  }
   return { repositories: { ...(backend ? { backend } : {}), ...(frontend ? { frontend } : {}) } };
 }
 

@@ -5,7 +5,7 @@
  * to execute is run by the engine. Its final answer is validated here, independently of the CLI.
  */
 import { execFile, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
@@ -28,6 +28,8 @@ export interface ClaudeRequest<T> {
   cwd: string;
   prompt: string;
   access: 'read' | 'edit';
+  /** `cwd` holds code from a repository. No skills are offered, and agent configuration anywhere in it stops the run. */
+  untrusted?: boolean;
   model: string;
   budgetUsd: number;
   timeoutMs: number;
@@ -68,6 +70,19 @@ function jsonSchemaFor(schema: z.ZodType): string {
 // Files in a workspace that can make Claude Code run commands or connect to servers.
 const UNSAFE_FILES = ['.claude/settings.json', '.claude/settings.local.json', '.mcp.json'];
 
+function findAgentConfiguration(dir: string, within = ''): string | null {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const name = entry.name.toLowerCase();
+    const path = within ? `${within}/${entry.name}` : entry.name;
+    if (name === '.claude' || name === '.mcp.json') return path;
+    if (entry.isDirectory() && name !== '.git') {
+      const found = findAgentConfiguration(join(dir, entry.name), path);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
 function killTree(pid: number): void {
   if (process.platform === 'win32') {
     execFile('taskkill', ['/PID', String(pid), '/T', '/F'], () => undefined);
@@ -81,14 +96,17 @@ function killTree(pid: number): void {
 }
 
 export function runClaude<T = undefined>(request: ClaudeRequest<T>): Promise<ClaudeResult<T>> {
-  const unsafe = UNSAFE_FILES.find((file) => existsSync(join(request.cwd, file)));
+  const unsafe = request.untrusted
+    ? findAgentConfiguration(request.cwd)
+    : UNSAFE_FILES.find((file) => existsSync(join(request.cwd, file)));
   if (unsafe) return Promise.reject(new ClaudeError('unsafe_workspace', `${unsafe} exists in the workspace. It could make Claude Code run commands, so no agent was started.`));
   if (request.signal?.aborted) return Promise.reject(new ClaudeError('canceled', 'the run was canceled before it started'));
 
   const edit = request.access === 'edit';
-  const tools = ['Read', 'Glob', 'Grep', 'Skill', ...(edit ? ['Write', 'Edit'] : [])];
+  const skills = request.untrusted ? [] : ['Skill'];
+  const tools = ['Read', 'Glob', 'Grep', ...skills, ...(edit ? ['Write', 'Edit'] : [])];
   // Path-scoped: a bare Read or Write rule would reach outside the workspace (see spike S1).
-  const allowed = ['Skill', 'Read(./**)', ...(edit ? ['Edit(./**)'] : [])];
+  const allowed = [...skills, 'Read(./**)', ...(edit ? ['Edit(./**)'] : [])];
   const args = [
     ...(request.command?.args ?? []),
     '-p', '--model', request.model,

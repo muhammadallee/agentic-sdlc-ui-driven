@@ -6,6 +6,7 @@
  */
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { hideAgentFiles } from './agent-files.ts';
 import { PhaseBlockedError, type PhaseContext, type PhaseRunner } from '../engine/phase-runner.ts';
 import { ensureRepository, git, iterationBranch, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
 import { data, preamble } from './prompt.ts';
@@ -126,8 +127,9 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
         const content = ctx.inputs[phase];
         return content === undefined ? [] : [data(phase, content)];
       });
+      const restoreAgentFiles = hideAgentFiles(workTree);
       await agentFor(options.agent, ctx, pkg.id)({
-        cwd: workTree, access: 'edit', signal: ctx.signal,
+        cwd: workTree, untrusted: true, access: 'edit', signal: ctx.signal,
         prompt: [
           preamble(options.guidelinesDir, ctx),
           `Implement work package ${pkg.id}: ${pkg.title}`,
@@ -142,6 +144,7 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
       ctx.signal.throwIfAborted();
 
       assertPlainTree(workTree, pkg.id);
+      restoreAgentFiles();
       // --force: an ignore file the agent wrote must not decide which of its writes we get to see.
       await git(['add', '--all', '--force'], at);
       const changed = (await git(['diff', '--cached', '--name-only', '--no-renames', '-z', head], at)).split('\0').filter(Boolean);

@@ -16,6 +16,7 @@ import { resolveInside } from '../platform/paths.ts';
 import { runSpecKitStep } from '../speckit/adapter.ts';
 import { data, preamble } from './prompt.ts';
 import { git, iterationBranch, repositoryPath, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
+import { hideAgentFiles } from './agent-files.ts';
 import { agentFor, type Agent } from './runner.ts';
 
 export interface VerificationOptions {
@@ -125,7 +126,11 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
       stagingRoot: join(options.dataDir, 'staging'),
       init: async (dir) => {
         await options.specKitInit(dir);
-        for (const target of all) await checkout(target, join(dir, 'code', target.role), join(scratch, `index-converge-${target.role}`));
+        for (const target of all) {
+          const into = join(dir, 'code', target.role);
+          await checkout(target, into, join(scratch, `index-converge-${target.role}`));
+          hideAgentFiles(into);
+        }
       },
       invoke: async ({ dir, featureDir }) => {
         const at = (file: string) => join(dir, featureDir, file);

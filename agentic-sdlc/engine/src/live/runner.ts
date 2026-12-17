@@ -22,6 +22,8 @@ export interface AgentRequest<T> {
   cwd: string;
   prompt: string;
   access: 'read' | 'edit';
+  /** The directory holds code from a repository, which must not be able to configure the agent. */
+  untrusted?: boolean;
   schema?: z.ZodType<T>;
   signal: AbortSignal;
   /** Told what the run cost, whether or not it succeeded, when that is known. */
