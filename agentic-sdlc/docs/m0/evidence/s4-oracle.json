@@ -1,8 +1,8 @@
 {
   "spike": "S4",
-  "ranAt": "2026-12-17T01:40:48.452Z",
-  "platform": "win32-x64",
-  "dockerServer": null,
+  "ranAt": "2026-12-17T21:02:26.007Z",
+  "platform": "linux-x64",
+  "dockerServer": "podman 4.9.3",
   "checks": [
     {
       "name": "JDK 21: Spring Boot 4.2.0 app and Oracle integration test compile; enforcer passes",
@@ -27,8 +27,8 @@
     },
     {
       "name": "JDK 21: migration and JPA tests against Oracle Database Free",
-      "status": "BLOCKED",
-      "detail": "Docker daemon is not reachable on this machine"
+      "status": "PASS",
+      "detail": "Tests run: 3, Failures: 0, Errors: 0, Skipped: 0"
     },
     {
       "name": "JDK 25: Spring Boot 4.2.0 app and Oracle integration test compile; enforcer passes",
@@ -53,8 +53,9 @@
     },
     {
       "name": "JDK 25: migration and JPA tests against Oracle Database Free",
-      "status": "BLOCKED",
-      "detail": "Docker daemon is not reachable on this machine"
+      "status": "PASS",
+      "detail": "Tests run: 3, Failures: 0, Errors: 0, Skipped: 0"
     }
-  ]
+  ],
+  "environment": "Ubuntu 24.04.5 in WSL2 on the development PC, rootful podman 4.9.3 serving the Docker API to Testcontainers (TESTCONTAINERS_RYUK_DISABLED=true), image gvenzl/oracle-free 23-slim-faststart at the digest pinned in the test. Not run with Docker Desktop."
 }

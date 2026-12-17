@@ -6,7 +6,7 @@
 
 Defect Fix and Brownfield work from the UI, there is a settings screen, and the two-computer release scenario passes. Hardening found three real bugs in work from earlier milestones; all three are fixed.
 
-**This is not production ready.** It has never run against a real GitLab, never run against Oracle and never run on Linux. Of the 66 acceptance criteria, 18 are proven, 22 pass against stand-ins, 13 are partly done, 3 are blocked and 10 are not built. Details: [acceptance-matrix.md](acceptance-matrix.md).
+**This is not production ready.** It has never run against a real GitLab, and no backend written by an agent has run against Oracle. Of the 66 acceptance criteria, 19 are proven, 24 pass against stand-ins, 13 are partly done and 10 are not built (counts as of 18 December 2026, after the post-M6 work). Details: [acceptance-matrix.md](acceptance-matrix.md).
 
 ## Exit criteria
 
@@ -63,7 +63,7 @@ In the order I would fix them.
 
 1. Build and test commands run repository code on this PC without a sandbox.
 2. Never run against a real GitLab. No sandbox token was provided.
-3. Never run against Oracle, or on Linux. Docker was not running.
+3. ~~Never run against Oracle, or on Linux.~~ Both were run after M6 closed: [Linux](evidence/linux-run.txt), [Oracle with a reference app](../m0/evidence/s4-oracle.json). Still open: a backend written by an agent, against Oracle.
 4. `CLAUDE.md` and `AGENTS.md` are never generated into application repositories (AC-04). The generator exists; nothing calls it.
 5. No API inventory CSV (AC-58), and the backend and frontend engineering rules in AC-59 to AC-64 are guidance to agents with no check behind them.
 6. Spec Kit's `checklist` step is not run (AC-48).

@@ -3,6 +3,7 @@ package dev.agenticsdlc.spike;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.sql.Connection;
+import java.time.Duration;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
@@ -23,8 +24,11 @@ class OracleMigrationIT {
     @Container
     @ServiceConnection
     static OracleContainer oracle = new OracleContainer(
-            DockerImageName.parse("gvenzl/oracle-free:23-slim-faststart@sha256:cebd977833411a42170777d8e9ccf616a028a2bb137ae96498354ab6c7510268")
-                    .asCompatibleSubstituteFor("gvenzl/oracle-free"));
+            // Tag 23-slim-faststart. Pinned by digest alone: Testcontainers rejects a name with both a tag and a digest.
+            DockerImageName.parse("gvenzl/oracle-free@sha256:cebd977833411a42170777d8e9ccf616a028a2bb137ae96498354ab6c7510268")
+                    .asCompatibleSubstituteFor("gvenzl/oracle-free"))
+            // The default is one minute. On a PC with a slow disk the first start has taken almost six.
+            .withStartupTimeout(Duration.ofMinutes(15));
 
     @Autowired
     DataSource dataSource;

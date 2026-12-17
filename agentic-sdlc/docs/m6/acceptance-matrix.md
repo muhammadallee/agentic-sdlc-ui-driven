@@ -6,9 +6,9 @@ As of 17 December 2026, branch `feature-agentic/m6-flows-hardening`. Full test o
 |---|---|---:|
 | **Proven** | An automated test on this PC shows it, and nothing external is needed for that to mean something | 19 |
 | **Stand-in** | The automated test passes against the in-memory GitLab, scripted agents or simulated phases. **Never run against the real service** | 24 |
-| **Partly** | Some of it is done. The gap is named | 12 |
-| **Blocked** | Needs something this PC did not have | 2 |
-| **Not built** | No implementation, or an implementation nothing uses | 9 |
+| **Partly** | Some of it is done. The gap is named | 13 |
+| **Blocked** | Needs something this PC did not have | 0 |
+| **Not built** | No implementation, or an implementation nothing uses | 10 |
 
 Paths below are in `agentic-sdlc/`. `e/` is `engine/test/`, `u/` is `ui/e2e/`.
 
@@ -94,7 +94,7 @@ All of these pass against the in-memory GitLab. None has run against a real one.
 | 54 | Fixtures show recommendations differ by case | **Not built** | No such fixtures exist |
 | 55 | Architecture change invalidates; defect fix inherits | Proven | `e/defect-flow.test.ts`, `u/flows.spec.ts` |
 | 56 | Generated apps use Oracle only | Partly | Selection rejects other databases; a Brownfield app on another database needs a named migration plan. Nothing scans generated dependency files |
-| 57 | Migrations and tests against real Oracle | **Blocked** | Compiles on JDK 21 and 25 (M0, S4). Never run against Oracle: Docker Desktop's engine would not start, and the PC has too little free disk (about 5 GB needed) to run the image another way |
+| 57 | Migrations and tests against real Oracle | Partly | A reference Spring Boot 4 app migrates and passes its JPA tests against Oracle Database Free on JDK 21 and 25 ([run](../m0/evidence/s4-oracle.json)). **No backend written by an iteration has been run against Oracle yet** |
 | 58 | API inventory CSV, verified | **Not built** | A planning guideline asks agents to record endpoints. No CSV and no check |
 | 59 | Versioned and unversioned API rules | **Not built** | Guideline text only. No contract test |
 | 60 | Backend coding rules enforced | **Not built** | Guideline text only |
@@ -102,5 +102,5 @@ All of these pass against the in-memory GitLab. None has run against a real one.
 | 62 | Logging, OpenTelemetry, health verified | **Not built** | Guideline text only |
 | 63 | Generated frontend: strict TS, lint, architecture rules | **Not built** | Whatever check commands the owner configures will run. The engine adds none of its own |
 | 64 | Generated frontend: gateway client, auth boundaries | **Not built** | Guideline text only |
-| 65 | Generated app: E2E, a11y, responsive, with real backend and Oracle | **Blocked** | Depends on 57. (Mission Control's own screens pass axe and a 390 px pass: `u/settings.spec.ts`) |
+| 65 | Generated app: E2E, a11y, responsive, with real backend and Oracle | **Not built** | No full-stack app has been generated and tested this way. (Mission Control's own screens pass axe and a 390 px pass: `u/settings.spec.ts`) |
 | 66 | Text reviewed for clear, humane wording | Partly | Written that way and guided that way. No review was recorded |

@@ -33,7 +33,7 @@ function mvnw(jdk, args) {
   const env = { ...process.env, JAVA_HOME: jdk };
   const [cmd, argv] = win ? ['cmd', ['/c', join(here, 'mvnw.cmd'), ...args]] : [join(here, 'mvnw'), args];
   try {
-    return { ok: true, out: execFileSync(cmd, argv, { cwd: here, env, encoding: 'utf8', timeout: 900_000, maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] }) };
+    return { ok: true, out: execFileSync(cmd, argv, { cwd: here, env, encoding: 'utf8', timeout: 1_800_000, maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] }) };
   } catch (e) {
     return { ok: false, out: `${e.stdout ?? ''}\n${e.stderr ?? ''}` };
   }

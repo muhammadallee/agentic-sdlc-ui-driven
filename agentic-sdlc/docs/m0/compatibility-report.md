@@ -14,7 +14,7 @@ The risky assumptions about Claude Code and Spec Kit hold: the plan's UI-driven 
 | S1 Claude adapter | Can the engine drive Claude Code headlessly and safely? | **PASS** 13/13, with one mandatory flag rule (finding F1) | [s1-claude-adapter.json](evidence/s1-claude-adapter.json), [s1b-write-containment.json](evidence/s1b-write-containment.json) |
 | S2 Spec Kit 1.5.1 | Do specify, clarify and converge work without a terminal or chat? | **PASS** 14/14 for those three; the other five commands are present but not exercised | [s2-speckit-1.5.1.json](evidence/s2-speckit-1.5.1.json), earlier run on [0.15.0](evidence/s2-speckit-0.15.0.json) |
 | S3 GitLab | Projects, protection, MRs, pipeline-by-SHA, tags, releases | **BLOCKED** (11 live checks). Error classification PASS 9/9 | [s3-gitlab.json](evidence/s3-gitlab.json) |
-| S4 Oracle | Does Spring Boot 4 + Flyway work against real Oracle? | **BLOCKED** for the live run. Compiles on JDK 21 and 25, Oracle-only rule enforced | [s4-oracle.json](evidence/s4-oracle.json) |
+| S4 Oracle | Does Spring Boot 4 + Flyway work against real Oracle? | **PASS** on 18 December 2026 (blocked during M0). Migration and JPA tests against Oracle Database Free on JDK 21 and 25, Oracle-only rule enforced | [s4-oracle.json](evidence/s4-oracle.json) |
 | S5 Cross-platform | Paths, launchers, credential store | **PASS** 8/8 on Windows. Linux **BLOCKED** (Docker) | [s5-platform-win32.json](evidence/s5-platform-win32.json) |
 | S6 Contracts | Schemas and state machines | **PASS** 14 schemas, 4 transition tables, 175 tests | [verification-run.txt](evidence/verification-run.txt) |
 | S7 Threat model | What can go wrong, and what stops it? | **DONE**, 20 threats mapped to controls and ACs | [threat-model.md](../threat-model.md) |
@@ -52,7 +52,7 @@ The risky assumptions about Claude Code and Spec Kit hold: the plan's UI-driven 
 ## What is not proven yet
 
 - **No GitLab behaviour is verified** beyond distinguishing error types. The live part of the S3 script has never executed, so expect to fix small things on its first run.
-- **No code has touched an Oracle database yet.** S4 compiles; that is all.
+- **No code has touched an Oracle database yet.** S4 compiles; that is all. *(True during M0. S4 passed against real Oracle on 18 December 2026; running it found two faults in the spike's test, an image name Testcontainers rejects and a one-minute startup timeout.)*
 - **Nothing has run on Linux.** `run-linux.sh` is written and has never executed.
 - **Spec Kit `plan`, `checklist`, `tasks`, `analyze`, `constitution`** are present but not exercised. M3 verifies them.
 - **Model runs were on Haiku with toy inputs.** This proves the mechanics, not output quality.
