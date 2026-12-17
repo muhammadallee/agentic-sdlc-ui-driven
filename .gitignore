@@ -1,0 +1,17 @@
+# user-supplied original; the tracked copy lives at agentic-sdlc/ui/design-source/UI.zip
+/UI.zip
+.remember/
+.superpowers/
+*.stackdump
+node_modules/
+dist/
+coverage/
+target/
+*.log
+.env
+.env.*
+!.env.example
+agentic-sdlc/runtime/
+agentic-sdlc/spikes/**/raw/
+test-results/
+playwright-report/

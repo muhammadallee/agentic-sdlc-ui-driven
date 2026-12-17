@@ -1,0 +1,159 @@
+# Auto-ADRs
+
+Questions that came up while building AGENTIC-SDLC, the default that was chosen, and what that choice means for you.
+
+On 2026-12-17 the project owner asked that open questions be settled with sensible defaults and written down here instead of being asked. Entries 001–004 are answers the owner gave directly before that instruction. Everything after them is a default you can overturn.
+
+A default never changes an immutable control from the implementation plan: Oracle-only persistence, the release pipeline gate, G5 being non-skippable, secret handling, or UI-first operation.
+
+---
+
+## AUTO-ADR-001: Which UI.zip design is the source of truth
+- Status: Accepted (decided by owner)
+- Date: 2026-12-17 · Milestone: M0
+- Question: UI.zip holds a React app and a static HTML mockup, and they disagree on fonts and on how approvals open. Which one do we follow?
+- Context: Colours, spacing and radii are the same in both. The React app uses Dubai / Plus Jakarta Sans and modal dialogs. The HTML uses Inter and a 360px right-hand review rail, and has two extra screens. Plan §0.2 makes the ZIP the visual authority.
+- Decision: The React app in `src/` is primary. The HTML is used only for screens the React app does not have.
+- Alternatives considered: HTML primary (would discard working React components); tokens only (would need a layout approval for every screen).
+- Impact: M1 ports the existing components with little redesign. If you later prefer the right rail, gate and clarification screens need re-layout; the engine and API are unaffected.
+- Revisit when: A new design package is supplied.
+
+## AUTO-ADR-002: Which GitLab the feasibility work targets
+- Status: Accepted (decided by owner)
+- Date: 2026-12-17 · Milestone: M0
+- Question: Where do we prove the GitLab integration works?
+- Context: The product will run against a self-hosted GitLab Free instance, described as version "16.17". No GitLab access is configured on this machine.
+- Decision: Run the spikes against a throwaway group on gitlab.com. Treat self-hosted GitLab Free as the real target.
+- Alternatives considered: Testing directly on the self-hosted instance (not reachable from here yet); mocks only (would leave the riskiest integration unproven).
+- Impact: A green result on gitlab.com is necessary but not sufficient. The same spike must be re-run on the self-hosted instance before M2 is called done.
+- Revisit when: Access to the self-hosted instance is available.
+
+## AUTO-ADR-003: Which Oracle database the feasibility work uses
+- Status: Accepted (decided by owner)
+- Date: 2026-12-17 · Milestone: M0
+- Question: Generated apps must be verified against real Oracle. Which Oracle?
+- Context: Plan §5.4 forbids substitutes such as H2 or PostgreSQL and requires an approved, isolated environment.
+- Decision: Oracle Database Free in a local container (`gvenzl/oracle-free`, pinned by digest).
+- Alternatives considered: An organisation-provided instance (none supplied); deferring Oracle to M2/M3 (leaves a high-risk unknown for later).
+- Impact: Needs Docker running and a few GB of disk. Results prove compatibility with Oracle Database Free, not with a specific production Oracle release.
+- Revisit when: The organisation names its production Oracle version.
+
+## AUTO-ADR-004: Whether feasibility work may call Claude for real
+- Status: Accepted (decided by owner)
+- Date: 2026-12-17 · Milestone: M0
+- Question: Proving headless Claude Code and Spec Kit works consumes Claude usage. Is that allowed?
+- Context: Plan §4.1 requires a compatibility spike before choosing between the CLI and the Agent SDK.
+- Decision: Yes, for a handful of short runs with a cheap model, a turn cap, a budget cap and a temporary working directory.
+- Alternatives considered: Recorded fixtures only (cannot prove cancellation, permissions or structured output actually work).
+- Impact: A small amount of Claude usage during M0.
+- Revisit when: A spike needs a long or expensive run.
+
+## AUTO-ADR-005: What to do where the prototype's behaviour contradicts the plan
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M0
+- Question: The prototype lets you skip the final sign-off, skip a clarification question, and request a fix without naming a phase. The plan forbids or tightens all three. Which wins?
+- Context: Plan §0.2 says functional requirements govern behaviour and design assets govern presentation. §1.5 makes the final gate non-skippable.
+- Decision: The plan wins on behaviour; UI.zip wins on looks. G5 shows Skip disabled with a reason, clarification offers "defer as blocker", and Fix asks for a target phase.
+- Alternatives considered: Copying the prototype as-is (would break immutable controls).
+- Impact: A few dialogs get extra fields compared with the mockup. Nothing to reverse.
+- Revisit when: Never for G5. The rest only if the plan changes.
+
+## AUTO-ADR-006: Third-party services and keys inherited from the prototype
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M0
+- Question: The prototype pulls in the Gemini SDK, asks for a Gemini API key and loads fonts from public CDNs. Do we keep any of that?
+- Context: It was generated in Google AI Studio. Plan §5.1 says no new external services without human approval, and Mission Control runs locally.
+- Decision: Drop the Gemini SDK, its key and the unused Express dependency. Serve fonts and icons from the app itself.
+- Alternatives considered: Keeping CDN fonts (leaks a request to third parties on every load and breaks offline).
+- Impact: Mission Control works offline and needs no Gemini key.
+- Revisit when: A feature genuinely needs an external service.
+
+## AUTO-ADR-007: The Dubai font
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M0
+- Question: The design's first-choice font is Dubai. May we bundle it?
+- Context: Dubai has its own licence terms. Plus Jakarta Sans is already the declared fallback in the prototype's CSS and is OFL-licensed.
+- Decision: Do not bundle Dubai unless its licence text is obtained and allows redistribution. Ship Plus Jakarta Sans. Keep `"Dubai"` first in the font stack so machines that have it installed still use it.
+- Alternatives considered: Bundling it anyway (licence risk); hotlinking it from cdnfonts (same risk plus a runtime dependency).
+- Impact: On most machines text renders in Plus Jakarta Sans, so line lengths differ slightly from a Dubai rendering. Reversible by adding the font files.
+- Revisit when: You confirm the Dubai licence covers this use.
+
+## AUTO-ADR-008: GitLab version to build against
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M0
+- Question: The target was described as GitLab "16.17", but the 16.x line ended at 16.11. Which API level do we assume?
+- Context: Building against features newer than the server would fail only after deployment. 16.11 no longer receives security fixes.
+- Decision: Use GitLab 16.11 REST v4 as the compatibility floor and flag anything that needs newer.
+- Alternatives considered: Assuming 17.x (might not run on the real server); waiting for confirmation (blocks work that does not depend on it).
+- Impact: Safe on 16.11 and later. If the instance is actually 17.x nothing breaks. Upgrading the instance is worth raising with its administrator.
+- Revisit when: The exact version from `GET /api/v4/version` is known.
+
+## AUTO-ADR-009: Controls GitLab Free cannot enforce
+- Status: Accepted (auto-default, interim)
+- Date: 2026-12-17 · Milestone: M0
+- Question: GitLab Free has no enforced MR approval rules, no push rules and no built-in dependency scanning, yet the plan wants production mode blocked when a required protection cannot be enforced. What do we do until that is settled?
+- Context: Plan §2.3. The target instance is Free.
+- Decision: Local and dev use run with compensating controls (engine-enforced G5, protected branches, "pipelines must succeed", an open-source dependency scanner in CI) and are labelled non-production. Production mode reports BLOCKED.
+- Alternatives considered: Treating the compensating controls as equivalent (that would be a silent downgrade); blocking all use (stops development for no safety gain).
+- Impact: Work continues. You will not be able to run production-mode releases on Free until you approve a policy profile in M2 or move to a tier that has these features.
+- Revisit when: M2 designs GitLab provisioning.
+
+## AUTO-ADR-010: Where the engine's own code lives during M0 and M1
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M0
+- Question: The plan puts the orchestration code inside each product's `agentic-sdlc` project. Where do we develop it now, and how does it get into product groups later?
+- Context: Plan §0.1 item 2 and §2.1. No product group exists yet.
+- Decision: Develop it in this folder as the reference `agentic-sdlc` project, in a local git repository with no remote. Decide template-push versus vendoring in M2.
+- Alternatives considered: Deciding the distribution model now (nothing in M0/M1 depends on it).
+- Impact: None on M0/M1. M2 owns the distribution decision.
+- Revisit when: M2 starts provisioning real projects.
+
+## AUTO-ADR-011: How Spec Kit commands that are missing or conversational get handled
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M0
+- Question: Spec Kit's clarify command expects a chat, and `converge` may not exist in the installed version. How do we meet the plan's UI-driven clarify and converge?
+- Context: Plan §4.1 allows an explicitly approved adapter extension and forbids silently substituting behaviour.
+- Decision: Let the S2 spike establish what 0.15.0 really provides. Anything missing is reported as a compatibility finding with a proposed adapter, never emulated quietly. Clarify is split into "extract questions", "answer in the UI", "apply answers".
+- Alternatives considered: Writing our own replacement commands up front (might duplicate what Spec Kit already does).
+- Impact: The compatibility report carries the verdict per command.
+- Revisit when: The Spec Kit version changes.
+
+## AUTO-ADR-012: Keeping Spec Kit away from our branches
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M0
+- Question: Spec Kit can create its own `NNN-feature` branches, but the plan requires `feature-agentic/<name>`. How do we stop the two colliding?
+- Context: Plan §3.3 already requires mutating Spec Kit commands to run in a temporary workspace.
+- Decision: Run Spec Kit only in an isolated temporary directory that is not a git repository, and verify in the spike that no branch appears.
+- Alternatives considered: Running it in the real repo and deleting its branches afterwards (destructive and racy).
+- Impact: Spec Kit never touches delivery branches.
+- Revisit when: Spec Kit requires a git repository to function.
+
+## AUTO-ADR-013: Java version for generated backends
+- Status: Accepted (auto-default, pending spike evidence)
+- Date: 2026-12-17 · Milestone: M0
+- Question: The plan recommends Java 21; this machine has Java 25 LTS. Which do generated apps target?
+- Context: Plan §5.1 says "supported Java LTS (recommend Java 21 subject to compatibility)".
+- Decision: Target Java 21 bytecode unless the S4 spike finds a reason not to. Record what was actually run.
+- Alternatives considered: Java 25 as the default (newer, but departs from the plan's recommendation without a demonstrated benefit).
+- Impact: One compiler setting. Easy to change before M3.
+- Revisit when: S4 completes, and again when M3 generates the first backend.
+
+## AUTO-ADR-014: SQLite library and TypeScript major
+- Status: Accepted (auto-default, pending spike evidence)
+- Date: 2026-12-17 · Milestone: M0
+- Question: Node 22's built-in SQLite is marked experimental, and TypeScript 7 is new enough that lint and test tooling may not support it. What do we pin?
+- Context: Plan §1.1 requires exact versions pinned after a compatibility spike.
+- Decision: Let S0 test both. Prefer whichever combination installs without native build steps and passes lint, typecheck and tests on Windows.
+- Alternatives considered: Pinning by reputation (the point of the spike is not to guess).
+- Impact: Recorded in `toolchain.lock.json`, which you approve at the M0 review.
+- Revisit when: S0 completes.
+
+## AUTO-ADR-015: Order of work between UI, API and CLI in M1
+- Status: Accepted (auto-default)
+- Date: 2026-12-17 · Milestone: M1
+- Question: M1 includes CLI adapters, but the plan forbids building CLI-only functionality first. In what order do we build?
+- Context: Plan §13 and §10.
+- Decision: UI and API first. The CLI comes after as a thin client of the same API.
+- Alternatives considered: CLI first for faster engine testing (explicitly ruled out by the plan).
+- Impact: Every capability is reachable from the UI the day it exists.
+- Revisit when: Not expected to change.
