@@ -1,0 +1,39 @@
+Linux verification, 2026-12-17 (AC-24)
+
+Environment: a fresh Ubuntu 24.04.5 WSL2 distribution on the development PC, Node v22.23.3, pnpm 12.14.0,
+frozen install from a clone of this branch, tests run as an unprivileged user.
+
+1. Unit and integration suites on Linux
+
+== Ubuntu 24.04.5 LTS, node v22.23.3, pnpm 12.14.0, commit 7330909
+== install
+== engine
+ Test Files  40 passed (40)
+      Tests  921 passed | 3 skipped (924)
+== api
+ Test Files  3 passed | 1 skipped (4)
+      Tests  73 passed | 4 skipped (77)
+== cli
+ Test Files  1 passed (1)
+      Tests  12 passed (12)
+== ui
+ Test Files  3 passed (3)
+      Tests  20 passed (20)
+== ui build
+built
+== failed=0
+
+Skipped on Linux, and why:
+  engine  drive-letter case test (Windows only); tests against the real Spec Kit binary (not installed in the distro)
+  api     4 tests against the OS credential store (they run on Windows and macOS only; a headless distro has no keyring)
+So storing the GitLab token in a Linux keyring is NOT verified by this run.
+
+2. Handoff from Windows to Linux, in a real browser
+
+  AGENTIC_E2E_LINUX=<distro> npx playwright test e2e/recovery.spec.ts   (in ui/)
+  1 passed (22.7s)
+
+The first Mission Control service runs on Windows, the second inside the Ubuntu distribution (the test fails if the
+second one does not report process.platform = linux). The iteration is started on Windows, hits its spending limit,
+is raised, paused and handed off through a git remote, then imported and resumed on Linux with its spending and
+agent history intact. Screenshots: docs/m6/evidence/screens/linux/

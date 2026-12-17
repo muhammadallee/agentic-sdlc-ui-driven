@@ -27,6 +27,13 @@ async function serve(name: string): Promise<string> {
     ? spawn('wsl', ['-d', linux ?? '', '-u', 'tester', '--', '/opt/node/bin/node', '/home/tester/work/agentic-sdlc/api/test/fixtures/e2e-handoff-service.ts', linuxData(), inLinux(remote)], { stdio: ['ignore', 'pipe', 'inherit'] })
     : spawn(process.execPath, [script, join(tmp, name), remote], { stdio: ['ignore', 'pipe', 'inherit'] });
   services.push(service);
+  const url = await listening(service, name, onLinux);
+  // WSL forwards a new loopback port to Windows a moment after it opens.
+  if (onLinux) await expect.poll(() => fetch(url).then((r) => r.ok, () => false), { timeout: 15_000 }).toBe(true);
+  return url;
+}
+
+function listening(service: ChildProcess, name: string, onLinux: boolean): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     let out = '';
     service.stdout?.on('data', (chunk: Buffer) => {
