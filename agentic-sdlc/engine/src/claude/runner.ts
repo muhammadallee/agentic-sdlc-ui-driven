@@ -55,6 +55,13 @@ const Event = z.object({
 });
 type Event = z.infer<typeof Event>;
 
+// Zod labels its output with the draft it follows. The CLI's validator does not know that URL and refuses the schema.
+function jsonSchemaFor(schema: z.ZodType): string {
+  const json = z.toJSONSchema(schema, { io: 'input' });
+  delete json.$schema;
+  return JSON.stringify(json);
+}
+
 // Files in a workspace that can make Claude Code run commands or connect to servers.
 const UNSAFE_FILES = ['.claude/settings.json', '.claude/settings.local.json', '.mcp.json'];
 
@@ -88,16 +95,22 @@ export function runClaude<T = undefined>(request: ClaudeRequest<T>): Promise<Cla
     '--permission-mode', 'dontAsk',
     '--tools', tools.join(','), '--allowedTools', allowed.join(','),
     '--no-session-persistence',
-    ...(request.schema ? ['--json-schema', JSON.stringify(z.toJSONSchema(request.schema, { io: 'input' }))] : []),
+    ...(request.schema ? ['--json-schema', jsonSchemaFor(request.schema)] : []),
   ];
   const env = Object.fromEntries(Object.entries(request.env ?? process.env).filter(([key]) => !/^CLAUDE(CODE|_CODE_|_PID)/i.test(key)));
 
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const child = spawn(request.command?.file ?? 'claude', args, {
-      cwd: request.cwd, env, stdio: ['pipe', 'pipe', 'ignore'], detached: process.platform !== 'win32', windowsHide: true,
+      cwd: request.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true,
     });
     let version: string | null = null;
+    // Kept only to explain a run that never produced a result: usually a refused flag or a login problem.
+    let complaint = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      if (complaint.length < 2000) complaint += chunk;
+    });
     let result: Event | null = null;
     let stopped: ClaudeError | null = null;
     const stop = (error: ClaudeError) => {
@@ -133,7 +146,7 @@ export function runClaude<T = undefined>(request: ClaudeRequest<T>): Promise<Cla
       finish();
       if (stopped) return reject(stopped);
       const end = result as Event | null;
-      if (!end) return reject(new ClaudeError('failed', 'the agent process ended without reporting a result'));
+      if (!end) return reject(new ClaudeError('failed', ['the agent process ended without reporting a result', complaint.trim().split(/\r?\n/)[0]?.slice(0, 300)].filter(Boolean).join(': ')));
       if (end.subtype === 'error_max_budget_usd') return reject(new ClaudeError('budget', `the agent reached its spending limit of $${request.budgetUsd}`));
       if (end.subtype !== 'success' || end.is_error) return reject(new ClaudeError('failed', `the agent reported ${end.subtype ?? 'an error'}`));
       let output: T | undefined;

@@ -54,6 +54,12 @@ describe('how Claude is invoked', () => {
     expect(flag('--permission-mode')).toBe('dontAsk');
     expect(seen().argv).toContain('--strict-mcp-config');
   });
+  it('sends the schema without a $schema key, which the real CLI refuses', async () => {
+    await run({ structured: { a: 'x' } }, { schema: z.object({ a: z.string() }) });
+    const sent = JSON.parse(flag('--json-schema') ?? '') as Record<string, unknown>;
+    expect(sent).toMatchObject({ type: 'object', required: ['a'] });
+    expect(Object.keys(sent)).not.toContain('$schema');
+  });
   it('caps the spend and keeps no session', async () => {
     await run({}, { budgetUsd: 0.25 });
     expect(flag('--max-budget-usd')).toBe('0.25');
@@ -83,6 +89,9 @@ describe('results', () => {
   });
   it('a run that ends without a result event is a failure, whatever it wrote', async () => {
     await expect(run({ subtype: 'none' })).rejects.toMatchObject({ kind: 'failed' });
+  });
+  it('when the CLI refuses to start, its own message is in the error', async () => {
+    await expect(run({ subtype: 'none', stderr: 'Error: --frobnicate is not a known option\nsecond line', exitCode: 1 })).rejects.toThrow('Error: --frobnicate is not a known option');
   });
   it('running out of budget is reported as such', async () => {
     await expect(run({ subtype: 'error_max_budget_usd', exitCode: 1 })).rejects.toMatchObject({ kind: 'budget' });

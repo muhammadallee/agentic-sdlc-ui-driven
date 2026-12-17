@@ -11,6 +11,7 @@ for (const [path, content] of Object.entries(config.files ?? {})) {
   mkdirSync(dirname(join(process.cwd(), path)), { recursive: true });
   writeFileSync(join(process.cwd(), path), content);
 }
+if (config.stderr) process.stderr.write(config.stderr);
 const say = (event) => process.stdout.write(JSON.stringify(event) + '\n');
 say({ type: 'system', subtype: 'init', claude_code_version: '2.1.351' });
 if (config.hangMs) await new Promise((r) => setTimeout(r, config.hangMs));
