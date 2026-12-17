@@ -87,13 +87,13 @@ try {
   const plan = await engine.gitlab.preview(owner, ws.id, input);
   await engine.gitlab.apply(owner, ws.id, { ...input, confirm: plan.hash });
   // The check is the person's, written before any model runs. The agent never sees or chooses it.
-  const check = "import('./src/format-link.js').then((m) => { const got = m.formatLink('Docs', 'https://x.dev'); if (got !== 'Docs <https://x.dev>') { console.error('got ' + got); process.exit(1); } }).catch((e) => { console.error(String(e)); process.exit(1); })";
+  const check = "import('./src/format-link.ts').then((m) => { const got = m.formatLink('Docs', 'https://x.dev'); if (got !== 'Docs <https://x.dev>') { console.error('got ' + got); process.exit(1); } }).catch((e) => { console.error(String(e)); process.exit(1); })";
   write(join(dataDir, 'config', 'workspaces', `${ws.id}.json`), JSON.stringify({
     repositories: { frontend: { remote, base: 'main', checks: [[process.execPath, '-e', check]] } },
   }));
   const { iteration_id: id } = engine.createIteration(owner, {
     workspace_id: ws.id, title: 'Link formatter', flow: 'feature', mode: 'live',
-    requirements: "Frontend only: no backend, no database, no UI framework, no dependencies. Add one ES module at src/format-link.js in the frontend repository that exports a function formatLink(title, url) returning the title, a space, and the url in angle brackets. Example: formatLink('Docs', 'https://x.dev') returns 'Docs <https://x.dev>'. One work package is enough.",
+    requirements: "Frontend only: no backend, no database, no components, no dependencies. Add one TypeScript module at src/format-link.ts in the frontend repository with a named export formatLink(title: string, url: string): string that returns the title, a space, and the url in angle brackets. Example: formatLink('Docs', 'https://x.dev') returns 'Docs <https://x.dev>'. package.json already sets type to module. The file must run under Node's built-in type stripping, so use only erasable TypeScript syntax. One work package is enough.",
   }, key());
   const run = (command) => engine.execute(owner, id, command, { ...key(), expected_revision: engine.getIteration(id).revision });
 
@@ -105,7 +105,7 @@ try {
     console.log(`  ${doc.state}${doc.gate ? ` ${doc.gate.id}` : ''}${doc.waiting_for ? ` (${doc.waiting_for})` : ''}, pass ${doc.passes.used}/${doc.passes.max}`);
     outcome = { ok: false, reached: `${doc.state}${doc.gate ? ` ${doc.gate.id}` : ''}` };
     if (doc.state === 'COMPLETED') {
-      outcome = { ok: true, reached: 'COMPLETED', passes: doc.passes.used, published: git(remote, 'show', 'feature-agentic/i-0001:src/format-link.js') };
+      outcome = { ok: true, reached: 'COMPLETED', passes: doc.passes.used, published: git(remote, 'show', 'feature-agentic/i-0001:src/format-link.ts') };
       break;
     }
     if (doc.state === 'WAITING_GATE' && doc.gate) {

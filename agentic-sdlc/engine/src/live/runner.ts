@@ -224,7 +224,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         findings = answer.findings;
       });
       const critical = findings.filter((f) => f.severity === 'critical');
-      if (critical.length > 0) throw new Error(`analysis found problems that must be fixed before planning can be approved: ${critical.map((f) => f.summary).join('; ')}`);
+      if (critical.length > 0) throw new PhaseBlockedError(`analysis found problems that must be fixed before planning can be approved: ${critical.map((f) => f.summary).join('; ')}`);
 
       const { read } = project(ctx);
       const answer = await ask(ctx, Packages, [

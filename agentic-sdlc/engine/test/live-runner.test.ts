@@ -240,6 +240,11 @@ describe('planning', () => {
     replies = script([{ ...packages[0], allowed_paths: ['.gitlab-ci.yml'] }]);
     await expect(runner().run(ctx('planning'))).rejects.toThrow('WP-001 may not be given the path .gitlab-ci.yml');
   });
+  it('a critical analysis finding is for a person, so it blocks instead of being retried', async () => {
+    await withSpec();
+    replies = [...script(packages).slice(0, 2), says({ findings: [{ severity: 'critical', summary: 'The spec says JavaScript and the guidelines say TypeScript.' }] })];
+    await expect(runner().run(ctx('planning'))).rejects.toThrow(PhaseBlockedError);
+  });
   it('a critical analysis finding fails the phase before anyone is asked to approve it', async () => {
     await withSpec();
     replies = [...script(packages).slice(0, 2), says({ findings: [{ severity: 'critical', summary: 'No task covers deleting a bookmark.' }] })];
