@@ -39,7 +39,7 @@ const app = buildServer({ engine, auth, port: () => port, uiDir: fileURLToPath(n
 await app.listen({ host: '127.0.0.1', port: 0 });
 const address = app.server.address();
 if (typeof address === 'object' && address) port = address.port;
-console.log(JSON.stringify({ url: `http://127.0.0.1:${port}/#token=${auth.issueLaunchToken({ id: 'tester', role: 'owner' })}` }));
+console.log(JSON.stringify({ url: `http://127.0.0.1:${port}/#token=${auth.issueLaunchToken({ id: 'tester', role: 'owner' })}`, platform: process.platform }));
 
 for (;;) {
   if (!(await engine.step())) await new Promise((r) => setTimeout(r, 100));

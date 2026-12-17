@@ -1,27 +1,41 @@
-/** Two separate Mission Control services with separate data, sharing only a git remote. */
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+/**
+ * Two separate Mission Control services with separate data, sharing only a git remote.
+ *
+ * Set AGENTIC_E2E_LINUX to the name of a WSL distribution to run the second computer on Linux (AC-24).
+ * The distribution needs a user `tester`, Node at /opt/node and this branch checked out and built at /home/tester/work.
+ */
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 
 const script = fileURLToPath(new URL('../../api/test/fixtures/e2e-handoff-service.ts', import.meta.url));
-const screens = fileURLToPath(new URL('../../docs/m5/evidence/screens', import.meta.url));
+const linux = process.env.AGENTIC_E2E_LINUX;
+const screens = fileURLToPath(new URL(linux ? '../../docs/m6/evidence/screens/linux' : '../../docs/m5/evidence/screens', import.meta.url));
+const inLinux = (path: string) => path.replace(/^([A-Za-z]):/, (_, drive: string) => `/mnt/${drive.toLowerCase()}`).replaceAll('\\', '/');
+const linuxData = () => `/tmp/${basename(tmp)}`;
 let tmp: string;
 let remote: string;
 let services: ChildProcess[];
 
 async function serve(name: string): Promise<string> {
-  const service = spawn(process.execPath, [script, join(tmp, name), remote], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const onLinux = Boolean(linux) && name === 'desktop';
+  const service = onLinux
+    ? spawn('wsl', ['-d', linux ?? '', '-u', 'tester', '--', '/opt/node/bin/node', '/home/tester/work/agentic-sdlc/api/test/fixtures/e2e-handoff-service.ts', linuxData(), inLinux(remote)], { stdio: ['ignore', 'pipe', 'inherit'] })
+    : spawn(process.execPath, [script, join(tmp, name), remote], { stdio: ['ignore', 'pipe', 'inherit'] });
   services.push(service);
   return new Promise<string>((resolve, reject) => {
     let out = '';
     service.stdout?.on('data', (chunk: Buffer) => {
       out += chunk.toString();
       const line = out.split('\n').find((l) => l.startsWith('{"url"'));
-      if (line) resolve((JSON.parse(line) as { url: string }).url);
+      if (!line) return;
+      const started = JSON.parse(line) as { url: string; platform: string };
+      if (started.platform === (onLinux ? 'linux' : process.platform)) resolve(started.url);
+      else reject(new Error(`${name} is running on ${started.platform}`));
     });
     service.once('exit', (code) => reject(new Error(`service exited early with ${code}`)));
   });
@@ -48,6 +62,10 @@ test.afterEach(async () => {
       service.kill('SIGKILL');
       await exited;
     }
+  }
+  if (linux) {
+    // Killing wsl.exe does not reliably end what it started, so the service is ended by the data directory only it has.
+    spawnSync('wsl', ['-d', linux, '-u', 'tester', '--', 'bash', '-c', `pkill -9 -f 'e2e-handoff-service.ts ${linuxData()}'; rm -rf '${linuxData()}'`]);
   }
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
