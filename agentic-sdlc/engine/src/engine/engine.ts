@@ -781,10 +781,20 @@ export function openEngine(options: EngineOptions): Engine {
       if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not hand off an iteration`);
       if (!options.portable) throw new EngineError('policy', 'handoffs need live mode on this service');
       const before = load(iterationId);
-      if (before.handed_off_at) throw new EngineError('conflict', `${before.id} was already handed off`);
+      const saved = resolveInside(options.dataDir, `handoffs/${before.id}.json`);
+      if (before.handed_off_at) {
+        // The same file again: the first response may never have arrived.
+        if (existsSync(saved)) return JSON.parse(readFileSync(saved, 'utf8')) as HandoffBundle;
+        throw new EngineError('conflict', `${before.id} was already handed off`);
+      }
       if ((before.state !== 'PAUSED' && before.state !== 'BLOCKED') || running.has(iterationId)) throw new EngineError('conflict', `${before.id} is not at a safe point to hand off. Pause it first, and wait for any running agent to finish.`);
+      // Handing off gives up the workspace's writer lease, which its other iterations are relying on.
+      const busy = [...running.keys()].find((id) => load(id).workspace_id === before.workspace_id);
+      if (busy) throw new EngineError('conflict', `${busy} is working in the same workspace right now. Pause it and wait for it to stop, then hand off.`);
       const workspace = JSON.parse(sql.getWorkspace.get(before.workspace_id)?.doc ?? 'null') as Workspace;
       const bundle = await options.portable.pack(before, workspace, { jobs: sql.jobRows.all(iterationId), agent_runs: sql.runs.all(iterationId) as JournalRows['agent_runs'] });
+      mkdirSync(dirname(saved), { recursive: true });
+      await writeFileAtomic(saved, JSON.stringify(bundle));
       atomically(() => {
         const doc = load(iterationId);
         doc.handed_off_at = now();
@@ -796,7 +806,8 @@ export function openEngine(options: EngineOptions): Engine {
     },
 
     async importHandoff(actor, value) {
-      if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not import a handoff`);
+      // Owner only: the file says which gates were approved, and nothing in it proves who approved them.
+      if (actor.role !== 'owner') throw new EngineError('forbidden', `role ${actor.role} may not import a handoff`);
       if (!options.portable) throw new EngineError('policy', 'handoffs need live mode on this service');
       const bundle = options.portable.read(value);
       const incoming = bundle.iteration;

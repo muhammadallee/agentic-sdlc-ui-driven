@@ -141,6 +141,13 @@ export function portability(options: {
       for (const { role } of bundle.repositories) {
         if (!config.repositories[role]) throw new EngineError('policy', `This iteration has ${role} code, but no ${role} repository is configured on this computer. Add it to config/workspaces/${doc.workspace_id}.json and import again.`);
       }
+      // Before the lease or anything on disk is touched: the file may only replace documents of its own iteration.
+      const coordinator = openCoordinator(projectRoot(doc.workspace_id));
+      const known = new Map(coordinator.list().map((e) => [e.artifact_id, e]));
+      for (const document of bundle.documents) {
+        const existing = known.get(document.artifact_id);
+        if (existing && (existing.scope.type !== 'iteration' || existing.scope.iteration_id !== doc.id)) throw new EngineError('invalid', `This handoff file contains ${document.artifact_id}, which on this computer belongs to something else. Nothing was imported.`);
+      }
       try {
         await (await leaseFor(doc.workspace_id))?.acquire();
       } catch (e) {
@@ -163,8 +170,6 @@ export function portability(options: {
         mkdirSync(dirname(target), { recursive: true });
         await writeFileAtomic(target, file.content);
       }
-      const coordinator = openCoordinator(projectRoot(doc.workspace_id));
-      const known = new Set(coordinator.list().map((e) => e.artifact_id));
       for (const document of bundle.documents) {
         if (known.has(document.artifact_id)) await coordinator.replace(document.artifact_id, coordinator.get(document.artifact_id).content_hash, document.content);
         else await coordinator.register({ artifact_id: document.artifact_id, kind: document.kind, canonical_path: document.canonical_path, owner: document.owner, scope: { type: 'iteration', iteration_id: doc.id }, base_commit: '0'.repeat(40) }, document.content);

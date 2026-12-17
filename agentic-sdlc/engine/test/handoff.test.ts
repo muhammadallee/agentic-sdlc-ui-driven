@@ -2,7 +2,7 @@
  * Moving an iteration from one machine to another (plan section 8, AC-24, AC-47).
  * Two data directories stand in for two machines; they share nothing but a real git remote.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openEngine, type Engine } from '../src/engine/engine.ts';
 import type { PhaseContext, PhaseRunner } from '../src/engine/phase-runner.ts';
 import type { Actor, Command, IterationDoc } from '../src/engine/types.ts';
+import { openCoordinator } from '../src/artifacts/coordinator.ts';
 import { withWriterLease, writerLease } from '../src/portable/lease.ts';
 import { portability, type HandoffBundle } from '../src/portable/handoff.ts';
 import { ensureRepository, git, repositoryPath, type WorkspaceLiveConfig } from '../src/live/repositories.ts';
@@ -20,7 +21,14 @@ const branch = 'refs/heads/feature-agentic/i-0001';
 let tmp: string;
 let remote: string;
 let engines: Engine[];
-const runner: PhaseRunner = { run: (ctx) => Promise.resolve({ content: `# ${ctx.phase}\n` }) };
+/** Set by a test that needs a phase to still be going. */
+let hold: Promise<void> | null = null;
+const runner: PhaseRunner = {
+  async run(ctx) {
+    await hold;
+    return { content: `# ${ctx.phase}\n` };
+  },
+};
 const config = (): WorkspaceLiveConfig => ({ repositories: { frontend: { remote, base: 'main', checks: [] } } });
 
 function machine(name: string) {
@@ -142,6 +150,11 @@ describe('handing an iteration over', () => {
     expect(await a.engine.step()).toBe(false);
     expect(() => command(a, { type: 'resume' })).toThrow(/handed off/);
   });
+  it('asking again returns the same file, so a lost download is not a lost iteration', async () => {
+    const { a } = await workOnA();
+    const first = await a.engine.exportHandoff(owner, 'I-0001');
+    expect(await a.engine.exportHandoff(owner, 'I-0001')).toEqual(first);
+  });
   it('machine A can take it back once B hands it over again', async () => {
     const { a } = await workOnA();
     const b = machine('b');
@@ -154,6 +167,21 @@ describe('handing an iteration over', () => {
     const { a } = await workOnA();
     command(a, { type: 'resume' });
     await expect(a.engine.exportHandoff(owner, 'I-0001')).rejects.toThrow(/Pause it first/);
+  });
+  it('not while another iteration of the same workspace has a phase running, since that one may be about to push', async () => {
+    const { a } = await workOnA();
+    const other = a.engine.createIteration(owner, { workspace_id: ws, title: 'Other', flow: 'feature', requirements: 'x', mode: 'live' }, key());
+    a.engine.execute(owner, other.iteration_id, { type: 'start' }, { ...key(), expected_revision: other.revision });
+    let release = () => {};
+    hold = new Promise<void>((resolve) => void (release = resolve));
+    const working = a.engine.step();
+    try {
+      await expect(a.engine.exportHandoff(owner, 'I-0001')).rejects.toThrow(/I-0002 is working/);
+    } finally {
+      release();
+      hold = null;
+      await working;
+    }
   });
   it.each(['approver', 'viewer'] as const)('%s cannot export', async (role) => {
     const { a } = await workOnA();
@@ -172,6 +200,31 @@ describe('handing an iteration over', () => {
 });
 
 describe('a handoff that should not be trusted', () => {
+  // The integrity hash catches damage, not an author: anyone can recompute it.
+  const rehash = (bundle: HandoffBundle) => void (bundle.integrity = createHash('sha256').update(JSON.stringify({ ...bundle, integrity: undefined })).digest('hex'));
+  it.each(['operator', 'approver', 'viewer'] as const)('%s cannot import one, because the file carries gate approvals', async (role) => {
+    const { a } = await workOnA();
+    const bundle = await a.engine.exportHandoff(owner, 'I-0001');
+    bundle.iteration.gates = { G5: { status: 'APPROVED', actor_id: 'nobody', actor_role: 'owner', timestamp: new Date().toISOString(), comment: null } };
+    rehash(bundle);
+    const b = machine('b');
+    await expect(b.engine.importHandoff({ id: 'x', role }, bundle)).rejects.toThrow(/may not import/);
+    expect(b.engine.listIterations()).toEqual([]);
+  });
+  it('one that names a document of another iteration is refused and overwrites nothing', async () => {
+    const { a } = await workOnA();
+    const bundle = await a.engine.exportHandoff(owner, 'I-0001');
+    const b = machine('b');
+    const root = join(b.dataDir, 'projects', ws);
+    mkdirSync(root, { recursive: true });
+    await openCoordinator(root).register({ artifact_id: 'SPEC-I-0009', kind: 'spec', canonical_path: 'artifacts/specs/I-0009.md', owner: 'coordinator', scope: { type: 'iteration', iteration_id: 'I-0009' }, base_commit: '0'.repeat(40) }, 'theirs\n');
+    bundle.documents.push({ artifact_id: 'SPEC-I-0009', kind: 'spec', canonical_path: 'artifacts/specs/I-0009.md', owner: 'coordinator', content: 'mine now\n' });
+    rehash(bundle);
+    await expect(b.engine.importHandoff(owner, bundle)).rejects.toThrow(/belongs to something else/);
+    expect(openCoordinator(root).read('SPEC-I-0009')).toBe('theirs\n');
+    expect(b.engine.listIterations()).toEqual([]);
+    expect(await writerLease({ dataDir: b.dataDir, workspaceId: ws, remote, host: 'probe' }).holder()).toBeNull();
+  });
   async function refused(change: (bundle: HandoffBundle) => void, message: RegExp) {
     const { a } = await workOnA();
     const bundle = await a.engine.exportHandoff(owner, 'I-0001');
