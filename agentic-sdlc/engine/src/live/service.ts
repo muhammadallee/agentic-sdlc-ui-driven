@@ -84,26 +84,25 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
   const configFor = (workspaceId: string) => readConfig(options.dataDir, workspaceId);
   const { dataDir, guidelinesDir, agent, specKitInit } = options;
 
-  const portable = portability({
-    dataDir, configFor,
-    async envFor(remote) {
-      let origin: string;
-      try {
-        origin = new URL(remote).origin;
-      } catch {
-        return {}; // A local path.
-      }
-      if (origin === 'null') return {};
-      const token = await options.tokenFor(origin);
-      if (!token) return {};
-      // Scoped to the origin, and passed through the environment so it is not in the process list or git config.
-      return {
-        GIT_CONFIG_COUNT: '1',
-        GIT_CONFIG_KEY_0: `http.${origin}/.extraHeader`,
-        GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`oauth2:${token}`).toString('base64')}`,
-      };
-    },
-  });
+  /** Credentials for one remote, as git environment variables. Nothing is returned for a local path or a host with no token. */
+  const envFor = async (remote: string): Promise<NodeJS.ProcessEnv> => {
+    let origin: string;
+    try {
+      origin = new URL(remote).origin;
+    } catch {
+      return {}; // A local path.
+    }
+    if (origin === 'null') return {};
+    const token = await options.tokenFor(origin);
+    if (!token) return {};
+    // Scoped to the origin, and passed through the environment so it is not in the process list or git config.
+    return {
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: `http.${origin}/.extraHeader`,
+      GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`oauth2:${token}`).toString('base64')}`,
+    };
+  };
+  const portable = portability({ dataDir, configFor, envFor });
   const leased = (runner: PhaseRunner) => withWriterLease(runner, (id) => portable.claim(id));
 
   /** The path of the workspace's orchestration project, or null while GitLab is not set up. */
@@ -130,8 +129,8 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
   const runner = createLiveRunner({
     dataDir, guidelinesDir, agent, specKitInit,
     code: {
-      discovery: discoveryRunner({ dataDir, guidelinesDir, agent, configFor }),
-      implementation: leased(implementationRunner({ dataDir, guidelinesDir, agent, configFor, orchestrationFor })),
+      discovery: discoveryRunner({ dataDir, guidelinesDir, agent, configFor, envFor }),
+      implementation: leased(implementationRunner({ dataDir, guidelinesDir, agent, configFor, orchestrationFor, envFor })),
       verification: verificationRunner({
         dataDir, guidelinesDir, agent, specKitInit, configFor,
         oracleFor: (workspaceId) => {

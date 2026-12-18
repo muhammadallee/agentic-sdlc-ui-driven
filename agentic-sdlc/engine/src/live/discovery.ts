@@ -37,6 +37,8 @@ export function discoveryRunner(options: {
   guidelinesDir: string;
   agent: Agent;
   configFor: (workspaceId: string) => WorkspaceLiveConfig;
+  /** Credentials for git operations on a remote, as environment variables. */
+  envFor?: (remote: string) => Promise<NodeJS.ProcessEnv>;
 }): PhaseRunner {
   interface Source { role: RepositoryRole; gitDir: string; commit: string }
 
@@ -46,7 +48,7 @@ export function discoveryRunner(options: {
     for (const role of ROLES) {
       const repository = config.repositories[role];
       if (!repository) continue;
-      const gitDir = await ensureRepository(options.dataDir, ctx.doc.workspace_id, ctx.doc.id, role, repository);
+      const gitDir = await ensureRepository(options.dataDir, ctx.doc.workspace_id, ctx.doc.id, role, repository, await options.envFor?.(repository.remote));
       found.push({ role, gitDir, commit: (await git(['rev-parse', `refs/heads/${repository.base}`], { gitDir })).trim() });
     }
     if (found.length === 0) throw new PhaseBlockedError(`A brownfield iteration starts by reading the existing repositories, and none are configured for this workspace. Add them to config/workspaces/${ctx.doc.workspace_id}.json, then unblock.`);

@@ -164,6 +164,18 @@ describe('what discovery does', () => {
     expect(readFileSync(join(remote, 'package.json'), 'utf8')).toBe('{ "name": "links" }\n');
     expect(requests.map((r) => existsSync(r.cwd))).toEqual([false, false, false, false]);
   });
+  it('reads a remote that needs credentials with the ones the service holds for it', async () => {
+    // The URL below resolves to the repository only when the environment from envFor is applied to git.
+    const envFor = (url: string) => Promise.resolve(url === 'https://git.example.invalid/links.git'
+      ? { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${remote.replaceAll('\\', '/')}.insteadOf`, GIT_CONFIG_VALUE_0: url }
+      : {});
+    await discoveryRunner({
+      dataDir: join(dataDir, 'data'), agent, guidelinesDir: fileURLToPath(new URL('../../guidelines', import.meta.url)),
+      configFor: () => ({ repositories: { frontend: { remote: 'https://git.example.invalid/links.git', base: 'main', checks: [] } } }),
+      envFor,
+    }).run(ctx());
+    expect(requests).toHaveLength(4);
+  });
   it('blocks when there is no existing repository to look at', async () => {
     await expect(runner(false).run(ctx())).rejects.toThrow(/existing repositories/);
   });

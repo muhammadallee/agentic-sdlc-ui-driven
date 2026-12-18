@@ -23,6 +23,8 @@ export interface ImplementationOptions {
   maxWorkers?: number;
   /** The GitLab path of the workspace's orchestration project, or null if there is none yet. */
   orchestrationFor?: (workspaceId: string) => Promise<string | null>;
+  /** Credentials for git operations on a remote, as environment variables. */
+  envFor?: (remote: string) => Promise<NodeJS.ProcessEnv>;
 }
 
 /** Things that must not exist in an agent's directory at all, found before git looks at it. */
@@ -228,7 +230,7 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
       for (const role of new Set(packages.map((p) => p.repository))) {
         const repository = config.repositories[role];
         if (!repository) throw new PhaseBlockedError(`The plan changes the ${role}, but no ${role} repository is configured for this workspace. Add it to the workspace's live configuration and unblock the iteration.`);
-        gitDirs.set(role, await ensureRepository(options.dataDir, ctx.doc.workspace_id, ctx.doc.id, role, repository));
+        gitDirs.set(role, await ensureRepository(options.dataDir, ctx.doc.workspace_id, ctx.doc.id, role, repository, await options.envFor?.(repository.remote)));
       }
       await schedule(packages, async (pkg) => {
         const gitDir = gitDirs.get(pkg.repository);

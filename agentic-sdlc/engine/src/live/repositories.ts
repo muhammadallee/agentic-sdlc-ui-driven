@@ -64,6 +64,8 @@ export async function git(args: string[], context: GitContext = {}): Promise<str
     env: {
       ...process.env,
       GIT_TERMINAL_PROMPT: '0',
+      // Git Credential Manager would otherwise open a window and wait for a person who is not there.
+      GCM_INTERACTIVE: 'never',
       GIT_AUTHOR_NAME: 'Agentic SDLC', GIT_AUTHOR_EMAIL: 'agentic-sdlc@localhost',
       GIT_COMMITTER_NAME: 'Agentic SDLC', GIT_COMMITTER_EMAIL: 'agentic-sdlc@localhost',
       ...(context.indexFile ? { GIT_INDEX_FILE: context.indexFile } : {}),

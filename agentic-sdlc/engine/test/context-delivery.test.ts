@@ -16,12 +16,14 @@ let tmp: string;
 let config: WorkspaceLiveConfig;
 let writes: boolean;
 let orchestration: string | null;
+let envFor: (remote: string) => Promise<NodeJS.ProcessEnv>;
 
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), 'agentic-context-delivery-'));
   config = { repositories: {} };
   writes = true;
   orchestration = 'acme/bookmarks/agentic-sdlc';
+  envFor = () => Promise.resolve({});
 });
 afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
 
@@ -54,6 +56,7 @@ function run(roles: RepositoryRole[]) {
     dataDir: join(tmp, 'data'), guidelinesDir, agent,
     configFor: () => config,
     orchestrationFor: () => Promise.resolve(orchestration),
+    envFor: (remote) => envFor(remote),
   }).run(ctx);
 }
 const gitDir = (role: RepositoryRole) => join(tmp, `data/repositories/ws-1/I-0001/${role}.git`);
@@ -67,6 +70,18 @@ describe('context files', () => {
     expect(await changed('frontend')).toEqual(['AGENTS.md', 'CLAUDE.md', 'src/a.ts']);
     expect(await onBranch('frontend', 'CLAUDE.md')).toContain('This is the frontend of bookmarks.');
     expect(await onBranch('frontend', 'AGENTS.md')).toContain('`acme/bookmarks/agentic-sdlc`');
+  });
+  it('a remote that needs credentials is cloned with the ones the service holds for it', async () => {
+    await repository('frontend');
+    const url = 'https://git.example.invalid/app.git';
+    // The URL resolves to the repository only when the environment from envFor is applied to git.
+    envFor = (remote) => Promise.resolve(remote === url
+      ? { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${join(tmp, 'source-frontend').replaceAll('\\', '/')}.insteadOf`, GIT_CONFIG_VALUE_0: url }
+      : {});
+    const frontend = config.repositories.frontend;
+    if (frontend) frontend.remote = url;
+    await run(['frontend']);
+    expect(await changed('frontend')).toContain('src/a.ts');
   });
   it('a backend is told where its migrations live', async () => {
     await repository('backend');
