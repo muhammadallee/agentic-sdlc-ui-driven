@@ -1,14 +1,24 @@
 /** What governs this service right now. Read-only: each item says where it is changed. */
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
-import type { Actor, Policy, Settings } from '../types.ts';
+import type { Actor, Policy, Preferences, Settings } from '../types.ts';
 import { card, sunken } from './ui.ts';
 
 export function SettingsView({ actor, policy }: { actor: Actor; policy: Policy }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [preferences, setPreferences] = useState<Preferences | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  function change(patch: Partial<Preferences>) {
+    setSaveError(null);
+    const before = preferences;
+    // Shown at once; put back if the service says no.
+    setPreferences((now) => (now ? { ...now, ...patch } : now));
+    api.setPreferences(patch).then(setPreferences, (e: Error) => { setPreferences(before); setSaveError(e.message); });
+  }
   useEffect(() => {
     let current = true;
+    api.preferences().then((p) => { if (current) setPreferences(p); }, () => undefined);
     api.settings().then((s) => { if (current) setSettings(s); }, (e: Error) => { if (current) setError(e.message); });
     return () => { current = false; };
   }, []);
@@ -27,6 +37,21 @@ export function SettingsView({ actor, policy }: { actor: Actor; policy: Policy }
               <p className="font-body text-body-sm text-foreground">Signed in as <span className="font-mono">{actor.id}</span> with the role <strong>{actor.role}</strong>. The role is set when the service starts (<span className="font-mono">--role</span>).</p>
               <p className={note}>{settings.live ? 'Live iterations are on: they call Claude and cost money.' : 'Live iterations are off. Start the service with --live to allow them.'}</p>
             </section>
+            {preferences && (
+              <section className={`${card} flex flex-col gap-sm`}>
+                <h2 className={heading}>Review</h2>
+                <label className="flex items-start gap-sm">
+                  <input type="checkbox" className="mt-xs" checked={preferences.require_documents_viewed} disabled={actor.role !== 'owner'}
+                    onChange={(e) => change({ require_documents_viewed: e.target.checked })} />
+                  <span className="flex flex-col">
+                    <span className="font-label text-label text-foreground">Read every document of a gate before approving it</span>
+                    <span className={note}>Approve stays off until each document the gate covers has been shown. Showing it counts, and a document that changed has to be shown again. Requesting a fix is never held back. The service enforces it, so it applies to the command line too.</span>
+                  </span>
+                </label>
+                {actor.role !== 'owner' && <p className={note}>Only an owner can change this.</p>}
+                {saveError && <p role="alert" className="font-body text-body-sm text-on-danger-muted">The change was not saved: {saveError}</p>}
+              </section>
+            )}
             <section className={`${card} flex flex-col gap-sm`}>
               <h2 className={heading}>Limits</h2>
               <dl className="grid grid-cols-[1fr_auto] gap-x-md gap-y-xs font-body text-body-sm text-foreground">

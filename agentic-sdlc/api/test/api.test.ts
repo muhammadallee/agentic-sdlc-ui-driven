@@ -208,6 +208,52 @@ describe('reads', () => {
       expect(missing.statusCode).toBe(422);
     });
   });
+  describe('preferences and reading before approval', () => {
+    const live = async () => {
+      await app.close();
+      engine.close();
+      engine = openEngine({ dataDir, liveRunner: { run: (ctx) => Promise.resolve({ content: `# ${ctx.phase}\n` }) } });
+      app = buildServer({ engine, auth, port: () => PORT });
+      ({ cookie, csrf } = await signIn('owner'));
+      const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();
+      const created = (await post('/api/v1/iterations', { workspace_id: ws.id, title: 'x', flow: 'feature', requirements: 'y', mode: 'live' })).json<{ iteration_id: string }>();
+      await post(`/api/v1/iterations/${created.iteration_id}/start`, { expected_revision: revision(created.iteration_id) });
+      await engine.runUntilIdle();
+      return created.iteration_id;
+    };
+    it('serves the preferences, off by default', async () => {
+      expect((await get('/api/v1/preferences')).json()).toEqual({ require_documents_viewed: false });
+    });
+    it('lets the owner change them and a viewer only read them', async () => {
+      const res = await app.inject({ method: 'PUT', url: '/api/v1/preferences', payload: { require_documents_viewed: true }, headers: { host, origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() } });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ require_documents_viewed: true });
+      const viewer = await signIn('viewer');
+      expect((await app.inject({ method: 'GET', url: '/api/v1/preferences', headers: { host, cookie: viewer.cookie } })).json()).toEqual({ require_documents_viewed: true });
+      const refused = await app.inject({ method: 'PUT', url: '/api/v1/preferences', payload: { require_documents_viewed: false }, headers: { host, origin, cookie: viewer.cookie, 'x-csrf-token': viewer.csrf, 'idempotency-key': randomUUID() } });
+      expect(refused.statusCode).toBe(403);
+    });
+    it('rejects a preference it does not know', async () => {
+      const res = await app.inject({ method: 'PUT', url: '/api/v1/preferences', payload: { skip_g5: true }, headers: { host, origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() } });
+      expect(res.statusCode).toBe(422);
+    });
+    it('records that a document was read, and approval then goes through', async () => {
+      const id = await live();
+      await app.inject({ method: 'PUT', url: '/api/v1/preferences', payload: { require_documents_viewed: true }, headers: { host, origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() } });
+      const before = (await get(`/api/v1/iterations/${id}/gate-views`)).json<{ required: boolean; documents: { path: string; viewed: boolean }[] }>();
+      expect(before).toMatchObject({ required: true, documents: [{ viewed: false }] });
+      const refused = await post(`/api/v1/iterations/${id}/gates/G1/decision`, { action: 'APPROVE', expected_revision: revision(id) });
+      expect(refused.statusCode).toBe(403);
+      expect(refused.body).toContain(before.documents[0]?.path);
+      expect((await post(`/api/v1/iterations/${id}/gate-views`, { path: before.documents[0]?.path })).statusCode).toBe(200);
+      expect((await get(`/api/v1/iterations/${id}/gate-views`)).json()).toMatchObject({ documents: [{ viewed: true }] });
+      expect((await post(`/api/v1/iterations/${id}/gates/G1/decision`, { action: 'APPROVE', expected_revision: revision(id) })).statusCode).toBe(202);
+    });
+    it('refuses to record a document that is not in the gate', async () => {
+      const id = await live();
+      expect((await post(`/api/v1/iterations/${id}/gate-views`, { path: 'nope.md' })).statusCode).toBe(422);
+    });
+  });
   it('serves the gate policy the UI renders', async () => {
     expect((await get('/api/v1/policy')).json()).toMatchObject({ gates: { G5: { skippable: false }, G1: { skippable: true } } });
   });

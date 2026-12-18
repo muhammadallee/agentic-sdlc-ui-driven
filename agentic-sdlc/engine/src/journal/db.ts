@@ -32,6 +32,11 @@ CREATE TABLE IF NOT EXISTS agent_runs (
 );
 CREATE INDEX IF NOT EXISTS agent_runs_by_iteration ON agent_runs (iteration_id);
 CREATE TABLE IF NOT EXISTS releases (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS gate_views (
+  iteration_id TEXT NOT NULL, path TEXT NOT NULL, sha256 TEXT NOT NULL, actor_id TEXT NOT NULL, viewed_at TEXT NOT NULL,
+  PRIMARY KEY (iteration_id, path, sha256, actor_id)
+);
 PRAGMA user_version = 1;
 `;
 

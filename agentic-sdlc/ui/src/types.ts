@@ -74,6 +74,14 @@ export interface Settings {
   guidelines: { path: string; sha256: string }[];
   toolchain: Record<string, string>;
 }
+export interface Preferences {
+  require_documents_viewed: boolean;
+}
+export interface GateViews {
+  required: boolean;
+  gate: string | null;
+  documents: { path: string; viewed: boolean }[];
+}
 export interface IterationWork {
   budget: { limit_usd: number; spent_usd: number };
   runs: { id: string; phase: PhaseName; label: string; status: 'running' | 'succeeded' | 'failed' | 'interrupted'; cost_usd: number; error: string | null }[];

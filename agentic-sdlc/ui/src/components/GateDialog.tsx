@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import type { GateDecision, Iteration, Policy, Role } from '../types.ts';
+import { useEffect, useState } from 'react';
+import { api } from '../api.ts';
+import type { GateDecision, GateViews, Iteration, Policy, Role } from '../types.ts';
 import { GateChanges } from './GateChanges.tsx';
 import { GateDocuments } from './GateDocuments.tsx';
 import { Modal } from './Modal.tsx';
@@ -24,8 +25,15 @@ export function GateDialog({ iteration, policy, role, onDecide, onClose }: Props
   const [risk, setRisk] = useState('');
   const [control, setControl] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [views, setViews] = useState<GateViews | null>(null);
+  useEffect(() => {
+    let current = true;
+    api.gateViews(iteration.id).then((v) => { if (current) setViews((now) => now ?? v); }, () => undefined);
+    return () => { current = false; };
+  }, [iteration.id]);
 
   if (!seen.gate) return null;
+  const unread = views?.required ? views.documents.filter((d) => !d.viewed) : [];
   const rules = policy.gates[seen.gate.id];
   const canDecide = role === 'owner' || role === 'approver';
   const targetPhase = target || rules.fix_targets.at(-1) || '';
@@ -55,7 +63,7 @@ export function GateDialog({ iteration, policy, role, onDecide, onClose }: Props
         <button type="button" className={button.danger} disabled={!canDecide} onClick={() => open('fix')}>Request fix</button>
         <button type="button" className={button.secondary} disabled={!canDecide || !rules.skippable} onClick={() => open('skip')}>Skip</button>
       </div>
-      <button type="button" className={button.primary} disabled={!canDecide} onClick={submit}>Approve</button>
+      <button type="button" className={button.primary} disabled={!canDecide || unread.length > 0} aria-describedby={unread.length > 0 ? 'read-first' : undefined} onClick={submit}>Approve</button>
     </>
   ) : (
     <>
@@ -68,7 +76,7 @@ export function GateDialog({ iteration, policy, role, onDecide, onClose }: Props
     <Modal eyebrow={`${seen.gate.id} · ${iteration.id}`} title={`${rules.title} gate`} onClose={onClose} footer={footer}>
       {mode === 'review' && (
         <>
-          <GateDocuments iteration={iteration} paths={Object.keys(seen.gate.artifact_hashes)} />
+          <GateDocuments iteration={iteration} paths={Object.keys(seen.gate.artifact_hashes)} onViews={setViews} />
           {seen.gate.id === 'G5' && iteration.mode === 'live' && <GateChanges iteration={iteration} />}
           <details className={`${sunken} flex flex-col gap-xs`}>
             <summary className="font-label text-label text-foreground-muted cursor-pointer">You are approving these files{iteration.mode === 'live' ? '' : ' (simulated)'}: fingerprints</summary>
@@ -98,6 +106,11 @@ export function GateDialog({ iteration, policy, role, onDecide, onClose }: Props
               This application does not use Oracle. Which approved migration or compatibility plan applies?
               <textarea className={field} rows={2} value={comment} onChange={(e) => setComment(e.target.value)} />
             </label>
+          )}
+          {unread.length > 0 && (
+            <p id="read-first" className="font-body text-body-sm text-foreground-muted">
+              This service asks for the documents to be read before approving. Read {unread.map((d) => d.path).join(', ')} before approving; opening the tab above is enough.
+            </p>
           )}
           {!rules.skippable && <p className="font-body text-body-sm text-foreground-muted">{rules.skip_forbidden_reason}</p>}
           {!canDecide && <p className="font-body text-body-sm text-foreground-muted">Your role ({role}) can view this gate but not decide it.</p>}

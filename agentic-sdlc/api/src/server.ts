@@ -185,6 +185,19 @@ export function buildServer(options: ServerOptions) {
     });
   }
 
+  app.get('/api/v1/preferences', () => engine.preferences());
+  app.put('/api/v1/preferences', (req) => {
+    keyOf(req);
+    return engine.setPreferences(actorOf(req), bodyOf(req));
+  });
+  app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/gate-views', (req) => engine.gateViews(req.params.id));
+  app.post<{ Params: { id: string } }>('/api/v1/iterations/:id/gate-views', (req) => {
+    keyOf(req);
+    const { path } = bodyOf(req);
+    if (typeof path !== 'string' || path === '') throw new EngineError('invalid', 'path must name a document of the open gate');
+    engine.recordGateView(actorOf(req), req.params.id, path);
+    return engine.gateViews(req.params.id);
+  });
   app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/work', (req) => engine.work(req.params.id));
   app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/changes', (req) => engine.changes(req.params.id));
   app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/manual-fix', (req) => engine.manualFixStatus(req.params.id));

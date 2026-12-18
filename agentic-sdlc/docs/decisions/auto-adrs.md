@@ -784,3 +784,18 @@ A default never changes an immutable control from the implementation plan: Oracl
   - Reuse the Oracle container across runs: the plan wants isolated, synthetic test data per run.
 - Impact: Backend workspaces with Oracle tests should set `timeout_minutes` to about 30.
 - Revisit when: The check for other databases needs to understand Gradle ban rules, or Oracle starts faster.
+
+## AUTO-ADR-070: A setting that makes approval wait until the gate's documents were read, kept by the service
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-18 · Milestone: after M6
+- Question: Should Approve be disabled until every document of a gate has been viewed, and should that be a setting?
+- Context: The gate dialog showed ticks for documents already viewed, but only in the browser, so nothing could rely on them. People differ: a team that wants a record of reading, and a person approving a tiny change they wrote themselves. The Settings screen was read-only.
+- Decision: The first owner-changeable setting, "Read every document of a gate before approving", off by default. It lives in the service (journal table `preferences`), is changed only by an owner, and each change is an event (`settings.changed`) with who and the old value. When on, the service refuses to approve a gate until each document the gate covers has been read in the form it has now. Showing the document in the gate dialog calls the service, which records who read which content hash (`gate.document_viewed`). A changed document has a new hash and must be read again. The dialog keeps Approve off and names what is left, and the command line has `dc read <iteration>` which prints the documents and counts as reading them. Requesting a fix and skipping are not held back. Gate rules, limits and the other immutable controls stay in `policy.yaml` and cannot be changed from here.
+- Alternatives considered:
+  - Disable the button in the browser only: the command line and the API would ignore it, so it would look like a control and not be one.
+  - Require reading per person: two approvers would each have to read; a gate has one decision-maker, and who read what is in the events anyway.
+  - Make it a policy.yaml switch: a restart and file edit for something people want to try out.
+  - Record a time spent reading: easy to game, not obviously better evidence.
+- Impact: With the setting on, a gate whose documents cannot be shown (for example the service cannot read the file) cannot be approved until they can. Turning it off needs an owner.
+- Revisit when: Other settings appear and the Settings screen needs a save-all model, or reading has to be proven stronger than "was shown".

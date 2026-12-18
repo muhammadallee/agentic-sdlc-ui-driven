@@ -1,4 +1,4 @@
-import type { Actor, ArtifactVersion, GateDecision, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Settings, Workspace } from './types.ts';
+import type { Actor, ArtifactVersion, GateDecision, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Settings, Workspace } from './types.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -11,9 +11,9 @@ export class ApiError extends Error {
 
 let csrfToken = '';
 
-async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+async function request<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
-  if (method === 'POST') {
+  if (method !== 'GET') {
     headers['content-type'] = 'application/json';
     headers['x-csrf-token'] = csrfToken;
     headers['idempotency-key'] = crypto.randomUUID();
@@ -49,6 +49,10 @@ export const api = {
   workspaces: () => request<Workspace[]>('GET', '/workspaces'),
   policy: () => request<Policy>('GET', '/policy'),
   settings: () => request<Settings>('GET', '/settings'),
+  preferences: () => request<Preferences>('GET', '/preferences'),
+  setPreferences: (patch: Partial<Preferences>) => request<Preferences>('PUT', '/preferences', patch),
+  gateViews: (id: string) => request<GateViews>('GET', `${iterationPath(id)}/gate-views`),
+  recordGateView: (id: string, path: string) => request<GateViews>('POST', `${iterationPath(id)}/gate-views`, { path }),
   capabilities: () => request<{ live: boolean }>('GET', '/capabilities'),
   manualFix: (id: string, action: 'capture' | 'authorize', revision: number) =>
     request<Accepted>('POST', `${iterationPath(id)}/manual-fix/${action}`, { expected_revision: revision }),

@@ -15,6 +15,7 @@ import { workspaceGitLab, type GitLabOptions, type WorkspaceGitLab } from '../gi
 import { loadGuidelines, STAGES, stagesFor } from '../guidelines/guidelines.ts';
 import { openJournal, type Db } from '../journal/db.ts';
 import { oracleReadiness, type OracleReadiness } from '../oracle/readiness.ts';
+import { PreferencesPatch, type GateViews, type Preferences } from './preferences.ts';
 import { writeFileAtomic } from '../platform/atomic-write.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { parsePolicy, type Policy } from '../policy/policy.ts';
@@ -100,6 +101,13 @@ export interface Engine {
   /** The files and lines an iteration changed. Empty for a simulated iteration or a service without live mode. */
   changes(iterationId: string): Promise<RepositoryChange[]>;
   /** Where each repository's iteration branch stands against the remote. Empty without live mode. */
+  /** Settings an owner can change while the service runs. Immutable controls are not among them. */
+  preferences(): Preferences;
+  setPreferences(actor: Actor, patch: Partial<Preferences>): Preferences;
+  /** Which documents of the open gate have been read, and whether approval waits for it. */
+  gateViews(iterationId: string): GateViews;
+  /** Records that a person has read a document of the open gate. */
+  recordGateView(actor: Actor, iterationId: string, path: string): void;
   /** Runs the workspace's Oracle check and records the result. Owner or operator. */
   runOracleCheck(actor: Actor, workspaceId: string): Promise<OracleReadiness>;
   manualFixStatus(iterationId: string): Promise<ManualFixRepository[]>;
@@ -210,6 +218,10 @@ export function openEngine(options: EngineOptions): Engine {
     importRun: db.prepare<[string, string, string, string, string, number, string | null, string, string | null]>('INSERT OR IGNORE INTO agent_runs (id, iteration_id, phase, label, status, cost_usd, error, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     getWorkspace: db.prepare<[string], { doc: string }>('SELECT doc FROM workspaces WHERE id = ?'),
     updateWorkspace: db.prepare<[string, string]>('UPDATE workspaces SET doc = ? WHERE id = ?'),
+    getPreference: db.prepare<[string], { value: string }>('SELECT value FROM preferences WHERE key = ?'),
+    putPreference: db.prepare<[string, string]>('INSERT INTO preferences (key, value) VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value'),
+    putView: db.prepare<[string, string, string, string, string]>('INSERT OR IGNORE INTO gate_views (iteration_id, path, sha256, actor_id, viewed_at) VALUES (?, ?, ?, ?, ?)'),
+    viewsOf: db.prepare<[string], { path: string; sha256: string }>('SELECT DISTINCT path, sha256 FROM gate_views WHERE iteration_id = ?'),
     listWorkspaces: db.prepare<[], { doc: string }>('SELECT doc FROM workspaces ORDER BY rowid'),
     putWorkspace: db.prepare<[string, string]>('INSERT INTO workspaces (id, doc) VALUES (?, ?)'),
     addEvent: db.prepare<[string, string, string, string | null, string, string, number, number, string]>(
@@ -786,6 +798,25 @@ export function openEngine(options: EngineOptions): Engine {
     }
   }
 
+  function preferences(): Preferences {
+    const raw = sql.getPreference.get('require_documents_viewed');
+    return { require_documents_viewed: raw ? JSON.parse(raw.value) === true : false };
+  }
+
+  /** Every document of the open gate with whether it has been read in the form it has now. */
+  function unreadDocuments(doc: IterationDoc, all = false): { path: string; viewed: boolean }[] {
+    if (!doc.gate) return [];
+    const seen = sql.viewsOf.all(doc.id);
+    const listed = Object.entries(doc.gate.artifact_hashes).map(([path, sha]) => ({ path, viewed: seen.some((v) => v.path === path && v.sha256 === sha) }));
+    return all ? listed : listed.filter((d) => !d.viewed);
+  }
+
+  function requireDocumentsRead(doc: IterationDoc): void {
+    if (!preferences().require_documents_viewed) return;
+    const unread = unreadDocuments(doc);
+    if (unread.length > 0) throw new EngineError('policy', `This service is set to require that the documents of a gate are read before it is approved. Read ${unread.map((d) => d.path).join(', ')} first.`);
+  }
+
   function decide(actor: Actor, doc: IterationDoc, gateId: GateId, decision: Extract<Command, { type: 'decide_gate' }>['decision']): void {
     const open = doc.gate;
     const fixingStaleApproval = decision.action === 'FIX' && doc.state === 'REAPPROVAL_REQUIRED' && doc.reapproval?.gates.some((g) => g.id === gateId);
@@ -798,6 +829,7 @@ export function openEngine(options: EngineOptions): Engine {
 
     switch (decision.action) {
       case 'APPROVE':
+        requireDocumentsRead(doc);
         if (gateId === 'G0' && doc.baseline?.database === 'other' && !decision.comment?.trim()) throw new EngineError('policy', 'This application does not use Oracle. To approve the baseline, name the approved Oracle migration or compatibility plan in the comment.');
         if (decision.omit?.length) omitStages(doc, gateId, [...new Set(decision.omit)], record);
         move(doc, 'gate_approve', actor, verified, { gate_id: gateId });
@@ -916,6 +948,37 @@ export function openEngine(options: EngineOptions): Engine {
         save(doc);
       });
       return { iteration_id: incoming.id };
+    },
+
+    preferences,
+    setPreferences(actor, patch) {
+      if (actor.role !== 'owner') throw new EngineError('forbidden', `role ${actor.role} may not change settings`);
+      const parsed = PreferencesPatch.safeParse(patch);
+      if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      const before = preferences();
+      const after: Preferences = { require_documents_viewed: parsed.data.require_documents_viewed ?? before.require_documents_viewed };
+      if (after.require_documents_viewed === before.require_documents_viewed) return before;
+      atomically(() => {
+        sql.putPreference.run('require_documents_viewed', JSON.stringify(after.require_documents_viewed));
+        emit({ id: null, workspace_id: '*', revision: 0 }, 'settings.changed', actor, { require_documents_viewed: after.require_documents_viewed, was: before.require_documents_viewed }, false);
+      });
+      return after;
+    },
+    gateViews(iterationId) {
+      const doc = load(iterationId);
+      return { required: preferences().require_documents_viewed, gate: doc.gate?.id ?? null, documents: unreadDocuments(doc, true) };
+    },
+    recordGateView(actor, iterationId, path) {
+      if (actor.role === 'engine' || actor.role === 'worker') throw new EngineError('forbidden', `role ${actor.role} may not record that a document was read`);
+      const doc = load(iterationId);
+      if (!doc.gate) throw new EngineError('conflict', `${doc.id} has no gate waiting for a decision, so there is nothing to read for one`);
+      const sha = doc.gate.artifact_hashes[path];
+      if (sha === undefined) throw new EngineError('invalid', `${path} is not one of the documents of ${doc.gate.id}`);
+      if (sql.viewsOf.all(doc.id).some((v) => v.path === path && v.sha256 === sha)) return;
+      atomically(() => {
+        sql.putView.run(doc.id, path, sha, actor.id, now());
+        emit(doc, 'gate.document_viewed', actor, { gate_id: doc.gate?.id ?? null, path, sha256: sha });
+      });
     },
 
     settings() {

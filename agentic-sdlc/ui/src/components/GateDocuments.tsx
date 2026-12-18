@@ -2,15 +2,15 @@ import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import { diffLines } from '../diff.ts';
 import { Markdown } from '../markdown.tsx';
-import type { ArtifactVersion, Iteration } from '../types.ts';
+import type { ArtifactVersion, GateViews, Iteration } from '../types.ts';
 import { button, phaseLabels, sunken } from './ui.ts';
 
 type Loaded = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ready'; content: string; previous: string | null };
 const rowStyle = { same: 'text-foreground-muted', added: 'bg-success-muted text-on-success-muted', removed: 'bg-danger-muted text-on-danger-muted' };
 const sign = { same: ' ', added: '+', removed: '-' };
 
-/** The documents a gate covers, readable where the decision is made. Reading is shown but never required. */
-export function GateDocuments({ iteration, paths }: { iteration: Pick<Iteration, 'id'>; paths: string[] }) {
+/** The documents a gate covers, readable where the decision is made. Showing one counts as reading it. */
+export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<Iteration, 'id'>; paths: string[]; onViews?: (views: GateViews) => void }) {
   const [versions, setVersions] = useState<ArtifactVersion[] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -44,6 +44,8 @@ export function GateDocuments({ iteration, paths }: { iteration: Pick<Iteration,
         if (!current) return;
         setLoaded({ kind: 'ready', content: now.content, previous: before?.content ?? null });
         setViewed((seen) => new Set(seen).add(open.path));
+        // The service keeps the count, so that approval can wait for it. A failure here must not stop anyone reading.
+        api.recordGateView(iteration.id, open.path).then((views) => onViews?.(views), () => undefined);
       },
       (e: Error) => { if (current) setLoaded({ kind: 'failed', message: e.message }); },
     );

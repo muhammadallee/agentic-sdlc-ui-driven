@@ -123,6 +123,7 @@ Without this file a release blocks.
 | Merge | Merge the merge request in GitLab, then press Unblock |
 | Release | Releases → review the scope → Authorize. Tags follow by themselves once every required job is green |
 | See limits and versions | Settings |
+| Make approval wait until the documents were read | Settings → Review → "Read every document of a gate before approving". Owner only. Showing a document in the gate dialog counts as reading it, and a document that changed must be shown again. The service enforces it, so on the command line run `dc read <iteration>` first. Requesting a fix is never held back |
 
 The same actions from a terminal: `node cli/src/dc.ts --help`, or the `/dc.*` commands in Claude Code.
 

@@ -58,6 +58,37 @@ test('settings show the limits, the gate rules, the guidelines in force and the 
   await page.screenshot({ path: join(screens, '05-settings.png') });
 });
 
+test('an owner can make approval wait for the documents to be read, and the gate then follows it', async ({ page }) => {
+  await page.goto(url);
+  await button(page, 'Settings').click();
+  const toggle = page.getByRole('checkbox', { name: /read every document of a gate before approving/i });
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await expect(toggle).toBeChecked();
+  await noAxeViolations(page, 'settings with the review rule');
+  await page.screenshot({ path: join(screens, '08-settings-review-rule.png') });
+  // It is kept by the service, not by the page.
+  await page.reload();
+  await button(page, 'Settings').click();
+  await expect(page.getByRole('checkbox', { name: /read every document of a gate before approving/i })).toBeChecked();
+
+  await button(page, 'Home').click();
+  await button(page, 'Start a new iteration').click();
+  await page.getByLabel('Workspace name').fill('Links');
+  await button(page, 'Continue').click();
+  await page.getByLabel('Title').fill('Saved links');
+  await page.getByLabel('Requirements', { exact: true }).fill('People can save links.');
+  await button(page, 'Create iteration').click();
+  await button(page, 'Start').click();
+  await button(page, 'Review G1').click();
+  // The document is shown when the dialog opens, which counts as reading it, and Approve then works.
+  await expect(page.getByRole('tablist', { name: 'Documents in this gate' })).toBeVisible();
+  await expect(button(page, 'Approve')).toBeEnabled();
+  await button(page, 'Approve').click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(button(page, 'Answer Q1')).toBeVisible();
+});
+
 test('every screen fits a phone without sideways scrolling and stays accessible', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url);

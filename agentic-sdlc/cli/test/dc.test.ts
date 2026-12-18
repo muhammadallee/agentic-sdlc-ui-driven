@@ -46,6 +46,26 @@ afterEach(async () => {
 });
 
 describe('dc', () => {
+  it('read shows the documents of the open gate and counts as reading them, so a service that asks for it lets approval through', async () => {
+    const id = await newIteration();
+    await dc('start', id);
+    await engine.runUntilIdle();
+    engine.setPreferences({ id: 'ali', role: 'owner' }, { require_documents_viewed: true });
+    const refused = await dc('gate', id, 'G1', 'approve');
+    expect(refused.code).toBe(1);
+    expect(refused.err).toMatch(/read .*requirements/i);
+    const shown = await dc('read', id);
+    expect(shown.code).toBe(0);
+    expect(shown.out).toMatch(/requirements/i);
+    expect((await dc('gate', id, 'G1', 'approve')).code).toBe(0);
+    expect(engine.getIteration(id).gates.G1?.status).toBe('APPROVED');
+  });
+  it('read with no gate open says so', async () => {
+    const id = await newIteration();
+    const res = await dc('read', id);
+    expect(res.code).not.toBe(0);
+    expect(res.err).toMatch(/no gate/i);
+  });
   it('exit 0 for an accepted command', async () => {
     const id = await newIteration();
     expect((await dc('start', id)).code).toBe(0);

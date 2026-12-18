@@ -22,6 +22,7 @@ const USAGE = `usage: dc <command> [options]
   answer <iteration> <question> --text <answer>
   defer <iteration> <question> --reason <text>
   select <iteration> --file <selection.json>
+  read <iteration>                           print the documents of the open gate (a service may ask for this before approving)
   gate <iteration> <G1..G5> approve [--comment <text>]
   gate <iteration> <G1..G5> fix --comment <text> --target <phase>
   gate <iteration> <G1..G5> skip --rationale <text> --risk <text> --control <text>
@@ -157,6 +158,23 @@ async function main(): Promise<number> {
     case 'select': {
       const selection = JSON.parse(readFileSync(need(values.file), 'utf8')) as Record<string, unknown>;
       return send(need(args[0]), 'architecture/selection', selection);
+    }
+    case 'read': {
+      const id = need(args[0]);
+      connect();
+      const views = await api<{ gate: string | null; documents: { path: string }[] }>(`${iterationPath(id)}/gate-views`);
+      if (!views.gate) throw new Exit(EXIT.blocked, `${id} has no gate waiting for a decision, so there is nothing to read.`);
+      const versions = await api<{ phase: string; generation: number; path: string }[]>(`${iterationPath(id)}/artifacts`);
+      const shown: { path: string; content: string }[] = [];
+      for (const { path } of views.documents) {
+        const version = versions.find((v) => v.path === path);
+        if (!version) throw new Exit(EXIT.failure, `${path} is part of ${views.gate} but is not among the documents of ${id}.`);
+        const { content } = await api<{ content: string }>(`${iterationPath(id)}/artifacts/${encodeURIComponent(version.phase)}/${version.generation}`);
+        shown.push({ path, content });
+        await api(`${iterationPath(id)}/gate-views`, { path });
+      }
+      print(shown, shown.map((d) => `===== ${d.path}\n${d.content}`).join('\n'));
+      return EXIT.ok;
     }
     case 'gate': {
       const [id, gate, action] = [need(args[0]), need(args[1]), need(args[2])];
