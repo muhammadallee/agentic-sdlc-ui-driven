@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
-import type { Workspace } from '../types.ts';
+import type { Preferences, SettingBounds, Workspace } from '../types.ts';
+import { LimitsFields, differences, parseDraft, toDraft, type Draft } from './LimitsFields.tsx';
 import { Modal } from './Modal.tsx';
 import { button, field, sunken } from './ui.ts';
 
@@ -28,12 +29,19 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
   const [busy, setBusy] = useState(false);
   const [liveAvailable, setLiveAvailable] = useState(false);
   const [mode, setMode] = useState<'simulated' | 'live'>('simulated');
+  const [defaults, setDefaults] = useState<{ values: Preferences; bounds: SettingBounds } | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const creating = workspaceId === '';
 
   useEffect(() => {
     let current = true;
     // If this cannot be read, the choice is simply not offered.
     api.capabilities().then((c) => { if (current) setLiveAvailable(c.live); }, () => undefined);
+    Promise.all([api.preferences(), api.settings()]).then(([values, settings]) => {
+      if (!current) return;
+      setDefaults({ values, bounds: settings.bounds });
+      setDraft(toDraft(values));
+    }, () => undefined);
     return () => { current = false; };
   }, []);
 
@@ -60,6 +68,13 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
     if (!title.trim() || !requirements.trim()) return setError('A title and the requirements are both needed.');
     const isDefect = flow === 'defect_fix';
     if (isDefect && !(defect.id.trim() && defect.reproduction.trim() && defect.expected.trim())) return setError('A defect fix needs the defect ID, how to reproduce it and what should happen instead.');
+    let limits: Partial<Preferences> | undefined;
+    if (defaults && draft) {
+      const parsed = parseDraft(draft, defaults.bounds);
+      if (!parsed.ok) return setError(parsed.error);
+      const changed = differences(parsed.values, defaults.values);
+      if (Object.keys(changed).length > 0) limits = changed;
+    }
     void run(async () => {
       let id = workspaceId;
       if (creating) {
@@ -67,7 +82,7 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
         // If the next call fails, a retry must not create a second workspace.
         setWorkspaceId(id);
       }
-      onCreated((await api.createIteration({ workspace_id: id, title: title.trim(), flow, requirements: requirements.trim(), ...(mode === 'live' ? { mode } : {}), ...(isDefect ? { defect } : {}) })).iteration_id);
+      onCreated((await api.createIteration({ workspace_id: id, title: title.trim(), flow, requirements: requirements.trim(), ...(mode === 'live' ? { mode } : {}), ...(isDefect ? { defect } : {}), ...(limits ? { limits } : {}) })).iteration_id);
     });
   }
 
@@ -152,6 +167,15 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
             Or load them from a text or Markdown file
             <input type="file" accept=".md,.txt,text/plain,text/markdown" className="font-body text-body-sm" onChange={(e) => void upload(e.target.files?.[0])} />
           </label>
+          {defaults && draft && (
+            <details className={`${sunken} flex flex-col gap-sm`}>
+              <summary className="font-label text-label text-foreground cursor-pointer">Limits for this iteration (the global defaults, unless you change them)</summary>
+              <div className="flex flex-col gap-sm mt-sm">
+                <LimitsFields draft={draft} bounds={defaults.bounds} onChange={setDraft} disabled={busy} id="iteration" />
+                <button type="button" className={`${button.secondary} self-start`} onClick={() => setDraft(toDraft(defaults.values))}>Use the defaults</button>
+              </div>
+            </details>
+          )}
           {liveAvailable && (
             <fieldset className="flex flex-col gap-sm">
               <legend className="font-label text-label text-foreground mb-xs">How it runs</legend>

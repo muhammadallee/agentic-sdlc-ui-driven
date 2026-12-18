@@ -48,7 +48,9 @@ test('settings show the limits, the gate rules, the guidelines in force and the 
   await button(page, 'Settings').click();
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Settings' })).toBeVisible();
-  await expect(main).toContainText('$10.00');
+  await expect(main.getByLabel(/spending per iteration/i)).toHaveValue('10');
+  await expect(main.getByLabel(/unattended implementation passes/i)).toHaveValue('3');
+  await expect(main.getByLabel(/attempts at a phase that fails/i)).toHaveValue('3');
   await expect(main).toContainText('The final implementation and security gate is mandatory.');
   await expect(main).toContainText('global/');
   await expect(main).toContainText('brownfield/brownfield.md');
@@ -64,13 +66,16 @@ test('an owner can make approval wait for the documents to be read, and the gate
   const toggle = page.getByRole('checkbox', { name: /read every document of a gate before approving/i });
   await expect(toggle).not.toBeChecked();
   await toggle.check();
-  await expect(toggle).toBeChecked();
+  await page.getByLabel(/spending per iteration/i).fill('4');
+  await button(page, 'Save defaults').click();
+  await expect(button(page, 'Save defaults')).toBeDisabled();
   await noAxeViolations(page, 'settings with the review rule');
   await page.screenshot({ path: join(screens, '08-settings-review-rule.png') });
   // It is kept by the service, not by the page.
   await page.reload();
   await button(page, 'Settings').click();
   await expect(page.getByRole('checkbox', { name: /read every document of a gate before approving/i })).toBeChecked();
+  await expect(page.getByLabel(/spending per iteration/i)).toHaveValue('4');
 
   await button(page, 'Home').click();
   await button(page, 'Start a new iteration').click();
@@ -78,7 +83,15 @@ test('an owner can make approval wait for the documents to be read, and the gate
   await button(page, 'Continue').click();
   await page.getByLabel('Title').fill('Saved links');
   await page.getByLabel('Requirements', { exact: true }).fill('People can save links.');
+  // The iteration starts from the defaults, and can be given others.
+  await page.getByText(/limits for this iteration/i).click();
+  await expect(page.getByLabel(/spending per iteration/i)).toHaveValue('4');
+  await page.getByLabel(/attempts at a phase that fails/i).fill('2');
+  await page.screenshot({ path: join(screens, '09-iteration-limits.png') });
   await button(page, 'Create iteration').click();
+  await button(page, 'Details').click();
+  await expect(page.getByRole('main')).toContainText('Started with a spending limit of $4.00, 2 attempts at a failing phase, and approval waits until each document has been read.');
+  await button(page, 'Live Flow').click();
   await button(page, 'Start').click();
   await button(page, 'Review G1').click();
   // The document is shown when the dialog opens, which counts as reading it, and Approve then works.

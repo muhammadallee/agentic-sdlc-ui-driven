@@ -1,4 +1,4 @@
-# M6 verification run, 2026-12-18T19:22:17Z, win32-x64, node v22.23.3, commit 16bd14d
+# M6 verification run, 2026-12-18T23:12:51Z, win32-x64, node v22.23.3, commit a3265d3
 
 ===== pnpm install --frozen-lockfile
 Scope: all 5 workspace projects
@@ -46,36 +46,36 @@ engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRL
 engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
-engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
 ui test: 
 ui test:  Test Files  8 passed (8)
-ui test:       Tests  54 passed (54)
-ui test:    Start at  23:22:52
-ui test:    Duration  19.39s (environment 75%, setup 15%, tests 6%, import 2%, transform 1%)
+ui test:       Tests  60 passed (60)
+ui test:    Start at  03:13:30
+ui test:    Duration  21.94s (environment 73%, setup 15%, tests 8%, import 3%, transform 1%)
 ui test: 
-ui test: Environment  jsdom was created 8 times · 56.26s total, 75% of tracked time
+ui test: Environment  jsdom was created 8 times · 62.50s total, 73% of tracked time
 ui test:              create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
 ui test:              learn more: https://vitest.dev/guide/improving-performance#test-environments
 ui test: 
 ui test: Done
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: fatal: Needed a single revision
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: fatal: Needed a single revision
 engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: fatal: Needed a single revision
 engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
-engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
-engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
-engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
-engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
-engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
-engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
-engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
-engine test: fatal: Needed a single revision
 engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
@@ -125,10 +125,10 @@ engine test: warning: in the working copy of 'keep.txt', LF will be replaced by 
 engine test: warning: in the working copy of 'old.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: 
-engine test:  Test Files  50 passed (50)
-engine test:       Tests  1118 passed | 5 skipped (1123)
-engine test:    Start at  23:22:52
-engine test:    Duration  146.44s (tests 96%, import 3%)
+engine test:  Test Files  51 passed (51)
+engine test:       Tests  1141 passed | 5 skipped (1146)
+engine test:    Start at  03:13:30
+engine test:    Duration  174.40s (tests 96%, import 3%)
 engine test: 
 engine test: Done
 api test$ vitest run
@@ -137,9 +137,9 @@ api test:  RUN  v5.1.2 D:/Learning/AI/DC-AI-Agentic-SDLC/agentic-sdlc/api
 api test: 
 api test: 
 api test:  Test Files  4 passed (4)
-api test:       Tests  87 passed (87)
-api test:    Start at  23:25:19
-api test:    Duration  7.65s (tests 71%, import 26%, transform 3%)
+api test:       Tests  89 passed (89)
+api test:    Start at  03:16:25
+api test:    Duration  8.31s (tests 72%, import 24%, transform 4%)
 api test: 
 api test: Done
 cli test$ vitest run
@@ -148,9 +148,9 @@ cli test:  RUN  v5.1.2 D:/Learning/AI/DC-AI-Agentic-SDLC/agentic-sdlc/cli
 cli test: 
 cli test: 
 cli test:  Test Files  1 passed (1)
-cli test:       Tests  15 passed (15)
-cli test:    Start at  23:25:28
-cli test:    Duration  21.70s (tests 95%, import 4%, transform 1%)
+cli test:       Tests  18 passed (18)
+cli test:    Start at  03:16:34
+cli test:    Duration  26.65s (tests 95%, import 4%, transform 1%)
 cli test: 
 cli test: Done
 exit: 0
@@ -165,7 +165,7 @@ exit: 0
 $ vite build && playwright test
 vite v8.4.4 building client environment for production...
 transforming...
-✓ 2253 modules transformed.
+✓ 2254 modules transformed.
 rendering chunks...
 computing gzip size...
 dist/index.html                                                         0.52 kB │ gzip:  0.33 kB
@@ -212,33 +212,33 @@ dist/assets/jetbrains-mono-latin-500-normal-BWZEU5yA.woff2             21.83 kB
 dist/assets/jetbrains-mono-latin-400-normal-6-qcROiO.woff              27.49 kB
 dist/assets/jetbrains-mono-latin-500-normal-CJOVTJB7.woff              28.20 kB
 dist/assets/material-symbols-outlined-lKcGSGmT.woff2                4,032.67 kB
-dist/assets/index-TbcRkXH2.css                                         67.81 kB │ gzip: 29.84 kB
-dist/assets/index-BbrvZPlM.js                                         326.76 kB │ gzip: 93.03 kB
+dist/assets/index-Dy5gqBRs.css                                         67.83 kB │ gzip: 29.84 kB
+dist/assets/index-DUTCNfqS.js                                         330.00 kB │ gzip: 94.00 kB
 
-✓ built in 696ms
+✓ built in 699ms
 
 Running 16 tests using 1 worker
 
-  ok  1 e2e\flows.spec.ts:73:1 › a defect fix leaves out what the assessment allows and keeps the delivered architecture (11.8s)
-  ok  2 e2e\flows.spec.ts:114:1 › a brownfield iteration asks for the baseline to be approved before anything else (5.2s)
-  ok  3 e2e\governance.spec.ts:60:1 › editing a guideline after approval asks for re-approval, naming the file (5.6s)
-  ok  4 e2e\governance.spec.ts:81:1 › after a Fix, both versions of the document can be compared (4.7s)
-  ok  5 e2e\governance.spec.ts:98:1 › GitLab projects are previewed, confirmed and then shown as bound (4.7s)
-  ok  6 e2e\governance.spec.ts:123:1 › a parent group the token cannot see blocks confirmation (3.8s)
-  ok  7 e2e\live.spec.ts:49:1 › a live feature: chosen at intake, fixed by hand after three failed passes, completed after the merge (12.0s)
-  ok  8 e2e\mission-control.spec.ts:67:1 › a feature goes from intake to completed, surviving a killed service while paused (18.1s)
-  ok  9 e2e\mission-control.spec.ts:138:1 › a decision made against a stale view is refused and the person is told (6.4s)
+  ok  1 e2e\flows.spec.ts:73:1 › a defect fix leaves out what the assessment allows and keeps the delivered architecture (12.8s)
+  ok  2 e2e\flows.spec.ts:114:1 › a brownfield iteration asks for the baseline to be approved before anything else (4.6s)
+  ok  3 e2e\governance.spec.ts:60:1 › editing a guideline after approval asks for re-approval, naming the file (5.7s)
+  ok  4 e2e\governance.spec.ts:81:1 › after a Fix, both versions of the document can be compared (4.4s)
+  ok  5 e2e\governance.spec.ts:98:1 › GitLab projects are previewed, confirmed and then shown as bound (5.1s)
+  ok  6 e2e\governance.spec.ts:123:1 › a parent group the token cannot see blocks confirmation (3.2s)
+  ok  7 e2e\live.spec.ts:49:1 › a live feature: chosen at intake, fixed by hand after three failed passes, completed after the merge (12.3s)
+  ok  8 e2e\mission-control.spec.ts:67:1 › a feature goes from intake to completed, surviving a killed service while paused (17.3s)
+  ok  9 e2e\mission-control.spec.ts:138:1 › a decision made against a stale view is refused and the person is told (5.5s)
   ok 10 e2e\mission-control.spec.ts:156:1 › an approval goes to the iteration the person was looking at, even if a newer one arrives (5.4s)
-  ok 11 e2e\mission-control.spec.ts:187:1 › without a session there is no access, and a launch link works once (3.8s)
+  ok 11 e2e\mission-control.spec.ts:187:1 › without a session there is no access, and a launch link works once (3.7s)
 warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
 
-  ok 12 e2e\recovery.spec.ts:88:1 › over the spending limit, raised by a person, handed off and finished on another computer (15.0s)
+  ok 12 e2e\recovery.spec.ts:88:1 › over the spending limit, raised by a person, handed off and finished on another computer (13.9s)
   ok 13 e2e\release.spec.ts:50:1 › a release: reviewed and authorized once, held by a failing security check, then tagged and published (15.7s)
-  ok 14 e2e\settings.spec.ts:46:1 › settings show the limits, the gate rules, the guidelines in force and the pinned tools (4.2s)
-  ok 15 e2e\settings.spec.ts:61:1 › an owner can make approval wait for the documents to be read, and the gate then follows it (5.7s)
-  ok 16 e2e\settings.spec.ts:92:1 › every screen fits a phone without sideways scrolling and stays accessible (12.6s)
+  ok 14 e2e\settings.spec.ts:46:1 › settings show the limits, the gate rules, the guidelines in force and the pinned tools (4.3s)
+  ok 15 e2e\settings.spec.ts:63:1 › an owner can make approval wait for the documents to be read, and the gate then follows it (5.7s)
+  ok 16 e2e\settings.spec.ts:105:1 › every screen fits a phone without sideways scrolling and stays accessible (11.5s)
 
-  16 passed (2.3m)
+  16 passed (2.2m)
 exit: 0
 
 ===== node scripts/launch.mjs --check

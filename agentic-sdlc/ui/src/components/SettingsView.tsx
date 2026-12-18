@@ -2,23 +2,32 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import type { Actor, Policy, Preferences, Settings } from '../types.ts';
-import { card, sunken } from './ui.ts';
+import { LimitsFields, differences, parseDraft, toDraft, type Draft } from './LimitsFields.tsx';
+import { button, card, sunken } from './ui.ts';
 
 export function SettingsView({ actor, policy }: { actor: Actor; policy: Policy }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [preferences, setPreferences] = useState<Preferences | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  function change(patch: Partial<Preferences>) {
+  const [saving, setSaving] = useState(false);
+  const isOwner = actor.role === 'owner';
+  const dirty = preferences !== null && draft !== null && JSON.stringify(draft) !== JSON.stringify(toDraft(preferences));
+  function save() {
+    if (!settings || !preferences || !draft) return;
+    const parsed = parseDraft(draft, settings.bounds);
+    if (!parsed.ok) return setSaveError(parsed.error);
     setSaveError(null);
-    const before = preferences;
-    // Shown at once; put back if the service says no.
-    setPreferences((now) => (now ? { ...now, ...patch } : now));
-    api.setPreferences(patch).then(setPreferences, (e: Error) => { setPreferences(before); setSaveError(e.message); });
+    setSaving(true);
+    api.setPreferences(differences(parsed.values, preferences)).then(
+      (saved) => { setPreferences(saved); setDraft(toDraft(saved)); },
+      (e: Error) => setSaveError(e.message),
+    ).finally(() => setSaving(false));
   }
   useEffect(() => {
     let current = true;
-    api.preferences().then((p) => { if (current) setPreferences(p); }, () => undefined);
+    api.preferences().then((p) => { if (current) { setPreferences(p); setDraft(toDraft(p)); } }, () => undefined);
     api.settings().then((s) => { if (current) setSettings(s); }, (e: Error) => { if (current) setError(e.message); });
     return () => { current = false; };
   }, []);
@@ -37,30 +46,16 @@ export function SettingsView({ actor, policy }: { actor: Actor; policy: Policy }
               <p className="font-body text-body-sm text-foreground">Signed in as <span className="font-mono">{actor.id}</span> with the role <strong>{actor.role}</strong>. The role is set when the service starts (<span className="font-mono">--role</span>).</p>
               <p className={note}>{settings.live ? 'Live iterations are on: they call Claude and cost money.' : 'Live iterations are off. Start the service with --live to allow them.'}</p>
             </section>
-            {preferences && (
+            {preferences && draft && (
               <section className={`${card} flex flex-col gap-sm`}>
-                <h2 className={heading}>Review</h2>
-                <label className="flex items-start gap-sm">
-                  <input type="checkbox" className="mt-xs" checked={preferences.require_documents_viewed} disabled={actor.role !== 'owner'}
-                    onChange={(e) => change({ require_documents_viewed: e.target.checked })} />
-                  <span className="flex flex-col">
-                    <span className="font-label text-label text-foreground">Read every document of a gate before approving it</span>
-                    <span className={note}>Approve stays off until each document the gate covers has been shown. Showing it counts, and a document that changed has to be shown again. Requesting a fix is never held back. The service enforces it, so it applies to the command line too.</span>
-                  </span>
-                </label>
-                {actor.role !== 'owner' && <p className={note}>Only an owner can change this.</p>}
+                <h2 className={heading}>Defaults for every iteration</h2>
+                <p className={note}>Each new iteration starts with these and can choose others when it is created. Changing them does not touch iterations that already started. The ceilings come from <span className="font-mono">policy.yaml</span>.</p>
+                <LimitsFields draft={draft} bounds={settings.bounds} onChange={setDraft} disabled={!isOwner || saving} id="defaults" />
+                {!isOwner && <p className={note}>Only an owner can change these.</p>}
                 {saveError && <p role="alert" className="font-body text-body-sm text-on-danger-muted">The change was not saved: {saveError}</p>}
+                {isOwner && <button type="button" className={`${button.primary} self-start`} disabled={!dirty || saving} onClick={save}>Save defaults</button>}
               </section>
             )}
-            <section className={`${card} flex flex-col gap-sm`}>
-              <h2 className={heading}>Limits</h2>
-              <dl className="grid grid-cols-[1fr_auto] gap-x-md gap-y-xs font-body text-body-sm text-foreground">
-                <dt>Spending per iteration, before a person is asked</dt><dd className="font-mono tabular-nums text-right">${settings.iteration_budget_usd.toFixed(2)}</dd>
-                <dt>Unattended implementation passes</dt><dd className="font-mono tabular-nums text-right">{policy.limits.max_implementation_passes}</dd>
-                <dt>Attempts at a phase that fails</dt><dd className="font-mono tabular-nums text-right">{policy.limits.max_job_attempts}</dd>
-              </dl>
-              <p className={note}>Spending is set with <span className="font-mono">--iteration-budget</span>. The other two are in <span className="font-mono">policy.yaml</span>.</p>
-            </section>
             <section className={`${card} flex flex-col gap-sm`}>
               <h2 className={heading}>Gates</h2>
               <ul className="flex flex-col gap-sm">

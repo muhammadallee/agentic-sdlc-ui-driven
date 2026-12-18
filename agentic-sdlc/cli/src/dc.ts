@@ -17,6 +17,8 @@ const USAGE = `usage: dc <command> [options]
   new-workspace <name>
   new-iteration --workspace <id> --title <t> (--requirements <text> | --requirements-file <path>) [--flow feature|defect_fix|brownfield]
                 [--defect-id <id> --reproduction <text> --expected <text>]   (defect_fix)
+                [--budget <usd>] [--passes <n>] [--attempts <n>] [--require-read yes|no]   (instead of the defaults)
+  settings [--budget <usd>] [--passes <n>] [--attempts <n>] [--require-read yes|no]   show the defaults, or change them (owner)
   start|pause|resume|cancel|reapprove <iteration>
   unblock <iteration> [--note <answer for the agents>]
   answer <iteration> <question> --text <answer>
@@ -54,6 +56,7 @@ function parse() {
         text: { type: 'string' }, note: { type: 'string' }, reason: { type: 'string' }, file: { type: 'string' },
         comment: { type: 'string' }, target: { type: 'string' },
         rationale: { type: 'string' }, risk: { type: 'string' }, control: { type: 'string' },
+        budget: { type: 'string' }, passes: { type: 'string' }, attempts: { type: 'string' }, 'require-read': { type: 'string' },
       },
     });
   } catch (e) {
@@ -93,16 +96,35 @@ async function main(): Promise<number> {
       throw new Exit(EXIT.blocked, 'Mission Control is not running. Start it with scripts/mission-control.');
     }
   }
-  async function api<T>(path: string, body?: unknown): Promise<T> {
+  async function api<T>(path: string, body?: unknown, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
     const res = await fetch(`http://127.0.0.1:${server.port}/api/v1${path}`, {
       headers: { authorization: `Bearer ${server.token}`, ...(body === undefined ? {} : { 'content-type': 'application/json', 'idempotency-key': randomUUID() }) },
-      ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { method, body: JSON.stringify(body) }),
     }).catch(() => {
       throw new Exit(EXIT.blocked, 'Mission Control is not running (its last instance did not answer).');
     });
     const json = (await res.json()) as T & { error?: { message: string } };
     if (!res.ok) throw new Exit(res.status === 422 ? EXIT.invalid : EXIT.failure, json.error?.message ?? res.statusText);
     return json;
+  }
+  /** The limits named on the command line, as the service expects them. */
+  function limitsFromFlags(): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    const number = (flag: string, key: string, text: string | undefined) => {
+      if (text === undefined) return;
+      const n = Number(text);
+      if (text.trim() === '' || !Number.isFinite(n)) throw usage(`--${flag} needs a number, not "${text}".`);
+      out[key] = n;
+    };
+    number('budget', 'iteration_budget_usd', values.budget);
+    number('passes', 'max_implementation_passes', values.passes);
+    number('attempts', 'max_job_attempts', values.attempts);
+    const read = values['require-read'];
+    if (read !== undefined) {
+      if (read !== 'yes' && read !== 'no') throw usage('--require-read is yes or no.');
+      out.require_documents_viewed = read === 'yes';
+    }
+    return out;
   }
   const need = (value: string | undefined): string => {
     if (!value) throw usage();
@@ -138,12 +160,20 @@ async function main(): Promise<number> {
       print(workspace, `created workspace ${workspace.name} (${workspace.id})`);
       return EXIT.ok;
     }
+    case 'settings': {
+      const patch = limitsFromFlags();
+      connect();
+      const current = Object.keys(patch).length > 0 ? await api<Record<string, unknown>>('/preferences', patch, 'PUT') : await api<Record<string, unknown>>('/preferences');
+      print(current, Object.entries(current).map(([k, v]) => `${k.replaceAll('_', ' ')}: ${String(v)}`).join('\n'));
+      return EXIT.ok;
+    }
     case 'new-iteration': {
       const file = values['requirements-file'];
       const requirements = file ? readFileSync(file, 'utf8') : need(values.requirements);
       const input = { workspace_id: need(values.workspace), title: need(values.title), flow: values.flow, requirements, ...(values['defect-id'] || values.reproduction || values.expected ? { defect: { id: values['defect-id'] ?? '', reproduction: values.reproduction ?? '', expected: values.expected ?? '' } } : {}) };
+      const limits = limitsFromFlags();
       connect();
-      const accepted = await api<{ iteration_id: string }>('/iterations', input);
+      const accepted = await api<{ iteration_id: string }>('/iterations', Object.keys(limits).length > 0 ? { ...input, limits } : input);
       print(accepted, `created ${accepted.iteration_id}`);
       return EXIT.ok;
     }

@@ -799,3 +799,17 @@ A default never changes an immutable control from the implementation plan: Oracl
   - Record a time spent reading: easy to game, not obviously better evidence.
 - Impact: With the setting on, a gate whose documents cannot be shown (for example the service cannot read the file) cannot be approved until they can. Turning it off needs an owner.
 - Revisit when: Other settings appear and the Settings screen needs a save-all model, or reading has to be proven stronger than "was shown".
+
+## AUTO-ADR-071: Limits and the review rule at two levels: global defaults and per-iteration values
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-19 · Milestone: after M6
+- Question: Spending per iteration, unattended passes, attempts at a failing phase and the reading rule were fixed by a command-line flag or `policy.yaml`. Should they be editable, globally and when an iteration starts?
+- Context: The plan fixes the unattended pass limit as an immutable control. The attempts limit is a policy default the loader allows up to 10. Spending was a start-up flag.
+- Decision: These four are global defaults an owner changes on the Settings screen (or `dc settings`), stored in the journal, each change an event listing what was and what is now. A stored value that the policy no longer allows is ignored. The ceilings: passes cannot exceed the value in `policy.yaml` (so they can be lowered, never raised past the immutable control), attempts up to 10, spending between 0.50 and 1000 dollars. When an iteration starts, the wizard (or `dc new-iteration --budget --passes --attempts --require-read`) shows the global values and the person may change them; the iteration keeps the resolved values for its whole life and the creation event records which ones differ. A later change of the defaults never reaches a started iteration. Anyone who may create an iteration may choose its values, within the same bounds. The gate rules, the G5 and G3 non-skippability and everything else immutable stay out of reach.
+- Alternatives considered:
+  - Per-iteration values editable after the start: a person could raise the limit of a run that is already failing and spending, which is what the budget check exists to stop. Raising the budget during a run is still done with the existing "raise budget" decision.
+  - Only owners may choose per-iteration values: the plan has operators create iterations, and the bounds are the same, so it would only slow them down.
+  - Let passes go above the policy: that would weaken an immutable control.
+- Impact: An operator can start an iteration with a larger spending limit than the global default (up to 1000 dollars). If that is not wanted, an owner lowers the ceiling by changing the bound in the code, not a setting.
+- Revisit when: Operators should not choose spending, or there are enough settings that they should be grouped into named profiles.

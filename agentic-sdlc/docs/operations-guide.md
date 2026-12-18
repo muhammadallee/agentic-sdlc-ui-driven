@@ -123,7 +123,9 @@ Without this file a release blocks.
 | Merge | Merge the merge request in GitLab, then press Unblock |
 | Release | Releases → review the scope → Authorize. Tags follow by themselves once every required job is green |
 | See limits and versions | Settings |
-| Make approval wait until the documents were read | Settings → Review → "Read every document of a gate before approving". Owner only. Showing a document in the gate dialog counts as reading it, and a document that changed must be shown again. The service enforces it, so on the command line run `dc read <iteration>` first. Requesting a fix is never held back |
+| Change the limits or the review rule for everything | Settings → Defaults for every iteration (owner): spending per iteration, unattended implementation passes, attempts at a failing phase, and "Read every document of a gate before approving". Or `dc settings --budget 5 --attempts 4 --require-read yes`. The ceilings come from `policy.yaml`: passes can be lowered but never raised above it |
+| Use other limits for one iteration | New iteration, step 2 → "Limits for this iteration". It starts with the defaults and you change what you need. Or `dc new-iteration … --budget 3 --passes 2`. Later changes to the defaults do not reach an iteration that already started |
+| Read before approving | When the rule is on, showing a document in the gate dialog counts as reading it, and a document that changed must be shown again. On the command line run `dc read <iteration>` first. Requesting a fix is never held back |
 
 The same actions from a terminal: `node cli/src/dc.ts --help`, or the `/dc.*` commands in Claude Code.
 

@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../src/api.ts';
 import { GateDialog } from '../src/components/GateDialog.tsx';
 import { SettingsView } from '../src/components/SettingsView.tsx';
-import type { GateViews, Iteration, Policy, Settings } from '../src/types.ts';
+import { NewIterationWizard } from '../src/components/NewIterationWizard.tsx';
+import type { GateViews, Iteration, Policy, Preferences, Settings, Workspace } from '../src/types.ts';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -62,37 +63,107 @@ describe('approving when the documents have to be read first', () => {
   });
 });
 
-const settings: Settings = { iteration_budget_usd: 10, live: true, guidelines: [], toolchain: {} };
+const bounds = { iteration_budget_usd: { min: 0.5, max: 1000 }, max_implementation_passes: { min: 1, max: 3 }, max_job_attempts: { min: 1, max: 10 } };
+const settings: Settings = { iteration_budget_usd: 10, bounds, live: true, guidelines: [], toolchain: {} };
 const policyFull = { limits: { max_implementation_passes: 3, max_job_attempts: 3 }, gates: {} } as unknown as Policy;
-function showSettings(role: 'owner' | 'approver', required = false) {
+const defaults: Preferences = { require_documents_viewed: false, iteration_budget_usd: 10, max_implementation_passes: 3, max_job_attempts: 3 };
+function showSettings(role: 'owner' | 'approver', values: Preferences = defaults) {
   vi.spyOn(api, 'settings').mockResolvedValue(settings);
-  vi.spyOn(api, 'preferences').mockResolvedValue({ require_documents_viewed: required });
+  vi.spyOn(api, 'preferences').mockResolvedValue(values);
   render(<SettingsView actor={{ id: 'ali', role }} policy={policyFull} />);
 }
+const spending = () => screen.findByLabelText(/spending per iteration/i) as Promise<HTMLInputElement>;
 
-describe('the setting on the settings screen', () => {
-  it('lets the owner turn it on, and shows what the service answered', async () => {
+describe('the global defaults on the settings screen', () => {
+  it('lets the owner change several, and saves only what changed', async () => {
     showSettings('owner');
-    const save = vi.spyOn(api, 'setPreferences').mockResolvedValue({ require_documents_viewed: true });
-    const toggle = await screen.findByRole('checkbox', { name: /read.*before.*approv/i }) as HTMLInputElement;
-    expect(toggle.checked).toBe(false);
-    fireEvent.click(toggle);
-    await waitFor(() => expect(toggle.checked).toBe(true));
-    expect(save).toHaveBeenCalledWith({ require_documents_viewed: true });
+    const save = vi.spyOn(api, 'setPreferences').mockResolvedValue({ ...defaults, require_documents_viewed: true, iteration_budget_usd: 4 });
+    fireEvent.change(await spending(), { target: { value: '4' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /read.*before.*approv/i }));
+    fireEvent.click(screen.getByRole('button', { name: /save defaults/i }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ require_documents_viewed: true, iteration_budget_usd: 4 }));
+    await waitFor(() => expect((screen.getByRole('button', { name: /save defaults/i }) as HTMLButtonElement).disabled).toBe(true));
   });
-  it('shows an error and puts the switch back when saving failed', async () => {
+  it('has nothing to save until something changed', async () => {
+    showSettings('owner');
+    await spending();
+    expect((screen.getByRole('button', { name: /save defaults/i }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it('shows the bounds, and does not send a value outside them', async () => {
+    showSettings('owner');
+    const save = vi.spyOn(api, 'setPreferences').mockResolvedValue(defaults);
+    const passes = await screen.findByLabelText(/unattended implementation passes/i) as HTMLInputElement;
+    expect(passes.min).toBe('1');
+    expect(passes.max).toBe('3');
+    fireEvent.change(passes, { target: { value: '7' } });
+    fireEvent.click(screen.getByRole('button', { name: /save defaults/i }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/between 1 and 3/);
+    expect(save).not.toHaveBeenCalled();
+  });
+  it('shows the service\'s refusal and keeps what is saved', async () => {
     showSettings('owner');
     vi.spyOn(api, 'setPreferences').mockRejectedValue(new Error('role approver may not change settings'));
-    const toggle = await screen.findByRole('checkbox', { name: /read.*before.*approv/i }) as HTMLInputElement;
-    fireEvent.click(toggle);
+    fireEvent.change(await spending(), { target: { value: '4' } });
+    fireEvent.click(screen.getByRole('button', { name: /save defaults/i }));
     expect((await screen.findByRole('alert')).textContent).toContain('may not change settings');
-    expect(toggle.checked).toBe(false);
   });
-  it('shows it, but does not let an approver change it', async () => {
-    showSettings('approver', true);
-    const toggle = await screen.findByRole('checkbox', { name: /read.*before.*approv/i }) as HTMLInputElement;
-    expect(toggle.checked).toBe(true);
-    expect(toggle.disabled).toBe(true);
+  it('shows them to an approver, who cannot change them', async () => {
+    showSettings('approver', { ...defaults, require_documents_viewed: true });
+    const box = await screen.findByRole('checkbox', { name: /read.*before.*approv/i }) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    expect(box.disabled).toBe(true);
+    expect((await spending()).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: /save defaults/i })).toBeNull();
     expect(screen.getByText(/only an owner/i)).toBeTruthy();
+  });
+});
+
+describe('the limits chosen when an iteration starts', () => {
+  const workspaces = [{ id: 'w1', name: 'Payments', oracle_profile: null, created_at: '' }] as unknown as Workspace[];
+  async function toStepTwo(values: Preferences = defaults) {
+    vi.spyOn(api, 'capabilities').mockResolvedValue({ live: false });
+    vi.spyOn(api, 'settings').mockResolvedValue(settings);
+    vi.spyOn(api, 'preferences').mockResolvedValue(values);
+    const create = vi.spyOn(api, 'createIteration').mockResolvedValue({ job_id: 'j', iteration_id: 'I-0001', revision: 1 });
+    const created = vi.fn();
+    render(<NewIterationWizard workspaces={workspaces} onCreated={created} onClose={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Saved links' } });
+    fireEvent.change(screen.getByLabelText('Requirements'), { target: { value: 'People can save links.' } });
+    return { create, created };
+  }
+  it('starts from the global defaults and sends nothing extra when they are left alone', async () => {
+    const { create } = await toStepTwo({ ...defaults, iteration_budget_usd: 6 });
+    fireEvent.click(await screen.findByText(/limits for this iteration/i));
+    expect((screen.getByLabelText(/spending per iteration/i) as HTMLInputElement).value).toBe('6');
+    fireEvent.click(screen.getByRole('button', { name: 'Create iteration' }));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0]?.[0]).not.toHaveProperty('limits');
+  });
+  it('sends only the values that were changed', async () => {
+    const { create } = await toStepTwo();
+    fireEvent.click(await screen.findByText(/limits for this iteration/i));
+    fireEvent.change(screen.getByLabelText(/attempts at a phase that fails/i), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /read.*before.*approv/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create iteration' }));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0]?.[0]).toMatchObject({ limits: { max_job_attempts: 5, require_documents_viewed: true } });
+    expect((create.mock.calls[0]?.[0] as { limits: object }).limits).not.toHaveProperty('iteration_budget_usd');
+  });
+  it('can go back to the defaults', async () => {
+    await toStepTwo();
+    fireEvent.click(await screen.findByText(/limits for this iteration/i));
+    const attempts = screen.getByLabelText(/attempts at a phase that fails/i) as HTMLInputElement;
+    fireEvent.change(attempts, { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: /use the defaults/i }));
+    expect(attempts.value).toBe('3');
+  });
+  it('refuses a value outside the bounds before anything is created', async () => {
+    const { create } = await toStepTwo();
+    fireEvent.click(await screen.findByText(/limits for this iteration/i));
+    fireEvent.change(screen.getByLabelText(/unattended implementation passes/i), { target: { value: '9' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create iteration' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/between 1 and 3/);
+    expect(create).not.toHaveBeenCalled();
   });
 });

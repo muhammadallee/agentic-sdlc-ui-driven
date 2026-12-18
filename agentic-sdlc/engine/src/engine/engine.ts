@@ -15,7 +15,7 @@ import { workspaceGitLab, type GitLabOptions, type WorkspaceGitLab } from '../gi
 import { loadGuidelines, STAGES, stagesFor } from '../guidelines/guidelines.ts';
 import { openJournal, type Db } from '../journal/db.ts';
 import { oracleReadiness, type OracleReadiness } from '../oracle/readiness.ts';
-import { PreferencesPatch, type GateViews, type Preferences } from './preferences.ts';
+import { BUDGET_BOUNDS, MAX_ATTEMPTS_ALLOWED, valuesSchema, type GateViews, type Preferences, type SettingBounds } from './preferences.ts';
 import { writeFileAtomic } from '../platform/atomic-write.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { parsePolicy, type Policy } from '../policy/policy.ts';
@@ -95,7 +95,7 @@ export interface IterationWork {
 
 export interface Engine {
   /** What governs this engine: its spending limit and the guideline files it loads, by hash. */
-  settings(): { iteration_budget_usd: number; guidelines: { path: string; sha256: string }[] };
+  settings(): { iteration_budget_usd: number; bounds: SettingBounds; guidelines: { path: string; sha256: string }[] };
   /** What the agents of an iteration have done and spent. */
   work(iterationId: string): IterationWork;
   /** The files and lines an iteration changed. Empty for a simulated iteration or a service without live mode. */
@@ -245,7 +245,7 @@ export function openEngine(options: EngineOptions): Engine {
 
   function budgetOf(doc: IterationDoc): IterationWork['budget'] {
     const spent = sql.runs.all(doc.id).reduce((total, run) => total + run.cost_usd, 0);
-    return { limit_usd: (options.iterationBudgetUsd ?? 10) + (doc.budget_extra_usd ?? 0), spent_usd: Math.round(spent * 100) / 100 };
+    return { limit_usd: settingsOf(doc).iteration_budget_usd + (doc.budget_extra_usd ?? 0), spent_usd: Math.round(spent * 100) / 100 };
   }
 
   function agentRuns(id: string, phase: PhaseName): AgentRuns {
@@ -416,7 +416,7 @@ export function openEngine(options: EngineOptions): Engine {
         const [last, previous] = doc.mode === 'live' ? sql.lastFailures.all(doc.id, phase, record.generation) : [];
         if (last?.error && last.error === previous?.error) return { kind: 'block', reason: `${phase} failed twice in the same way, so it was not tried again: ${last.error}` };
         const used = sql.attempts.get(doc.id, phase, record.generation)?.n ?? 0;
-        if (used >= policy.limits.max_job_attempts) return { kind: 'block', reason: `${phase} failed ${used} times: ${record.error ?? 'unknown error'}` };
+        if (used >= settingsOf(doc).max_job_attempts) return { kind: 'block', reason: `${phase} failed ${used} times: ${record.error ?? 'unknown error'}` };
       }
       if (phase === 'implementation' && !doc.passes.current_counted && doc.passes.used >= doc.passes.max) {
         return { kind: 'block', reason: `all ${doc.passes.max} implementation passes have been used` };
@@ -798,9 +798,34 @@ export function openEngine(options: EngineOptions): Engine {
     }
   }
 
+  // The pass limit is an immutable control: policy.yaml's value is a ceiling. Attempts are a default that may be raised to what the policy loader allows.
+  const ceilings = { max_implementation_passes: policy.limits.max_implementation_passes, max_job_attempts: MAX_ATTEMPTS_ALLOWED };
+  const preferenceSchema = valuesSchema(ceilings);
+  const PREFERENCE_KEYS = ['require_documents_viewed', 'iteration_budget_usd', 'max_implementation_passes', 'max_job_attempts'] as const;
+
+  /** The global values: what an owner stored, else the service's options, else the policy. A stored value that is no longer allowed is ignored. */
   function preferences(): Preferences {
-    const raw = sql.getPreference.get('require_documents_viewed');
-    return { require_documents_viewed: raw ? JSON.parse(raw.value) === true : false };
+    const stored: Record<string, unknown> = {};
+    for (const key of PREFERENCE_KEYS) {
+      const raw = sql.getPreference.get(key);
+      if (raw) stored[key] = JSON.parse(raw.value);
+    }
+    const valid: Partial<Preferences> = {};
+    for (const key of PREFERENCE_KEYS) {
+      const one = preferenceSchema.safeParse({ [key]: stored[key] });
+      if (one.success && one.data[key] !== undefined) Object.assign(valid, { [key]: one.data[key] });
+    }
+    return {
+      require_documents_viewed: valid.require_documents_viewed ?? false,
+      iteration_budget_usd: valid.iteration_budget_usd ?? options.iterationBudgetUsd ?? 10,
+      max_implementation_passes: valid.max_implementation_passes ?? ceilings.max_implementation_passes,
+      max_job_attempts: valid.max_job_attempts ?? policy.limits.max_job_attempts,
+    };
+  }
+
+  /** What governs one iteration: the values it started with, else the global ones (for an iteration from before it kept its own). */
+  function settingsOf(doc: IterationDoc): Preferences {
+    return { ...preferences(), ...doc.settings };
   }
 
   /** Every document of the open gate with whether it has been read in the form it has now. */
@@ -812,7 +837,7 @@ export function openEngine(options: EngineOptions): Engine {
   }
 
   function requireDocumentsRead(doc: IterationDoc): void {
-    if (!preferences().require_documents_viewed) return;
+    if (!settingsOf(doc).require_documents_viewed) return;
     const unread = unreadDocuments(doc);
     if (unread.length > 0) throw new EngineError('policy', `This service is set to require that the documents of a gate are read before it is approved. Read ${unread.map((d) => d.path).join(', ')} first.`);
   }
@@ -953,20 +978,24 @@ export function openEngine(options: EngineOptions): Engine {
     preferences,
     setPreferences(actor, patch) {
       if (actor.role !== 'owner') throw new EngineError('forbidden', `role ${actor.role} may not change settings`);
-      const parsed = PreferencesPatch.safeParse(patch);
-      if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      const parsed = preferenceSchema.safeParse(patch);
+      if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.') || 'settings'}: ${i.message}`).join('; '));
       const before = preferences();
-      const after: Preferences = { require_documents_viewed: parsed.data.require_documents_viewed ?? before.require_documents_viewed };
-      if (after.require_documents_viewed === before.require_documents_viewed) return before;
+      const changes: Record<string, { was: unknown; now: unknown }> = {};
+      for (const key of PREFERENCE_KEYS) {
+        const now = parsed.data[key];
+        if (now !== undefined && now !== before[key]) changes[key] = { was: before[key], now };
+      }
+      if (Object.keys(changes).length === 0) return before;
       atomically(() => {
-        sql.putPreference.run('require_documents_viewed', JSON.stringify(after.require_documents_viewed));
-        emit({ id: null, workspace_id: '*', revision: 0 }, 'settings.changed', actor, { require_documents_viewed: after.require_documents_viewed, was: before.require_documents_viewed }, false);
+        for (const [key, change] of Object.entries(changes)) sql.putPreference.run(key, JSON.stringify(change.now));
+        emit({ id: null, workspace_id: '*', revision: 0 }, 'settings.changed', actor, { changes }, false);
       });
-      return after;
+      return preferences();
     },
     gateViews(iterationId) {
       const doc = load(iterationId);
-      return { required: preferences().require_documents_viewed, gate: doc.gate?.id ?? null, documents: unreadDocuments(doc, true) };
+      return { required: settingsOf(doc).require_documents_viewed, gate: doc.gate?.id ?? null, documents: unreadDocuments(doc, true) };
     },
     recordGateView(actor, iterationId, path) {
       if (actor.role === 'engine' || actor.role === 'worker') throw new EngineError('forbidden', `role ${actor.role} may not record that a document was read`);
@@ -983,7 +1012,12 @@ export function openEngine(options: EngineOptions): Engine {
 
     settings() {
       return {
-        iteration_budget_usd: options.iterationBudgetUsd ?? 10,
+        iteration_budget_usd: preferences().iteration_budget_usd,
+        bounds: {
+          iteration_budget_usd: BUDGET_BOUNDS,
+          max_implementation_passes: { min: 1, max: ceilings.max_implementation_passes },
+          max_job_attempts: { min: 1, max: ceilings.max_job_attempts },
+        },
         guidelines: loadGuidelines(guidelinesDir, STAGES).map(({ path, sha256: hash }) => ({ path, sha256: hash })),
       };
     },
@@ -1052,22 +1086,32 @@ export function openEngine(options: EngineOptions): Engine {
       requireRole(actor, 'provision');
       const parsed = CreateIterationInput.safeParse(input);
       if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      const bounds = parsed.data.limits ? preferenceSchema.safeParse(parsed.data.limits) : null;
+      if (bounds && !bounds.success) throw new EngineError('invalid', bounds.error.issues.map((i) => `limits.${i.path.join('.')}: ${i.message}`).join('; '));
       if (parsed.data.mode === 'live' && !options.liveRunner) throw new EngineError('invalid', NO_LIVE_RUNNER);
       return once(meta.idempotency_key, ['createIteration', actor, parsed.data], () => {
         if (!sql.getWorkspace.get(parsed.data.workspace_id)) throw new EngineError('not_found', `workspace ${parsed.data.workspace_id} does not exist`);
         const at = now();
-        const { defect, ...input } = parsed.data;
+        const { defect, limits, ...input } = parsed.data;
+        const base = preferences();
+        const settings: Preferences = {
+          require_documents_viewed: limits?.require_documents_viewed ?? base.require_documents_viewed,
+          iteration_budget_usd: limits?.iteration_budget_usd ?? base.iteration_budget_usd,
+          max_implementation_passes: limits?.max_implementation_passes ?? base.max_implementation_passes,
+          max_job_attempts: limits?.max_job_attempts ?? base.max_job_attempts,
+        };
         const doc: IterationDoc = {
           id: `I-${String((sql.lastIteration.get()?.n ?? 0) + 1).padStart(4, '0')}`,
           ...input,
           ...(defect ? { defect } : {}),
           state: 'DRAFT', previous_state: null, revision: 0, waiting_for: null,
           phases: Object.fromEntries(phasesOf(parsed.data.flow).map((p) => [p, freshPhase()])) as IterationDoc['phases'],
-          passes: { used: 0, max: policy.limits.max_implementation_passes, current_counted: false },
+          passes: { used: 0, max: settings.max_implementation_passes, current_counted: false },
+          settings,
           gate: null, gates: {}, questions: null, architecture: null, artifacts: {}, fix: null, blocker: null,
           policy_hash: policy.hash, created_at: at, updated_at: at,
         };
-        move(doc, 'provision', actor);
+        move(doc, 'provision', actor, [], { settings, overridden: Object.keys(limits ?? {}) });
         move(doc, 'provisioned', ENGINE_ACTOR, ['resources_verified']);
         save(doc);
         return { job_id: randomUUID(), iteration_id: doc.id, revision: doc.revision };

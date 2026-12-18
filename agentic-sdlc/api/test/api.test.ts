@@ -209,37 +209,52 @@ describe('reads', () => {
     });
   });
   describe('preferences and reading before approval', () => {
-    const live = async () => {
+    const live = async (limits?: object) => {
       await app.close();
       engine.close();
       engine = openEngine({ dataDir, liveRunner: { run: (ctx) => Promise.resolve({ content: `# ${ctx.phase}\n` }) } });
       app = buildServer({ engine, auth, port: () => PORT });
       ({ cookie, csrf } = await signIn('owner'));
       const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();
-      const created = (await post('/api/v1/iterations', { workspace_id: ws.id, title: 'x', flow: 'feature', requirements: 'y', mode: 'live' })).json<{ iteration_id: string }>();
+      const created = (await post('/api/v1/iterations', { workspace_id: ws.id, title: 'x', flow: 'feature', requirements: 'y', mode: 'live', ...(limits ? { limits } : {}) })).json<{ iteration_id: string }>();
       await post(`/api/v1/iterations/${created.iteration_id}/start`, { expected_revision: revision(created.iteration_id) });
       await engine.runUntilIdle();
       return created.iteration_id;
     };
     it('serves the preferences, off by default', async () => {
-      expect((await get('/api/v1/preferences')).json()).toEqual({ require_documents_viewed: false });
+      expect((await get('/api/v1/preferences')).json()).toEqual({ require_documents_viewed: false, iteration_budget_usd: 10, max_implementation_passes: 3, max_job_attempts: 3 });
     });
     it('lets the owner change them and a viewer only read them', async () => {
       const res = await app.inject({ method: 'PUT', url: '/api/v1/preferences', payload: { require_documents_viewed: true }, headers: { host, origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() } });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ require_documents_viewed: true });
+      expect(res.json()).toMatchObject({ require_documents_viewed: true });
       const viewer = await signIn('viewer');
-      expect((await app.inject({ method: 'GET', url: '/api/v1/preferences', headers: { host, cookie: viewer.cookie } })).json()).toEqual({ require_documents_viewed: true });
+      expect((await app.inject({ method: 'GET', url: '/api/v1/preferences', headers: { host, cookie: viewer.cookie } })).json()).toMatchObject({ require_documents_viewed: true });
       const refused = await app.inject({ method: 'PUT', url: '/api/v1/preferences', payload: { require_documents_viewed: false }, headers: { host, origin, cookie: viewer.cookie, 'x-csrf-token': viewer.csrf, 'idempotency-key': randomUUID() } });
       expect(refused.statusCode).toBe(403);
+    });
+    it('changes the limits, refuses what is out of bounds, and tells screens the bounds', async () => {
+      const put = (payload: object) => app.inject({ method: 'PUT', url: '/api/v1/preferences', payload, headers: { host, origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() } });
+      expect((await put({ iteration_budget_usd: 3, max_job_attempts: 5 })).json()).toMatchObject({ iteration_budget_usd: 3, max_job_attempts: 5 });
+      expect((await put({ max_implementation_passes: 9 })).statusCode).toBe(422);
+      expect((await get('/api/v1/settings')).json()).toMatchObject({ iteration_budget_usd: 3, bounds: { max_implementation_passes: { min: 1, max: 3 }, max_job_attempts: { min: 1, max: 10 } } });
+    });
+    it('starts an iteration with the global values unless it is given others', async () => {
+      await app.inject({ method: 'PUT', url: '/api/v1/preferences', payload: { iteration_budget_usd: 4 }, headers: { host, origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() } });
+      const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();
+      const plain = (await post('/api/v1/iterations', { workspace_id: ws.id, title: 'a', flow: 'feature', requirements: 'r' })).json<{ iteration_id: string }>();
+      const custom = (await post('/api/v1/iterations', { workspace_id: ws.id, title: 'b', flow: 'feature', requirements: 'r', limits: { max_implementation_passes: 1 } })).json<{ iteration_id: string }>();
+      expect(engine.getIteration(plain.iteration_id).settings).toMatchObject({ iteration_budget_usd: 4, max_implementation_passes: 3 });
+      expect(engine.getIteration(custom.iteration_id).settings).toMatchObject({ iteration_budget_usd: 4, max_implementation_passes: 1 });
+      const bad = await post('/api/v1/iterations', { workspace_id: ws.id, title: 'c', flow: 'feature', requirements: 'r', limits: { max_implementation_passes: 7 } });
+      expect(bad.statusCode).toBe(422);
     });
     it('rejects a preference it does not know', async () => {
       const res = await app.inject({ method: 'PUT', url: '/api/v1/preferences', payload: { skip_g5: true }, headers: { host, origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() } });
       expect(res.statusCode).toBe(422);
     });
     it('records that a document was read, and approval then goes through', async () => {
-      const id = await live();
-      await app.inject({ method: 'PUT', url: '/api/v1/preferences', payload: { require_documents_viewed: true }, headers: { host, origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() } });
+      const id = await live({ require_documents_viewed: true });
       const before = (await get(`/api/v1/iterations/${id}/gate-views`)).json<{ required: boolean; documents: { path: string; viewed: boolean }[] }>();
       expect(before).toMatchObject({ required: true, documents: [{ viewed: false }] });
       const refused = await post(`/api/v1/iterations/${id}/gates/G1/decision`, { action: 'APPROVE', expected_revision: revision(id) });

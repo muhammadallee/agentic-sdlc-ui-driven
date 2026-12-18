@@ -167,6 +167,11 @@ function Details({ iteration, role }: { iteration: Iteration; role: Role }) {
       <section className={`${card} flex flex-col gap-sm`}>
         <h2 className="font-h3 text-h3 text-foreground">Implementation passes</h2>
         <p className="font-body text-body-sm text-foreground"><span className="font-mono tabular-nums">{iteration.passes.used} of {iteration.passes.max}</span> used</p>
+        {iteration.settings && (
+          <p className="font-body text-body-sm text-foreground-muted">
+            Started with a spending limit of ${iteration.settings.iteration_budget_usd.toFixed(2)}, {iteration.settings.max_job_attempts} attempts at a failing phase, and approval {iteration.settings.require_documents_viewed ? 'waits until each document has been read' : 'does not wait for reading'}.
+          </p>
+        )}
       </section>
       <OracleReadinessPanel workspaceId={iteration.workspace_id} role={role} />
       <ArtifactExplorer iteration={iteration} />

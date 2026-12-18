@@ -47,10 +47,10 @@ afterEach(async () => {
 
 describe('dc', () => {
   it('read shows the documents of the open gate and counts as reading them, so a service that asks for it lets approval through', async () => {
+    engine.setPreferences({ id: 'ali', role: 'owner' }, { require_documents_viewed: true });
     const id = await newIteration();
     await dc('start', id);
     await engine.runUntilIdle();
-    engine.setPreferences({ id: 'ali', role: 'owner' }, { require_documents_viewed: true });
     const refused = await dc('gate', id, 'G1', 'approve');
     expect(refused.code).toBe(1);
     expect(refused.err).toMatch(/read .*requirements/i);
@@ -59,6 +59,27 @@ describe('dc', () => {
     expect(shown.out).toMatch(/requirements/i);
     expect((await dc('gate', id, 'G1', 'approve')).code).toBe(0);
     expect(engine.getIteration(id).gates.G1?.status).toBe('APPROVED');
+  });
+  it('settings shows the defaults, changes them, and refuses what is out of bounds', async () => {
+    expect(JSON.parse((await dc('settings', '--json')).out)).toMatchObject({ iteration_budget_usd: 10, max_implementation_passes: 3, max_job_attempts: 3, require_documents_viewed: false });
+    const changed = await dc('settings', '--budget', '2.5', '--attempts', '5', '--require-read', 'yes', '--json');
+    expect(changed.code).toBe(0);
+    expect(JSON.parse(changed.out)).toMatchObject({ iteration_budget_usd: 2.5, max_job_attempts: 5, require_documents_viewed: true });
+    expect(engine.preferences().max_job_attempts).toBe(5);
+    const refused = await dc('settings', '--passes', '9');
+    expect(refused.code).toBe(2);
+    expect(refused.err).toMatch(/max_implementation_passes/);
+    expect((await dc('settings', '--require-read', 'maybe')).code).toBe(2);
+  });
+  it('settings is refused for a viewer', async () => {
+    writeServerFile('viewer');
+    expect((await dc('settings', '--budget', '2')).code).not.toBe(0);
+  });
+  it('new-iteration can start with limits of its own, and says so in the record', async () => {
+    const ws = JSON.parse((await dc('new-workspace', 'Payments', '--json')).out) as { id: string };
+    const made = JSON.parse((await dc('new-iteration', '--workspace', ws.id, '--title', 'T', '--requirements', 'R', '--passes', '1', '--budget', '3', '--json')).out) as { iteration_id: string };
+    expect(engine.getIteration(made.iteration_id).settings).toMatchObject({ max_implementation_passes: 1, iteration_budget_usd: 3, max_job_attempts: 3 });
+    expect((await dc('new-iteration', '--workspace', ws.id, '--title', 'T', '--requirements', 'R', '--passes', '8')).code).toBe(2);
   });
   it('read with no gate open says so', async () => {
     const id = await newIteration();

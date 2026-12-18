@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Recommendation, Selection } from '../architecture/catalogue.ts';
 import { GateDecision, OracleProfileRef } from '../contracts/index.ts';
 import type { OracleCheck } from '../oracle/readiness.ts';
+import type { Preferences } from './preferences.ts';
 import type { IterationState, PhaseState, Role } from '../state/states.ts';
 
 export interface Actor {
@@ -117,6 +118,8 @@ export interface IterationDoc {
   policy_hash: string;
   /** Set while the iteration belongs to another computer, after it was exported from this one. */
   handed_off_at?: string | null;
+  /** The limits and review rule this iteration started with: the global values, with any it was started with instead. */
+  settings?: Preferences;
   /** What people have added to this iteration's spending limit. */
   budget_extra_usd?: number;
   simulation: { verify_failures: number };
@@ -147,6 +150,10 @@ export const CreateIterationInput = z.strictObject({
   defect: z.strictObject({ id: text.max(120), reproduction: text, expected: text }).optional(),
   mode: z.enum(['simulated', 'live']).default('simulated'),
   simulation: z.strictObject({ verify_failures: z.int().nonnegative().default(0) }).default({ verify_failures: 0 }),
+  /** Values for this iteration that differ from the global ones. Checked against the policy ceilings when it is created. */
+  limits: z.strictObject({
+    require_documents_viewed: z.boolean(), iteration_budget_usd: z.number(), max_implementation_passes: z.number(), max_job_attempts: z.number(),
+  }).partial().optional(),
 }).superRefine((input, ctx) => {
   if (input.flow === 'defect_fix' && !input.defect) ctx.addIssue({ code: 'custom', path: ['defect'], message: 'a defect fix needs the defect id, how to reproduce it and the expected behaviour' });
   if (input.flow !== 'defect_fix' && input.defect) ctx.addIssue({ code: 'custom', path: ['defect'], message: 'defect details belong to a defect fix' });

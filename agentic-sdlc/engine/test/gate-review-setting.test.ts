@@ -23,13 +23,16 @@ const decide = (actor: Actor, action: 'APPROVE' | 'FIX' = 'APPROVE') => engine.e
   : { type: 'decide_gate', gate_id: 'G1', decision: { action: 'FIX', target_phase: 'requirements', comment: 'again' } } as Command,
 { idempotency_key: randomUUID(), expected_revision: doc().revision });
 
-beforeEach(async () => {
-  dataDir = mkdtempSync(join(tmpdir(), 'agentic-gate-views-'));
-  open();
-  const ws = engine.createWorkspace(owner, { name: 'Payments' }, { idempotency_key: randomUUID() });
-  id = engine.createIteration(owner, { workspace_id: ws.id, title: 'Bookmarks', flow: 'feature', requirements: 'Save bookmarks.', mode: 'live' }, { idempotency_key: randomUUID() }).iteration_id;
+let ws: string;
+async function begin() {
+  id = engine.createIteration(owner, { workspace_id: ws, title: 'Bookmarks', flow: 'feature', requirements: 'Save bookmarks.', mode: 'live' }, { idempotency_key: randomUUID() }).iteration_id;
   engine.execute(owner, id, { type: 'start' }, { idempotency_key: randomUUID(), expected_revision: doc().revision });
   await engine.runUntilIdle();
+}
+beforeEach(() => {
+  dataDir = mkdtempSync(join(tmpdir(), 'agentic-gate-views-'));
+  open();
+  ws = engine.createWorkspace(owner, { name: 'Payments' }, { idempotency_key: randomUUID() }).id;
 });
 afterEach(() => {
   engine.close();
@@ -38,14 +41,14 @@ afterEach(() => {
 
 describe('the preference', () => {
   it('is off until an owner turns it on', () => {
-    expect(engine.preferences()).toEqual({ require_documents_viewed: false });
+    expect(engine.preferences().require_documents_viewed).toBe(false);
   });
   it('is kept across a restart, and says who changed it in the event log', () => {
     engine.setPreferences(owner, { require_documents_viewed: true });
     engine.close();
     open();
-    expect(engine.preferences()).toEqual({ require_documents_viewed: true });
-    expect(engine.events(0).find((e) => e.type === 'settings.changed')).toMatchObject({ actor: { id: 'ali' }, data: { require_documents_viewed: true, was: false } });
+    expect(engine.preferences().require_documents_viewed).toBe(true);
+    expect(engine.events(0).find((e) => e.type === 'settings.changed')).toMatchObject({ actor: { id: 'ali' }, data: { changes: { require_documents_viewed: { was: false, now: true } } } });
   });
   it.each([approver, viewer, { id: 'op', role: 'operator' } as Actor])('is not for a $role', (actor) => {
     expect(() => engine.setPreferences(actor, { require_documents_viewed: true })).toThrow(/may not change settings/);
@@ -62,6 +65,7 @@ describe('the preference', () => {
 });
 
 describe('with the preference off', () => {
+  beforeEach(begin);
   it('a gate can be approved without reading anything', () => {
     expect(doc().gate?.id).toBe('G1');
     expect(() => decide(approver)).not.toThrow();
@@ -72,7 +76,10 @@ describe('with the preference off', () => {
 });
 
 describe('with the preference on', () => {
-  beforeEach(() => { engine.setPreferences(owner, { require_documents_viewed: true }); });
+  beforeEach(async () => {
+    engine.setPreferences(owner, { require_documents_viewed: true });
+    await begin();
+  });
 
   it('approval waits until the documents have been read, and names them', () => {
     const path = gatePath();

@@ -43,6 +43,8 @@ export interface Question {
   answer: { text: string; actor_id: string; timestamp: string } | null;
 }
 export interface Iteration {
+  /** The limits and review rule this iteration started with. */
+  settings?: Preferences;
   id: string;
   workspace_id: string;
   title: string;
@@ -70,12 +72,21 @@ export interface Iteration {
 }
 export interface Settings {
   iteration_budget_usd: number;
+  bounds: SettingBounds;
   live: boolean;
   guidelines: { path: string; sha256: string }[];
   toolchain: Record<string, string>;
 }
 export interface Preferences {
   require_documents_viewed: boolean;
+  iteration_budget_usd: number;
+  max_implementation_passes: number;
+  max_job_attempts: number;
+}
+export interface SettingBounds {
+  iteration_budget_usd: { min: number; max: number };
+  max_implementation_passes: { min: number; max: number };
+  max_job_attempts: { min: number; max: number };
 }
 export interface GateViews {
   required: boolean;
