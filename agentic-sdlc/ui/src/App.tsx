@@ -113,7 +113,7 @@ function Home({ data, role, onOpen, onNew, onImport, canCreate }: { data: LiveDa
               <div key={w.id} className="flex flex-col gap-sm">
                 <h2 className="font-h3 text-h3 text-foreground">{w.name}</h2>
                 <p className="font-label text-label text-foreground-muted">Iterations: {data.iterations.filter((i) => i.workspace_id === w.id).length}</p>
-                <OracleReadinessPanel workspaceId={w.id} />
+                <OracleReadinessPanel workspaceId={w.id} role={role} />
                 <GitLabPanel workspace={w} role={role} />
               </div>
             ))}

@@ -138,7 +138,7 @@ function LiveFlow({ iteration, events }: { iteration: Iteration; events: EngineE
   );
 }
 
-function Details({ iteration }: { iteration: Iteration }) {
+function Details({ iteration, role }: { iteration: Iteration; role: Role }) {
   const gates = Object.entries(iteration.gates);
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-lg">
@@ -168,7 +168,7 @@ function Details({ iteration }: { iteration: Iteration }) {
         <h2 className="font-h3 text-h3 text-foreground">Implementation passes</h2>
         <p className="font-body text-body-sm text-foreground"><span className="font-mono tabular-nums">{iteration.passes.used} of {iteration.passes.max}</span> used</p>
       </section>
-      <OracleReadinessPanel workspaceId={iteration.workspace_id} />
+      <OracleReadinessPanel workspaceId={iteration.workspace_id} role={role} />
       <ArtifactExplorer iteration={iteration} />
     </div>
   );
@@ -208,7 +208,7 @@ export function IterationView(props: Props) {
           onSelect={(selection, revision) => act(() => api.select(iteration.id, selection, revision))} />
       )}
 
-      {view === 'work' ? <WorkPanel iteration={iteration} role={role} act={act} /> : view === 'live-flow' ? <LiveFlow iteration={iteration} events={events} /> : <Details iteration={iteration} />}
+      {view === 'work' ? <WorkPanel iteration={iteration} role={role} act={act} /> : view === 'live-flow' ? <LiveFlow iteration={iteration} events={events} /> : <Details iteration={iteration} role={role} />}
     </div>
   );
 }

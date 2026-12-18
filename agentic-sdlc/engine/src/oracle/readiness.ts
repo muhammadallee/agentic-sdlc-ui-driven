@@ -2,22 +2,33 @@
 import type { z } from 'zod';
 import type { OracleProfileRef } from '../contracts/index.ts';
 
+/** The last run of the check a person configured for the workspace. */
+export interface OracleCheck {
+  passed: boolean;
+  checked_at: string;
+  /** The profile it ran against, so a changed profile is not trusted on an old pass. */
+  profile_id: string;
+  detail: string;
+}
+
 export interface OracleReadiness {
   database_engine: 'oracle';
   status: 'NOT_CONFIGURED' | 'READY' | 'BLOCKED';
   profile: Omit<z.infer<typeof OracleProfileRef>, 'credential_ref' | 'schema_version'> | null;
   reasons: string[];
+  /** When the check last ran, or null. */
+  checked_at: string | null;
 }
 
-export function oracleReadiness(profile: z.infer<typeof OracleProfileRef> | null): OracleReadiness {
+export function oracleReadiness(profile: z.infer<typeof OracleProfileRef> | null, check: OracleCheck | null = null): OracleReadiness {
   if (!profile) {
-    return { database_engine: 'oracle', status: 'NOT_CONFIGURED', profile: null, reasons: ['No Oracle profile is linked to this workspace.'] };
+    return { database_engine: 'oracle', status: 'NOT_CONFIGURED', profile: null, reasons: ['No Oracle profile is linked to this workspace.'], checked_at: null };
   }
   const { profile_id, oracle_version, service_name, environment, schema_ref } = profile;
-  return {
-    database_engine: 'oracle',
-    status: 'BLOCKED',
-    profile: { profile_id, oracle_version, service_name, environment, schema_ref },
-    reasons: ['No connection or migration test has run against this profile.'],
-  };
+  const shown = { profile_id, oracle_version, service_name, environment, schema_ref };
+  const blocked = (reason: string) => ({ database_engine: 'oracle' as const, status: 'BLOCKED' as const, profile: shown, reasons: [reason], checked_at: check?.checked_at ?? null });
+  if (!check) return blocked('No connection or migration test has run against this profile.');
+  if (check.profile_id !== profile.profile_id) return blocked('The profile was changed after the last check. Run the check again.');
+  if (!check.passed) return blocked(`The last check failed: ${check.detail}`);
+  return { database_engine: 'oracle', status: 'READY', profile: shown, reasons: [], checked_at: check.checked_at };
 }

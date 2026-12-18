@@ -174,6 +174,40 @@ describe('reads', () => {
     expect((await get('/api/v1/workspaces')).body).not.toContain('secret-entry');
     expect(JSON.stringify(engine.events(0))).not.toContain('secret-entry');
   });
+  describe('the Oracle check', () => {
+    const profile = { schema_version: 1, profile_id: 'dev', oracle_version: '23ai', service_name: 'FREEPDB1', environment: 'dev', schema_ref: 'APP', credential_ref: 'os-keychain:secret-entry' };
+    const reopen = async (passed: boolean) => {
+      await app.close();
+      engine.close();
+      engine = openEngine({ dataDir, oracleCheck: () => Promise.resolve({ passed, detail: passed ? 'ok' : 'ORA-12541: no listener' }) });
+      app = buildServer({ engine, auth, port: () => PORT });
+      ({ cookie, csrf } = await signIn('owner'));
+    };
+    const workspace = async () => (await post('/api/v1/workspaces', { name: 'x', oracle_profile: profile })).json<{ id: string }>();
+    it('makes the workspace READY after a passing run, and says so on the next read', async () => {
+      await reopen(true);
+      const ws = await workspace();
+      const res = await post(`/api/v1/workspaces/${ws.id}/database/check`, {});
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ status: 'READY' });
+      expect((await get(`/api/v1/workspaces/${ws.id}/database/readiness`)).json()).toMatchObject({ status: 'READY', checked_at: expect.any(String) });
+      expect(res.body).not.toContain('secret-entry');
+    });
+    it('reports a failing run as BLOCKED with the reason', async () => {
+      await reopen(false);
+      const ws = await workspace();
+      expect((await post(`/api/v1/workspaces/${ws.id}/database/check`, {})).json()).toMatchObject({ status: 'BLOCKED', reasons: ['The last check failed: ORA-12541: no listener'] });
+    });
+    it('is refused to a viewer, and needs an Idempotency-Key', async () => {
+      await reopen(true);
+      const ws = await workspace();
+      const viewer = await signIn('viewer');
+      const refused = await app.inject({ method: 'POST', url: `/api/v1/workspaces/${ws.id}/database/check`, headers: { host, origin, cookie: viewer.cookie, 'x-csrf-token': viewer.csrf, 'idempotency-key': randomUUID() }, payload: {} });
+      expect(refused.statusCode).toBe(403);
+      const missing = await app.inject({ method: 'POST', url: `/api/v1/workspaces/${ws.id}/database/check`, headers: { host, origin, cookie, 'x-csrf-token': csrf }, payload: {} });
+      expect(missing.statusCode).toBe(422);
+    });
+  });
   it('serves the gate policy the UI renders', async () => {
     expect((await get('/api/v1/policy')).json()).toMatchObject({ gates: { G5: { skippable: false }, G1: { skippable: true } } });
   });

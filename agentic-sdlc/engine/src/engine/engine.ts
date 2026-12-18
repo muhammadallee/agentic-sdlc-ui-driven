@@ -51,6 +51,8 @@ export interface EngineOptions {
     publish: (workspaceId: string, iterationId: string) => Promise<ManualFixRepository[]>;
     importRemote: (workspaceId: string, iterationId: string) => Promise<ManualFixImport[]>;
   };
+  /** Runs the Oracle check a person configured for a workspace. Without it, readiness can never become READY. */
+  oracleCheck?: (workspaceId: string) => Promise<{ passed: boolean; detail: string }>;
   /** Moves iterations between computers. Without it, handoffs are not offered. */
   portable?: Portability;
   /** How much the agents of one iteration may spend before a person is asked. */
@@ -98,6 +100,8 @@ export interface Engine {
   /** The files and lines an iteration changed. Empty for a simulated iteration or a service without live mode. */
   changes(iterationId: string): Promise<RepositoryChange[]>;
   /** Where each repository's iteration branch stands against the remote. Empty without live mode. */
+  /** Runs the workspace's Oracle check and records the result. Owner or operator. */
+  runOracleCheck(actor: Actor, workspaceId: string): Promise<OracleReadiness>;
   manualFixStatus(iterationId: string): Promise<ManualFixRepository[]>;
   /** Puts the iteration branch on the remote so it can be edited there. Only while a manual fix is awaited. */
   publishManualFix(actor: Actor, iterationId: string): Promise<ManualFixRepository[]>;
@@ -205,6 +209,7 @@ export function openEngine(options: EngineOptions): Engine {
     importJob: db.prepare<[string, string, string, number, string, string | null, string, string | null]>('INSERT OR IGNORE INTO jobs (id, iteration_id, phase, generation, status, error, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
     importRun: db.prepare<[string, string, string, string, string, number, string | null, string, string | null]>('INSERT OR IGNORE INTO agent_runs (id, iteration_id, phase, label, status, cost_usd, error, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     getWorkspace: db.prepare<[string], { doc: string }>('SELECT doc FROM workspaces WHERE id = ?'),
+    updateWorkspace: db.prepare<[string, string]>('UPDATE workspaces SET doc = ? WHERE id = ?'),
     listWorkspaces: db.prepare<[], { doc: string }>('SELECT doc FROM workspaces ORDER BY rowid'),
     putWorkspace: db.prepare<[string, string]>('INSERT INTO workspaces (id, doc) VALUES (?, ?)'),
     addEvent: db.prepare<[string, string, string, string | null, string, string, number, number, string]>(
@@ -1033,7 +1038,25 @@ export function openEngine(options: EngineOptions): Engine {
     readiness(workspaceId) {
       const row = sql.getWorkspace.get(workspaceId);
       if (!row) throw new EngineError('not_found', `workspace ${workspaceId} does not exist`);
-      return oracleReadiness((JSON.parse(row.doc) as Workspace).oracle_profile);
+      const workspace = JSON.parse(row.doc) as Workspace;
+      return oracleReadiness(workspace.oracle_profile, workspace.oracle_check ?? null);
+    },
+    async runOracleCheck(actor, workspaceId) {
+      if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not run the Oracle check`);
+      const row = sql.getWorkspace.get(workspaceId);
+      if (!row) throw new EngineError('not_found', `workspace ${workspaceId} does not exist`);
+      const profile = (JSON.parse(row.doc) as Workspace).oracle_profile;
+      if (!profile) throw new EngineError('invalid', 'This workspace has no Oracle profile linked, so there is nothing to check.');
+      if (!options.oracleCheck) throw new EngineError('invalid', 'The Oracle check is not available on this service.');
+      const outcome = await options.oracleCheck(workspaceId);
+      const check = { passed: outcome.passed, checked_at: now(), profile_id: profile.profile_id, detail: outcome.detail };
+      atomically(() => {
+        // Read again: the workspace may have changed while the check ran.
+        const current = JSON.parse((sql.getWorkspace.get(workspaceId) ?? row).doc) as Workspace;
+        sql.updateWorkspace.run(JSON.stringify({ ...current, oracle_check: check }), workspaceId);
+        emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'oracle.checked', actor, { passed: check.passed, profile_id: check.profile_id });
+      });
+      return oracleReadiness(profile, check);
     },
     events: (after, limit = 1000) =>
       sql.events.all(after, limit).map((r) => ({

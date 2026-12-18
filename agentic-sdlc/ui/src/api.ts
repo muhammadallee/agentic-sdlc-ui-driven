@@ -53,6 +53,7 @@ export const api = {
   manualFix: (id: string, action: 'capture' | 'authorize', revision: number) =>
     request<Accepted>('POST', `${iterationPath(id)}/manual-fix/${action}`, { expected_revision: revision }),
   readiness: (workspaceId: string) => request<OracleReadiness>('GET', `/workspaces/${encodeURIComponent(workspaceId)}/database/readiness`),
+  runOracleCheck: (workspaceId: string) => request<OracleReadiness>('POST', `/workspaces/${encodeURIComponent(workspaceId)}/database/check`, {}),
   preview: (name: string) => request<{ simulated: boolean; projects: string[] }>('POST', '/workspaces/preview', { name }),
   createWorkspace: (name: string) => request<Workspace>('POST', '/workspaces', { name }),
   createIteration: (input: { workspace_id: string; title: string; flow: string; requirements: string; mode?: 'simulated' | 'live'; defect?: { id: string; reproduction: string; expected: string } }) => request<Accepted>('POST', '/iterations', input),

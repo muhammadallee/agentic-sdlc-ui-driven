@@ -756,3 +756,17 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Impact: One more GitLab call per tagged project when a release is previewed.
 - Revisit when: Versions are proposed in a way that makes a collision normal, for example several computers proposing at once.
 
+
+## AUTO-ADR-068: Oracle readiness becomes READY only after a check a person configured has passed
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-18 · Milestone: after M6
+- Question: Oracle readiness could never leave BLOCKED ("no connection or migration test has run"), so backend work could never be verified in a real workspace.
+- Context: The plan says to block database-dependent work until Oracle access is proven, to keep credentials out of Mission Control, and never to provision licensed Oracle or touch a production schema. So Mission Control must not hold the connection details itself.
+- Decision: A workspace's live configuration may name an `oracle_check` command (program and arguments), written by a person. "Run the Oracle check" (owner or operator, button on the readiness panel, `POST /workspaces/:id/database/check`) runs it with the same minimal environment as the build checks, a 20 minute limit, and its output with credential-like text removed. Exit code 0 stores a pass, anything else a failure with the end of the output as the reason. READY needs a passing result for the profile that is linked now; changing the profile makes the old result worthless. Every run is an `oracle.checked` event with who ran it and whether it passed. The result is not part of a handoff, because it describes this computer's access.
+- Alternatives considered:
+  - Mission Control connects to Oracle itself: it would have to hold credentials, which the plan forbids.
+  - A "mark as ready" button: nothing would be proven, and a person could mark production ready by mistake.
+  - Run the check automatically before every backend verification: each run can take minutes (a container start), so it stays a deliberate action.
+- Impact: Without an `oracle_check` command the answer is still BLOCKED, with the reason "No Oracle check command is configured". Backend iterations need a READY workspace as before.
+- Revisit when: Checks need to run on a schedule, or readiness has to expire after some time.

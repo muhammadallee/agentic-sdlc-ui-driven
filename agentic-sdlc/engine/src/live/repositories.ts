@@ -39,6 +39,8 @@ export interface RepositoryConfig {
 
 export interface WorkspaceLiveConfig {
   repositories: Partial<Record<RepositoryRole, RepositoryConfig>>;
+  /** The command that proves the approved Oracle instance can be reached and migrated: [program, ...arguments]. Written by a person. */
+  oracle_check?: string[] | undefined;
 }
 
 export function iterationBranch(iterationId: string): string {

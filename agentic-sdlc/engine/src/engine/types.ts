@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Recommendation, Selection } from '../architecture/catalogue.ts';
 import { GateDecision, OracleProfileRef } from '../contracts/index.ts';
+import type { OracleCheck } from '../oracle/readiness.ts';
 import type { IterationState, PhaseState, Role } from '../state/states.ts';
 
 export interface Actor {
@@ -133,6 +134,8 @@ export interface Workspace {
   id: string;
   name: string;
   oracle_profile: z.infer<typeof OracleProfileRef> | null;
+  /** The last run of the Oracle check. Not part of a handoff: it is about this computer's access. */
+  oracle_check?: OracleCheck | null;
   created_at: string;
 }
 

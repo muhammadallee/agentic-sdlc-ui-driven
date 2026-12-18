@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import type { OracleReadiness } from '../types.ts';
-import { card } from './ui.ts';
+import type { Role } from '../types.ts';
+import { button, card } from './ui.ts';
 
 const labels = { NOT_CONFIGURED: 'Not configured', READY: 'Ready', BLOCKED: 'Blocked' };
 const styles = {
@@ -10,9 +11,11 @@ const styles = {
   BLOCKED: 'bg-danger-muted text-on-danger-muted',
 };
 
-export function OracleReadinessPanel({ workspaceId }: { workspaceId: string }) {
+export function OracleReadinessPanel({ workspaceId, role }: { workspaceId: string; role: Role }) {
   const [readiness, setReadiness] = useState<OracleReadiness | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
   useEffect(() => {
     let stale = false;
     api.readiness(workspaceId).then(
@@ -21,6 +24,14 @@ export function OracleReadinessPanel({ workspaceId }: { workspaceId: string }) {
     );
     return () => { stale = true; };
   }, [workspaceId]);
+
+  function check() {
+    if (checking) return;
+    setChecking(true);
+    setCheckError(null);
+    api.runOracleCheck(workspaceId).then(setReadiness, (e: Error) => setCheckError(e.message)).finally(() => setChecking(false));
+  }
+  const canCheck = (role === 'owner' || role === 'operator') && readiness?.profile != null;
 
   return (
     <section aria-label="Oracle database readiness" className={`${card} flex flex-col gap-sm`}>
@@ -45,6 +56,13 @@ export function OracleReadinessPanel({ workspaceId }: { workspaceId: string }) {
           <ul className="font-body text-body-sm text-foreground-muted flex flex-col gap-xs">
             {readiness.reasons.map((r) => <li key={r}>{r}</li>)}
           </ul>
+          {readiness.checked_at && <p className="font-body text-body-sm text-foreground-muted">Last checked {new Date(readiness.checked_at).toLocaleString()}</p>}
+          {checkError && <p role="alert" className="font-body text-body-sm text-on-danger-muted">The check could not be run: {checkError}</p>}
+          {canCheck && (
+            <button type="button" className={`${button.secondary} self-start`} disabled={checking} onClick={check}>
+              {checking ? 'Checking…' : 'Run the Oracle check'}
+            </button>
+          )}
         </>
       )}
     </section>

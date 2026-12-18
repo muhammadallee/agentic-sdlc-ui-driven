@@ -140,6 +140,8 @@ export interface OracleReadiness {
   status: 'NOT_CONFIGURED' | 'READY' | 'BLOCKED';
   profile: { profile_id: string; oracle_version: string; service_name: string; environment: string; schema_ref: string } | null;
   reasons: string[];
+  /** When the Oracle check last ran, or null. */
+  checked_at: string | null;
 }
 export interface EngineEvent {
   id: number;

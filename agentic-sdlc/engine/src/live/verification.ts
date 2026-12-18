@@ -18,6 +18,7 @@ import { runSpecKitStep } from '../speckit/adapter.ts';
 import { data, preamble } from './prompt.ts';
 import { git, iterationBranch, repositoryPath, type CheckContainer, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
 import { hideAgentFiles } from './agent-files.ts';
+import { checkEnvironment, SECRETS } from './check-environment.ts';
 import { conformanceFindings, type Repo } from './conformance.ts';
 import { agentFor, type Agent } from './runner.ts';
 
@@ -38,25 +39,6 @@ const ROLES: readonly RepositoryRole[] = ['backend', 'frontend'];
 const Verdict = z.object({ remaining: z.array(z.string().trim().min(1)) });
 /** What converge last found missing, and the code it found it in. */
 const Unconverged = z.object({ code: z.string(), findings: z.string() });
-
-// What a build or test run legitimately needs. Everything else in the service's environment stays out.
-const PASSED_THROUGH = new Set([
-  'PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'TEMP', 'TMP', 'TMPDIR', 'SYSTEMROOT', 'SYSTEMDRIVE', 'COMSPEC',
-  'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMDATA', 'NUMBER_OF_PROCESSORS',
-  'JAVA_HOME', 'MAVEN_HOME', 'LANG', 'LC_ALL',
-]);
-
-function checkEnvironment(): NodeJS.ProcessEnv {
-  return { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => PASSED_THROUGH.has(key.toUpperCase()))), CI: 'true' };
-}
-
-const SECRETS: readonly [string, RegExp][] = [
-  ['a GitLab access token', /glpat-[\w-]{20,}/],
-  ['a GitHub access token', /ghp_[A-Za-z0-9]{36}/],
-  ['an Anthropic API key', /sk-ant-[\w-]{20,}/],
-  ['an AWS access key', /AKIA[0-9A-Z]{16}/],
-  ['a private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
-];
 
 const BUILD_FILES = /(^|\/)(pom\.xml|build\.gradle(\.kts)?|package\.json)$/;
 const OTHER_DATABASES = /<artifactId>\s*(h2|postgresql|mysql-connector-j|mysql-connector-java|mariadb-java-client|sqlite-jdbc|hsqldb|derby)\s*<\/artifactId>|com\.h2database|org\.xerial:sqlite-jdbc|org\.postgresql:|mysql:mysql-connector|com\.mysql:|org\.hsqldb|org\.mariadb\.jdbc/i;
