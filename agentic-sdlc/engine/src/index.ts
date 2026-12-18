@@ -9,6 +9,7 @@ export type { ArtifactVersion } from './engine/engine.ts';
 export { claudeAgent } from './live/runner.ts';
 export { createLiveService, type LiveService } from './live/service.ts';
 export type { RepositoryChange } from './live/changes.ts';
+export type { ManualFixImport, ManualFixRepository } from './live/manual-fix.ts';
 export { portability, type HandoffBundle, type Portability } from './portable/handoff.ts';
 export { assertSpecKitVersion, initSpecKit } from './speckit/adapter.ts';
 export type { OracleReadiness } from './oracle/readiness.ts';

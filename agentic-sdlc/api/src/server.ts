@@ -183,6 +183,15 @@ export function buildServer(options: ServerOptions) {
 
   app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/work', (req) => engine.work(req.params.id));
   app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/changes', (req) => engine.changes(req.params.id));
+  app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/manual-fix', (req) => engine.manualFixStatus(req.params.id));
+  app.post<{ Params: { id: string } }>('/api/v1/iterations/:id/manual-fix/publish', (req) => {
+    keyOf(req);
+    return engine.publishManualFix(actorOf(req), req.params.id);
+  });
+  app.post<{ Params: { id: string } }>('/api/v1/iterations/:id/manual-fix/import', (req) => {
+    keyOf(req);
+    return engine.importManualFix(actorOf(req), req.params.id);
+  });
   command('budget', (rest) => ({ ...rest, type: 'raise_budget' }));
   app.post<{ Params: { id: string } }>('/api/v1/iterations/:id/handoff', (req) => {
     keyOf(req);

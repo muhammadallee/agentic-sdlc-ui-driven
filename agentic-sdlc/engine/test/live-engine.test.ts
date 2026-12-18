@@ -298,3 +298,60 @@ describe('after the last unattended pass (AC-13)', () => {
     expect(doc().state).toBe('WAITING_GATE');
   });
 });
+
+describe('fixing by hand in GitLab', () => {
+  const failing = () => ({ content: 'report', verification: { passed: false, findings: 'deleteBookmark is not implemented' } });
+  const repository = { role: 'frontend' as const, branch: 'feature-agentic/i-0001', local_head: 'a'.repeat(40), remote_head: 'a'.repeat(40), state: 'in_sync' as const, web: null };
+  let seen: string[];
+  const service = {
+    status: () => Promise.resolve([repository]),
+    publish: () => { seen.push('publish'); return Promise.resolve([repository]); },
+    importRemote: () => { seen.push('import'); return Promise.resolve([{ role: 'frontend' as const, from: 'a'.repeat(40), to: 'b'.repeat(40), commits: [{ sha: 'b'.repeat(40), author: 'Pat', title: 'Fix it' }] }]); },
+  };
+  async function stopped() {
+    engine.close();
+    open({ manualFix: service });
+    seen = [];
+    id = create('live');
+    script.verification = failing;
+    await toG4();
+    approve('G4');
+    await idle();
+    expect(doc().state).toBe('MANUAL_FIX_REQUIRED');
+  }
+  const asOperator = { id: 'sam', role: 'operator' as const };
+  const eventsOf = (type: string) => engine.events(0, 500).filter((e) => e.type === type);
+
+  it('reports where the branches stand, and nothing on a service that cannot', async () => {
+    await stopped();
+    expect(await engine.manualFixStatus(id)).toEqual([repository]);
+    engine.close();
+    open();
+    expect(await engine.manualFixStatus(id)).toEqual([]);
+  });
+  it('publishing and importing are recorded with who did them and what came in', async () => {
+    await stopped();
+    await engine.publishManualFix(asOperator, id);
+    const imported = await engine.importManualFix(asOperator, id);
+    expect(imported[0]?.commits).toHaveLength(1);
+    expect(seen).toEqual(['publish', 'import']);
+    expect(eventsOf('manual_fix.published')[0]).toMatchObject({ actor: asOperator, iteration_id: id });
+    expect(eventsOf('manual_fix.imported')[0]?.data).toMatchObject({ repositories: [{ role: 'frontend', commits: [{ author: 'Pat', title: 'Fix it' }] }] });
+  });
+  it('only an owner or an operator may do either', async () => {
+    await stopped();
+    await expect(engine.publishManualFix({ id: 'vic', role: 'viewer' }, id)).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(engine.importManualFix({ id: 'ann', role: 'approver' }, id)).rejects.toMatchObject({ code: 'forbidden' });
+    expect(seen).toEqual([]);
+  });
+  it('only while the iteration is waiting for a manual fix', async () => {
+    engine.close();
+    open({ manualFix: service });
+    seen = [];
+    id = create('live');
+    await toG1();
+    await expect(engine.publishManualFix(owner, id)).rejects.toMatchObject({ code: 'conflict' });
+    await expect(engine.importManualFix(owner, id)).rejects.toMatchObject({ code: 'conflict' });
+    expect(seen).toEqual([]);
+  });
+});

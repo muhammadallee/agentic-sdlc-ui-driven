@@ -257,6 +257,17 @@ describe('M2 routes', () => {
     const id = await atG1();
     expect((await get(`/api/v1/iterations/${id}/artifacts/${path}`)).statusCode).toBe(404);
   });
+  it('fixing by hand: status is readable by anyone signed in, the two actions need a key and the right role', async () => {
+    const id = await newIteration();
+    expect((await get(`/api/v1/iterations/${id}/manual-fix`)).json()).toEqual([]);
+    expect((await post(`/api/v1/iterations/${id}/manual-fix/publish`, {}, { 'idempotency-key': 'not-a-uuid' })).statusCode).toBe(422);
+    expect((await post(`/api/v1/iterations/${id}/manual-fix/publish`, {})).statusCode).toBe(422);
+    expect((await post(`/api/v1/iterations/${id}/manual-fix/import`, {})).statusCode).toBe(422);
+    const viewer = await signIn('viewer');
+    const asViewer = { host, origin, cookie: viewer.cookie, 'x-csrf-token': viewer.csrf, 'idempotency-key': randomUUID() };
+    expect((await app.inject({ method: 'POST', url: `/api/v1/iterations/${id}/manual-fix/publish`, payload: {}, headers: asViewer })).statusCode).toBe(403);
+    expect((await get('/api/v1/iterations/I-9999/manual-fix')).statusCode).toBe(404);
+  });
   it('lists what an iteration changed, from whatever the service can read, and nothing when it cannot', async () => {
     const id = await newIteration();
     expect((await get(`/api/v1/iterations/${id}/changes`)).json()).toEqual([]);

@@ -14,6 +14,7 @@ import { withWriterLease } from '../portable/lease.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { readChanges, type RepositoryChange } from './changes.ts';
 import { discoveryRunner } from './discovery.ts';
+import { importManualFix, manualFixStatus, publishManualFix, type ManualFixImport, type ManualFixRepository } from './manual-fix.ts';
 import { implementationRunner } from './implementation.ts';
 import { mergeRunner, type MergeTarget } from './merge.ts';
 import { CheckContainer, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
@@ -74,6 +75,12 @@ export interface LiveService {
   portable: Portability;
   /** What an iteration changed in each repository. */
   changes: (workspaceId: string, iterationId: string) => Promise<RepositoryChange[]>;
+  /** Fixing the code by hand on the remote. */
+  manualFix: {
+    status: (workspaceId: string, iterationId: string) => Promise<ManualFixRepository[]>;
+    publish: (workspaceId: string, iterationId: string) => Promise<ManualFixRepository[]>;
+    importRemote: (workspaceId: string, iterationId: string) => Promise<ManualFixImport[]>;
+  };
   /** The runners read workspace facts from the engine, and the engine needs the runner to open. */
   attach(engine: Pick<Engine, 'gitlab' | 'readiness'>): void;
 }
@@ -148,6 +155,11 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
     runner,
     portable,
     changes: (workspaceId, iterationId) => readChanges({ dataDir, workspaceId, iterationId, configFor }),
+    manualFix: {
+      status: (workspaceId, iterationId) => manualFixStatus({ dataDir, workspaceId, iterationId, configFor, envFor }),
+      publish: (workspaceId, iterationId) => publishManualFix({ dataDir, workspaceId, iterationId, configFor, envFor }),
+      importRemote: (workspaceId, iterationId) => importManualFix({ dataDir, workspaceId, iterationId, configFor, envFor }),
+    },
     attach: (value) => {
       engine = value;
     },

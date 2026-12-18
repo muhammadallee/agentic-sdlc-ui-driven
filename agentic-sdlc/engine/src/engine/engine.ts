@@ -22,6 +22,7 @@ import type { HandoffBundle, JournalRows, Portability } from '../portable/handof
 import { releaseService, type ReleaseService } from '../release/service.ts';
 import { releaseConnector, releaseProfileReader } from '../release/workspace.ts';
 import type { RepositoryChange } from '../live/changes.ts';
+import type { ManualFixImport, ManualFixRepository } from '../live/manual-fix.ts';
 import { resolveTransition, TransitionError } from '../state/machine.ts';
 import type { Role } from '../state/states.ts';
 import { iterationTransitions, phaseTransitions } from '../state/transitions.ts';
@@ -44,6 +45,12 @@ export interface EngineOptions {
   liveRunner?: PhaseRunner;
   /** What a live iteration changed in each repository, for a person reviewing it. Read only. */
   changes?: (workspaceId: string, iterationId: string) => Promise<RepositoryChange[]>;
+  /** Fixing the code by hand on the remote: where the branches stand, putting the branch there, bringing commits back. */
+  manualFix?: {
+    status: (workspaceId: string, iterationId: string) => Promise<ManualFixRepository[]>;
+    publish: (workspaceId: string, iterationId: string) => Promise<ManualFixRepository[]>;
+    importRemote: (workspaceId: string, iterationId: string) => Promise<ManualFixImport[]>;
+  };
   /** Moves iterations between computers. Without it, handoffs are not offered. */
   portable?: Portability;
   /** How much the agents of one iteration may spend before a person is asked. */
@@ -90,6 +97,12 @@ export interface Engine {
   work(iterationId: string): IterationWork;
   /** The files and lines an iteration changed. Empty for a simulated iteration or a service without live mode. */
   changes(iterationId: string): Promise<RepositoryChange[]>;
+  /** Where each repository's iteration branch stands against the remote. Empty without live mode. */
+  manualFixStatus(iterationId: string): Promise<ManualFixRepository[]>;
+  /** Puts the iteration branch on the remote so it can be edited there. Only while a manual fix is awaited. */
+  publishManualFix(actor: Actor, iterationId: string): Promise<ManualFixRepository[]>;
+  /** Brings commits made on the remote branch into Mission Control's copy. Fast-forward only. */
+  importManualFix(actor: Actor, iterationId: string): Promise<ManualFixImport[]>;
   /** Publishes a paused or blocked iteration for another computer to continue. This computer stops working on it. */
   exportHandoff(actor: Actor, iterationId: string): Promise<HandoffBundle>;
   importHandoff(actor: Actor, value: unknown): Promise<{ iteration_id: string }>;
@@ -251,6 +264,15 @@ export function openEngine(options: EngineOptions): Engine {
     const occurred_at = now();
     const info = sql.addEvent.run(type, occurred_at, doc.workspace_id, doc.id, actor.id, actor.role, doc.revision, simulated ? 1 : 0, JSON.stringify(data));
     pending.push({ schema_version: 1, id: Number(info.lastInsertRowid), type, occurred_at, workspace_id: doc.workspace_id, iteration_id: doc.id, actor, revision: doc.revision, simulated, data });
+  }
+
+  function manualFixGuard(actor: Actor, iterationId: string, what: string): { doc: IterationDoc; service: NonNullable<EngineOptions['manualFix']> } {
+    if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not ${what} a manual fix`);
+    const service = options.manualFix;
+    if (!service) throw new EngineError('invalid', 'fixing by hand in GitLab is not available on this service');
+    const doc = load(iterationId);
+    if (doc.state !== 'MANUAL_FIX_REQUIRED') throw new EngineError('conflict', `${doc.id} is ${doc.state}, not waiting for a manual fix`);
+    return { doc, service };
   }
 
   function save(doc: IterationDoc): void {
@@ -896,6 +918,23 @@ export function openEngine(options: EngineOptions): Engine {
         iteration_budget_usd: options.iterationBudgetUsd ?? 10,
         guidelines: loadGuidelines(guidelinesDir, STAGES).map(({ path, sha256: hash }) => ({ path, sha256: hash })),
       };
+    },
+
+    manualFixStatus(iterationId) {
+      const doc = load(iterationId);
+      return options.manualFix ? options.manualFix.status(doc.workspace_id, doc.id) : Promise.resolve([]);
+    },
+    async publishManualFix(actor, iterationId) {
+      const { doc, service } = manualFixGuard(actor, iterationId, 'publish');
+      const result = await service.publish(doc.workspace_id, doc.id);
+      atomically(() => emit(doc, 'manual_fix.published', actor, { repositories: result.map((r) => ({ role: r.role, branch: r.branch, head: r.local_head })) }));
+      return result;
+    },
+    async importManualFix(actor, iterationId) {
+      const { doc, service } = manualFixGuard(actor, iterationId, 'import');
+      const result = await service.importRemote(doc.workspace_id, doc.id);
+      atomically(() => emit(doc, 'manual_fix.imported', actor, { repositories: result.map((r) => ({ role: r.role, from: r.from, to: r.to, commits: r.commits.map((c) => ({ sha: c.sha, author: c.author, title: c.title })) })) }));
+      return result;
     },
 
     changes(iterationId) {
