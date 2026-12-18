@@ -702,3 +702,17 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Impact: Works only when the remote is an http(s) address; a local-path remote keeps the old instructions. Publishing and bringing in are recorded with who did them and which commits arrived.
 - Revisit when: Verification should start by itself after a quiet period, or fixes need to be made on a branch other than the iteration's.
 
+## AUTO-ADR-064: The specification and planning agents are shown the existing code
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-18 · Milestone: after M6
+- Question: In real runs the specification and planning stages kept stopping with "the target file is not in the repository", although the file was on `main`. Should they be shown the code?
+- Context: Only discovery and implementation had a checkout. The other agents work in an empty folder and see only text. A real defect fix and a real brownfield iteration each needed two owner answers for that reason alone.
+- Decision: Every agent run in the requirements, specification, clarification, planning and tasks stages gets the file list of each configured repository's base branch, and the contents of small text files, in a data block. Limits: 300 file names per repository, 6,000 characters per file, 24,000 characters in all. Binary files, files with credential-like names (`.env`, keys, certificates, anything with "secret" or "credential") and files over the limits are listed by name and marked "not shown". A repository that cannot be read is reported as unreadable, not as empty, and never stops the stage.
+- Alternatives considered:
+  - Give these agents read access to a checkout: more flexible, but a whole repository then reaches an agent that is not meant to browse, and it needs a worktree per stage.
+  - Show whole files without limits: cost and prompt size grow with the repository.
+  - Keep asking the owner to confirm that a file exists: what happened in both real runs.
+- Impact: One more read of the cloned repository per stage, no network after the first clone. File contents are untrusted data and are fenced like every other input. A repository larger than the limits is only partly shown, which the agents are told.
+- Revisit when: Repositories are large enough that the first 300 names miss the relevant folder. A search or a per-folder view would be next.
+

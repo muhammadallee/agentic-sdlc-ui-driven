@@ -54,3 +54,19 @@ Checked on the real sandbox with a throwaway branch (`feature-agentic/i-9001`) t
 
 Not exercised for real: the browser editor itself (the link format `…/-/edit/<branch>/<file>` is GitLab's standard one, but nobody opened it), and an iteration that actually reached the manual-fix state against GitLab.
 
+## Defect fix and brownfield, with real Claude on gitlab.com (added later the same day)
+
+All three runs used the cheap model with bounded runs. Each ended with a merge request that a script merged after its pipeline passed, and then COMPLETED.
+
+| Run | Iteration | Calls | Cost | Result |
+|---|---|---|---|---|
+| Defect fix: an empty title left a leading space | I-0005 | 20 | $0.17 | MR !3 merged. `formatLink('', url)` returns `<url>` |
+| Brownfield: add `formatLinks` to the existing file | I-0006 | 21 | $0.18 | MR !4 merged. Discovery produced a baseline that a person approved at G0 |
+| Defect fix again, after the change below: titles are trimmed | I-0007 | 13 | $0.10 | MR !5 merged. `formatLink` trims, `formatLinks` kept |
+
+**Finding.** In the first two runs the specification and planning stages blocked twice each with "the target file is not in the repository", because those agents see no code. Each block needed an owner answer. After AUTO-ADR-064 the third run needed none: 13 calls instead of 20, and no analysis blockers.
+
+**Things a person reading the merge request would notice.** The first fix also treats a whitespace-only title as empty, which the owner did not ask for. In the third run the impact assessment called the architecture affected because no approved architecture was supplied, so the architecture stage ran instead of being skipped.
+
+Each run still stopped once with "merged, but the pipeline … is running" and needed a second Unblock. That wait is not yet automatic.
+

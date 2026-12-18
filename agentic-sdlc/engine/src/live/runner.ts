@@ -61,6 +61,8 @@ export interface LiveRunnerOptions {
   agent: Agent;
   /** Prepares a directory for Spec Kit (`specify init`). */
   specKitInit: (dir: string) => Promise<void>;
+  /** The code that already exists, as text for the planning stages. Empty when there is none. */
+  codeContext?: (ctx: PhaseContext) => Promise<string>;
   /** Runners for the phases that work on source code and GitLab. */
   code?: Partial<Record<'discovery' | 'implementation' | 'verification' | 'merge', PhaseRunner>>;
 }
@@ -94,6 +96,26 @@ const Analysis = z.strictObject({
 const Packages = z.strictObject({ work_packages: z.array(PlannedPackage) });
 
 export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
+  /**
+   * The agent for one phase, shown the code that already exists. The planning agents read no repository, so without this
+   * they cannot tell that a file exists and block asking for it. A failure to read the code never stops the stage.
+   */
+  function agentWithCode(ctx: PhaseContext): Agent {
+    const base = agentFor(options.agent, ctx, ctx.phase);
+    const read = options.codeContext;
+    if (!read) return base;
+    let shown: Promise<string> | undefined;
+    return async (request) => {
+      shown ??= read(ctx).catch(() => '');
+      const code = await shown;
+      if (!code) return base(request);
+      return base({
+        ...request,
+        prompt: `${request.prompt}\n\nThese repositories already exist and hold the files below, as of the base branch. A file named here exists in the repository: do not treat it as missing or ask for it, and do not add a second copy. A file that is listed but whose contents are not shown still exists.\n${data('existing_code', code)}`,
+      });
+    };
+  }
+
   function inputs(ctx: PhaseContext, ...phases: PhaseName[]): string {
     return phases.flatMap((phase) => {
       const content = ctx.inputs[phase];
@@ -106,7 +128,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
     mkdirSync(work, { recursive: true });
     const cwd = mkdtempSync(join(work, `${ctx.doc.id}-${ctx.phase}-`));
     try {
-      return await agentFor(options.agent, ctx, ctx.phase)({ cwd, prompt, access: 'read', schema, signal: ctx.signal });
+      return await agentWithCode(ctx)({ cwd, prompt, access: 'read', schema, signal: ctx.signal });
     } finally {
       rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
@@ -136,7 +158,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
 
   async function skill(ctx: PhaseContext, name: StepName, extra: string): Promise<void> {
     await project(ctx).step(name, async (dir, featureDir) => {
-      await agentFor(options.agent, ctx, ctx.phase)({
+      await agentWithCode(ctx)({
         cwd: dir, access: 'edit', signal: ctx.signal,
         prompt: `/speckit-${name}\n\n${preamble(options.guidelinesDir, ctx)}\n\n${paths(dir, featureDir)}\nSPECIFY_FEATURE_DIRECTORY=${featureDir}\n\n${extra}`,
       });
@@ -170,7 +192,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       const before = coordinator.get(`SPEC-${ctx.doc.id}`).content_hash;
       let found: z.output<typeof Questions>['questions'] = [];
       await step('clarify', async (dir, featureDir) => {
-        const answer = await agentFor(options.agent, ctx, ctx.phase)({
+        const answer = await agentWithCode(ctx)({
           cwd: dir, access: 'read', schema: Questions, signal: ctx.signal,
           prompt: `/speckit-clarify\n\n${preamble(options.guidelinesDir, ctx)}\n\n${paths(dir, featureDir)}\n\nEXTRACTION run. Do the ambiguity scan from the skill against the spec, then stop: change no file. Return at most five questions whose answers would change what gets built, with ids Q1, Q2, ... Return none if nothing important is open. Never ask about something the requirements already decide, and never recommend an answer that contradicts them. A person will answer the questions in another screen.\n\n${data('requirements', ctx.inputs.requirements ?? ctx.doc.requirements)}`,
         });
@@ -253,7 +275,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       await skill(ctx, 'tasks', 'Write the task list for the plan.');
       let findings: z.output<typeof Analysis>['findings'] = [];
       await project(ctx).step('analyze', async (dir, featureDir) => {
-        const answer = await agentFor(options.agent, ctx, ctx.phase)({
+        const answer = await agentWithCode(ctx)({
           cwd: dir, access: 'read', schema: Analysis, signal: ctx.signal,
           prompt: `/speckit-analyze\n\n${preamble(options.guidelinesDir, ctx)}\n\n${paths(dir, featureDir)}\n\nReturn the findings. Change no file. Use critical only for something that would make implementation build the wrong thing or miss a requirement.`,
         });

@@ -13,6 +13,7 @@ import { portability, type Portability } from '../portable/handoff.ts';
 import { withWriterLease } from '../portable/lease.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { readChanges, type RepositoryChange } from './changes.ts';
+import { readCodeContext } from './code-context.ts';
 import { discoveryRunner } from './discovery.ts';
 import { importManualFix, manualFixStatus, publishManualFix, type ManualFixImport, type ManualFixRepository } from './manual-fix.ts';
 import { implementationRunner } from './implementation.ts';
@@ -138,6 +139,7 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
 
   const runner = createLiveRunner({
     dataDir, guidelinesDir, agent, specKitInit,
+    codeContext: (ctx) => readCodeContext({ dataDir, workspaceId: ctx.doc.workspace_id, iterationId: ctx.doc.id, configFor, envFor }),
     code: {
       discovery: discoveryRunner({ dataDir, guidelinesDir, agent, configFor, envFor }),
       implementation: leased(implementationRunner({ dataDir, guidelinesDir, agent, configFor, orchestrationFor, envFor })),
