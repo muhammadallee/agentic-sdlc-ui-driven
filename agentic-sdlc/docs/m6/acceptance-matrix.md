@@ -5,8 +5,8 @@ As of 18 December 2026, branch `feature-agentic/post-m6-hardening`. Full test ou
 | Status | Meaning | Count |
 |---|---|---:|
 | **Proven** | An automated test on this PC shows it, and nothing external is needed for that to mean something | 19 |
-| **Real run** | Done once against the real gitlab.com sandbox, or recorded from real Claude, by a script that played the person, not through the UI. The in-memory test also passes. Not repeated automatically. [Evidence](evidence/real-gitlab.md) | 13 |
-| **Stand-in** | The automated test passes against the in-memory GitLab, scripted agents or simulated phases. **Never run against the real service** | 12 |
+| **Real run** | Done once against the real gitlab.com sandbox, or recorded from real Claude, by a script that played the person, not through the UI. The in-memory test also passes. Not repeated automatically. [Evidence](evidence/real-gitlab.md) | 16 |
+| **Stand-in** | The automated test passes against the in-memory GitLab, scripted agents or simulated phases. **Never run against the real service** | 9 |
 | **Partly** | Some of it is done. The gap is named | 21 |
 | **Blocked** | Needs something this PC did not have | 0 |
 | **Not built** | No implementation, or an implementation nothing uses | 1 |
@@ -63,12 +63,12 @@ All of these pass against the in-memory GitLab. None has run against a real one.
 | 32 | All three changed → three tags | Stand-in | `e/release-service.test.ts`, `e/release-two-machines.test.ts` |
 | 33 | Only the changed subset is tagged | Real run | `e/release-scope.test.ts`, `e/release-two-machines.test.ts`. Real: frontend and orchestration tagged and nothing else. The workspace has no backend, so "backend stays pinned" is still the stand-in |
 | 34 | No change → no release | Stand-in | `e/release-service.test.ts` |
-| 35 | Any required pipeline not green → no tags | Stand-in | `e/release-service.test.ts`, `e/release-evidence.test.ts` |
+| 35 | Any required pipeline not green → no tags | Real run | `e/release-service.test.ts`, `e/release-evidence.test.ts`. Real: with a failing pipeline on `main` the release stopped at WAITING_PIPELINES, naming the failing job (`test`), and no tag was created ([evidence](evidence/real-gitlab.md)). A red `main` is not reported when the release is proposed or authorized, only at this gate |
 | 36 | Last green pipeline → tags with no click | Real run | `e/release-service.test.ts`, `u/release.spec.ts`. Real: tags appeared after the last pipeline passed, with no click |
 | 37 | Docs MR merged before tagging | Real run | `e/release-service.test.ts`. Real: documents merge request !2 merged, after its pipeline, before tagging |
-| 38 | Drift or unapproved commit blocks | Real run | `e/release-service.test.ts`. Real: the preview refused four commits that no iteration produced until they were accepted by name |
+| 38 | Drift or unapproved commit blocks | Real run | `e/release-service.test.ts`. Real: the preview refused four commits that no iteration produced until they were accepted by name. A release prepared for one commit was blocked when `main` moved before tagging: "main is at …, but this release was prepared for …" |
 | 39 | Failure after first tag → `PARTIAL_TAG` | Stand-in | `e/release-service.test.ts`, `e/release-two-machines.test.ts` |
-| 40 | Conflicting tag blocks | Stand-in | `e/release-execute.test.ts` |
+| 40 | Conflicting tag blocks | Real run | `e/release-execute.test.ts`, `e/release-service.test.ts`. Real: a tag of the proposed name made by hand at an older commit blocked the release at TAGGING with nothing created in the other project, and the hand-made tag was left where it was. The preview now reports such a tag up front, which the real run did not exercise |
 | 41 | Partial publish reconciles | Stand-in | `e/release-execute.test.ts`, `e/release-service.test.ts` |
 | 42 | Manifest, and the next release's baseline | Real run | `e/release-service.test.ts`, `e/release-two-machines.test.ts` (baseline read from GitLab by another computer). Real: release `1.0.0.1` took its baseline from the `v1.0.0.0` tag on gitlab.com, listed the three iterations merged since, and published ([evidence](evidence/real-gitlab.md)) |
 | 43 | Cross-repo security check fails → blocked | Stand-in | `e/release-service.test.ts`, `u/release.spec.ts` |

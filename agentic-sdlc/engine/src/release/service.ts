@@ -276,9 +276,17 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
     const ops = facts.find((f) => f.role === 'orchestration');
     if (problems.length === 0 && ops && scope.changed.length === 1 && scope.changed[0] === 'orchestration' && ops.commits.every((c) => leftovers.has(c))) problems.push(NOTHING_TO_RELEASE);
     const requiredJobs = options.profileFor(workspaceId)?.jobs ?? null;
+    const version = nextVersion(history.versions);
+    // A tag of this name that is already there will not be moved, so find out now instead of after the documents are merged.
+    if (!history.problem) {
+      for (const component of components.filter((c) => c.changed || c.role === 'orchestration')) {
+        const found = await connection.release.tag(component.project_id, `v${version}`);
+        if (found) problems.push(`${component.role}: tag v${version} already exists at ${found.sha.slice(0, 12)}. It will not be moved, so a person has to look at it before this version can be released.`);
+      }
+    }
 
     const seen = {
-      version: nextVersion(history.versions),
+      version,
       hash: createHash('sha256').update(JSON.stringify({ iterations, components, required_jobs: requiredJobs })).digest('hex'),
       iterations, components, unapproved: scope.unapproved, required_jobs: requiredJobs, problems,
     };

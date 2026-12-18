@@ -96,3 +96,18 @@ Three requirement sets went through the live architecture phase with real Claude
 
 The tests check properties of these recordings: catalogue options only, a separate rationale for backend, topology and frontend that cites the case's requirement ids, nothing optional for the simple case, a richer backend and patterns for the complex one, microservices never chosen without a stated need, and the baseline kept for the brownfield case.
 
+## Release failure paths (added later the same day)
+
+Run on the sandbox by a script that played the person. It changed `main` of the frontend project through merge requests and put the CI file back afterwards (checked byte for byte).
+
+| Scenario | What happened |
+|---|---|
+| `main` goes red: a merge request that makes the CI job exit 1, merged | The preview showed no problem and the release was authorized. The documents merge request was merged (documents come first), then the release stopped at WAITING_PIPELINES: "pipeline … for 76a737e4773b is failed (failing job: test)". No tag was created. Canceled by hand |
+| Net change is nothing: the CI file broken, then restored | The preview said "Nothing has changed since the last release". The comparison is of content, not of commits |
+| `main` moves after a release was prepared | The release stopped: "main is at …, but this release was prepared for …. Cancel it and authorize a new one" |
+| A tag `v1.0.0.2` made by hand at an older commit, then a real change released | The release went through documents and pipelines, and stopped at TAGGING: "tag v1.0.0.2 already exists at 466f56ed4b9d, but this release verified 8d87c8e0bbea. A person has to look at it; it will not be moved." The orchestration project got no tag. The hand-made tag was unchanged and was removed by the script afterwards |
+
+**Found and changed.** The conflicting tag was found only after the documents had been merged and the pipelines had passed. The preview now checks for a tag of the proposed name in each project that will be tagged and reports it before anything is prepared (AUTO-ADR-067). The red `main` is deliberately still caught at the pipeline gate, because the pipeline can still be running when a release is proposed.
+
+**Not exercised for real.** A failure after the first tag (PARTIAL_TAG) could not be provoked without breaking the token mid-run. A backend project does not exist in the sandbox, so the three-tag case and "backend stays pinned" remain tested against the in-memory GitLab only. A lost reply is also still in-memory only.
+

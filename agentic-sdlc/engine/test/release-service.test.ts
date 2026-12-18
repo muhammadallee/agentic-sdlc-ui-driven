@@ -136,6 +136,21 @@ describe('what a release would contain', () => {
     await expect(authorize()).rejects.toThrow(/not part of any selected iteration/);
     expect((await authorize(approver, [sha('e')])).state).toBe('AUTHORIZED');
   });
+  it('a tag of the proposed name that already exists is reported before anything is prepared', async () => {
+    gl.tags.set(`${web}/v1.0.0.0`, { sha: sha('f'), message: 'by hand' });
+    const preview = await service.preview(ws);
+    expect(preview.problems).toEqual([expect.stringMatching(/frontend: tag v1\.0\.0\.0 already exists at f{12}.*will not be moved/)]);
+    await expect(authorize()).rejects.toThrow(/tag v1\.0\.0\.0 already exists/);
+    expect(events).not.toContain('release.authorized');
+  });
+  it('the same holds for the orchestration project, which is tagged too', async () => {
+    gl.tags.set(`${ops}/v1.0.0.0`, { sha: sha('f'), message: 'by hand' });
+    expect((await service.preview(ws)).problems).toEqual([expect.stringMatching(/orchestration: tag v1\.0\.0\.0 already exists/)]);
+  });
+  it('a tag on a repository that will not be tagged is not a problem', async () => {
+    gl.tags.set(`${api}/v1.0.0.0`, { sha: sha('f'), message: 'by hand' });
+    expect((await service.preview(ws)).problems).toEqual([]);
+  });
   it('an iteration that is not completed is not offered', async () => {
     iterations.push({ ...completed('I-0002', 'Half done'), state: 'RUNNING' });
     expect((await service.preview(ws)).iterations.map((i) => i.id)).toEqual(['I-0001']);

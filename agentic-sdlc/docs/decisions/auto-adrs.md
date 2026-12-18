@@ -743,3 +743,16 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Impact: The merge phase can now take up to three minutes while the lease is held.
 - Revisit when: CI on `main` regularly takes longer than three minutes.
 
+## AUTO-ADR-067: Report an existing release tag when the release is proposed
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-18 · Milestone: after M6
+- Question: A tag of the proposed name made by hand was found only at the TAGGING step, after the release documents were merged.
+- Context: Execution already refuses to move a tag that is not ours. A release that cannot be tagged should not get as far as merging documents.
+- Decision: The preview looks for a tag `v<version>` in each project that will be tagged (changed projects and the orchestration project) and lists any it finds as a problem, with the commit it points at. Authorization refuses while any problem is listed.
+- Alternatives considered:
+  - Check only when tagging, as before: the documents of a doomed release end up on `main`.
+  - Also refuse when `main` is red at proposal time: the pipeline for the newest commit may still be running, so this would refuse good releases. The pipeline gate stays where it is.
+- Impact: One more GitLab call per tagged project when a release is previewed.
+- Revisit when: Versions are proposed in a way that makes a collision normal, for example several computers proposing at once.
+
