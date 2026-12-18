@@ -21,6 +21,7 @@ import { parsePolicy, type Policy } from '../policy/policy.ts';
 import type { HandoffBundle, JournalRows, Portability } from '../portable/handoff.ts';
 import { releaseService, type ReleaseService } from '../release/service.ts';
 import { releaseConnector, releaseProfileReader } from '../release/workspace.ts';
+import type { RepositoryChange } from '../live/changes.ts';
 import { resolveTransition, TransitionError } from '../state/machine.ts';
 import type { Role } from '../state/states.ts';
 import { iterationTransitions, phaseTransitions } from '../state/transitions.ts';
@@ -41,6 +42,8 @@ export interface EngineOptions {
   gitlab?: GitLabOptions;
   /** Does the work of live iterations. Without it only simulated iterations can run. */
   liveRunner?: PhaseRunner;
+  /** What a live iteration changed in each repository, for a person reviewing it. Read only. */
+  changes?: (workspaceId: string, iterationId: string) => Promise<RepositoryChange[]>;
   /** Moves iterations between computers. Without it, handoffs are not offered. */
   portable?: Portability;
   /** How much the agents of one iteration may spend before a person is asked. */
@@ -85,6 +88,8 @@ export interface Engine {
   settings(): { iteration_budget_usd: number; guidelines: { path: string; sha256: string }[] };
   /** What the agents of an iteration have done and spent. */
   work(iterationId: string): IterationWork;
+  /** The files and lines an iteration changed. Empty for a simulated iteration or a service without live mode. */
+  changes(iterationId: string): Promise<RepositoryChange[]>;
   /** Publishes a paused or blocked iteration for another computer to continue. This computer stops working on it. */
   exportHandoff(actor: Actor, iterationId: string): Promise<HandoffBundle>;
   importHandoff(actor: Actor, value: unknown): Promise<{ iteration_id: string }>;
@@ -891,6 +896,11 @@ export function openEngine(options: EngineOptions): Engine {
         iteration_budget_usd: options.iterationBudgetUsd ?? 10,
         guidelines: loadGuidelines(guidelinesDir, STAGES).map(({ path, sha256: hash }) => ({ path, sha256: hash })),
       };
+    },
+
+    changes(iterationId) {
+      const doc = load(iterationId);
+      return options.changes ? options.changes(doc.workspace_id, doc.id) : Promise.resolve([]);
     },
 
     work(iterationId) {

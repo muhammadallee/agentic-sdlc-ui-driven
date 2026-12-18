@@ -79,6 +79,14 @@ export interface IterationWork {
   runs: { id: string; phase: PhaseName; label: string; status: 'running' | 'succeeded' | 'failed' | 'interrupted'; cost_usd: number; error: string | null }[];
   attempts: { id: string; phase: PhaseName; status: 'succeeded' | 'failed' | 'interrupted'; error: string | null; started_at: string }[];
 }
+export interface RepositoryChange {
+  role: 'backend' | 'frontend';
+  base: string;
+  head: string;
+  files: { status: string; path: string }[];
+  diff: string;
+  truncated: boolean;
+}
 export interface ArtifactVersion {
   phase: PhaseName;
   generation: number;

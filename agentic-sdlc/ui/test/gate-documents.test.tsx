@@ -74,3 +74,31 @@ describe('documents inside the gate', () => {
     expect(screen.getByRole('button', { name: /^approve/i })).toHaveProperty('disabled', false);
   });
 });
+
+describe('the code a final gate covers', () => {
+  const g5 = { ...iteration, gate: { id: 'G5', opened_at: '2026-12-18T00:00:00Z', artifact_hashes: {} } } as unknown as Iteration;
+  const g5policy = { limits: { max_implementation_passes: 3, max_job_attempts: 3 }, gates: { G5: { title: 'Final implementation', skippable: false, skip_forbidden_reason: 'Mandatory.', fix_targets: ['implementation'] } } } as unknown as Policy;
+  const change = { role: 'frontend', base: 'main', head: 'abcdef1234567890'.repeat(2).slice(0, 40), files: [{ status: 'A', path: 'src/format-link.ts' }, { status: 'M', path: 'README.md' }], diff: 'diff --git a/src/format-link.ts b/src/format-link.ts\n+++ b/src/format-link.ts\n@@ -0,0 +1 @@\n+export const x = 1;\n-gone\n', truncated: false };
+  it('lists the changed files and shows the lines, per repository', async () => {
+    vi.spyOn(api, 'artifacts').mockResolvedValue([] as never);
+    vi.spyOn(api, 'changes').mockResolvedValue([change] as never);
+    render(<GateDialog iteration={g5} policy={g5policy} role="owner" onDecide={() => undefined} onClose={() => undefined} />);
+    expect(await screen.findByText('src/format-link.ts')).toBeTruthy();
+    expect(screen.getByText('README.md')).toBeTruthy();
+    expect(screen.getByText(/frontend/i)).toBeTruthy();
+    fireEvent.click(screen.getByText(/show the lines/i));
+    expect((await screen.findByTestId('code-diff')).textContent).toContain('+export const x = 1;');
+  });
+  it('says when a change was cut short', async () => {
+    vi.spyOn(api, 'artifacts').mockResolvedValue([] as never);
+    vi.spyOn(api, 'changes').mockResolvedValue([{ ...change, truncated: true }] as never);
+    render(<GateDialog iteration={g5} policy={g5policy} role="owner" onDecide={() => undefined} onClose={() => undefined} />);
+    expect(await screen.findByText(/too large to show in full/i)).toBeTruthy();
+  });
+  it('is not asked for at the other gates', async () => {
+    const changes = vi.spyOn(api, 'changes').mockResolvedValue([] as never);
+    open();
+    await screen.findByText('new line');
+    expect(changes).not.toHaveBeenCalled();
+  });
+});

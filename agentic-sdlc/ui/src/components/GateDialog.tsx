@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { GateDecision, Iteration, Policy, Role } from '../types.ts';
+import { GateChanges } from './GateChanges.tsx';
 import { GateDocuments } from './GateDocuments.tsx';
 import { Modal } from './Modal.tsx';
 import { button, field, phaseLabels, sunken } from './ui.ts';
@@ -68,6 +69,7 @@ export function GateDialog({ iteration, policy, role, onDecide, onClose }: Props
       {mode === 'review' && (
         <>
           <GateDocuments iteration={iteration} paths={Object.keys(seen.gate.artifact_hashes)} />
+          {seen.gate.id === 'G5' && iteration.mode === 'live' && <GateChanges iteration={iteration} />}
           <details className={`${sunken} flex flex-col gap-xs`}>
             <summary className="font-label text-label text-foreground-muted cursor-pointer">You are approving these files{iteration.mode === 'live' ? '' : ' (simulated)'}: fingerprints</summary>
             <ul className="flex flex-col gap-xs mt-xs">

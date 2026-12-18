@@ -79,7 +79,7 @@ if (values.live) {
 
 let engine: Engine;
 try {
-  engine = openEngine({ dataDir, iterationBudgetUsd, phaseDelayMs: Number(values['phase-delay']), gitlab, ...(live ? { liveRunner: live.runner, portable: live.portable } : {}) });
+  engine = openEngine({ dataDir, iterationBudgetUsd, phaseDelayMs: Number(values['phase-delay']), gitlab, ...(live ? { liveRunner: live.runner, portable: live.portable, changes: live.changes } : {}) });
   live?.attach(engine);
 } catch (e) {
   if (e instanceof EngineError && e.code === 'locked') {

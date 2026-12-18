@@ -257,6 +257,18 @@ describe('M2 routes', () => {
     const id = await atG1();
     expect((await get(`/api/v1/iterations/${id}/artifacts/${path}`)).statusCode).toBe(404);
   });
+  it('lists what an iteration changed, from whatever the service can read, and nothing when it cannot', async () => {
+    const id = await newIteration();
+    expect((await get(`/api/v1/iterations/${id}/changes`)).json()).toEqual([]);
+    await app.close();
+    engine.close();
+    const change = { role: 'frontend' as const, base: 'main', head: 'a'.repeat(40), files: [{ status: 'A', path: 'src/a.ts' }], diff: '+a\n', truncated: false };
+    engine = openEngine({ dataDir, changes: (workspaceId, iterationId) => Promise.resolve(workspaceId.length > 0 && iterationId === id ? [change] : []) });
+    app = buildServer({ engine, auth, port: () => PORT });
+    ({ cookie, csrf } = await signIn('owner'));
+    expect((await get(`/api/v1/iterations/${id}/changes`)).json()).toEqual([change]);
+    expect((await get('/api/v1/iterations/I-9999/changes')).statusCode).toBe(404);
+  });
   it('reapprove is refused with 409 when nothing is waiting for it', async () => {
     const id = await atG1();
     expect((await post(`/api/v1/iterations/${id}/reapprove`, { expected_revision: revision(id) })).statusCode).toBe(409);

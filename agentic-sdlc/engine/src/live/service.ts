@@ -12,6 +12,7 @@ import { createGitLabClient } from '../gitlab/client.ts';
 import { portability, type Portability } from '../portable/handoff.ts';
 import { withWriterLease } from '../portable/lease.ts';
 import { resolveInside } from '../platform/paths.ts';
+import { readChanges, type RepositoryChange } from './changes.ts';
 import { discoveryRunner } from './discovery.ts';
 import { implementationRunner } from './implementation.ts';
 import { mergeRunner, type MergeTarget } from './merge.ts';
@@ -71,6 +72,8 @@ export interface LiveServiceOptions {
 export interface LiveService {
   runner: PhaseRunner;
   portable: Portability;
+  /** What an iteration changed in each repository. */
+  changes: (workspaceId: string, iterationId: string) => Promise<RepositoryChange[]>;
   /** The runners read workspace facts from the engine, and the engine needs the runner to open. */
   attach(engine: Pick<Engine, 'gitlab' | 'readiness'>): void;
 }
@@ -144,6 +147,7 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
   return {
     runner,
     portable,
+    changes: (workspaceId, iterationId) => readChanges({ dataDir, workspaceId, iterationId, configFor }),
     attach: (value) => {
       engine = value;
     },
