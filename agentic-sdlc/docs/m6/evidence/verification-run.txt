@@ -1,22 +1,19 @@
-# M6 verification run, 2026-12-18T04:07:49Z, win32-x64, node v22.23.3, commit 753ddc9
+# M6 verification run, 2026-12-18T12:29:16Z, win32-x64, node v22.23.3, commit 6a45027
 
 ===== pnpm install --frozen-lockfile
 Scope: all 5 workspace projects
-Update available! 12.14.0 → 12.29.0.
-Changelog: https://pnpm.io/v/12.29.0
-To update, run: Invoke-WebRequest https://get.pnpm.io/install.ps1 -UseBasicParsing | Invoke-Expression
-✓ Lockfile passes supply-chain policies (verified 20h ago)
+✓ Lockfile passes supply-chain policies (verified 1d ago)
 Lockfile is up to date, resolution step is skipped
-Done in 610ms using pnpm v12.14.0
+Done in 198ms using pnpm v12.14.0
 exit: 0
 
 ===== pnpm lint
 $ pnpm -r lint
 ui lint$ eslint .
 engine lint$ eslint .
+ui lint: Done
 engine lint: Done
 api lint$ eslint .
-ui lint: Done
 api lint: Done
 cli lint$ eslint .
 cli lint: Done
@@ -24,11 +21,11 @@ exit: 0
 
 ===== pnpm typecheck
 $ pnpm -r typecheck
-engine typecheck$ tsc -p .
 ui typecheck$ tsc -p . --noEmit
+engine typecheck$ tsc -p .
+ui typecheck: Done
 engine typecheck: Done
 api typecheck$ tsc -p . --noEmit
-ui typecheck: Done
 api typecheck: Done
 cli typecheck$ tsc -p . --noEmit
 cli typecheck: Done
@@ -45,21 +42,89 @@ engine test:
 ui test: 
 ui test:  RUN  v5.1.2 D:/Learning/AI/DC-AI-Agentic-SDLC/agentic-sdlc/ui
 ui test: 
-engine test: fatal: Needed a single revision
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
 ui test: 
-ui test:  Test Files  4 passed (4)
-ui test:       Tests  22 passed (22)
-ui test:    Start at  08:08:27
-ui test:    Duration  20.38s (environment 82%, setup 14%, tests 2%, transform 1%, import 1%)
+ui test:  Test Files  6 passed (6)
+ui test:       Tests  39 passed (39)
+ui test:    Start at  16:29:57
+ui test:    Duration  12.01s (environment 76%, setup 15%, tests 6%, import 2%)
 ui test: 
 ui test: Done
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: fatal: Needed a single revision
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: fatal: Needed a single revision
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: fatal: Needed a single revision
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'c.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of '.env', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'certs/server.pem', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'src/format-link.ts', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of '.env', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'certs/server.pem', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'src/format-link.ts', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of '.env', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'certs/server.pem', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'src/format-link.ts', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of '.env', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'certs/server.pem', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'src/format-link.ts', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of '.env', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'certs/server.pem', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'src/format-link.ts', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of '.env', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'certs/server.pem', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'src/format-link.ts', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of '.env', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'certs/server.pem', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'src/format-link.ts', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'later.ts', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'keep.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'old.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'old.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'src/new.ts', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'keep.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'old.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'big.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'keep.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'old.txt', LF will be replaced by CRLF the next time Git touches it
+engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: 
-engine test:  Test Files  42 passed (42)
-engine test:       Tests  952 passed | 5 skipped (957)
-engine test:    Start at  08:08:25
-engine test:    Duration  116.23s (tests 96%, import 4%)
+engine test:  Test Files  48 passed (48)
+engine test:       Tests  1066 passed | 5 skipped (1071)
+engine test:    Start at  16:29:56
+engine test:    Duration  161.21s (tests 96%, import 3%)
 engine test: 
 engine test: Done
 api test$ vitest run
@@ -68,9 +133,9 @@ api test:  RUN  v5.1.2 D:/Learning/AI/DC-AI-Agentic-SDLC/agentic-sdlc/api
 api test: 
 api test: 
 api test:  Test Files  4 passed (4)
-api test:       Tests  77 passed (77)
-api test:    Start at  08:10:22
-api test:    Duration  12.83s (import 48%, tests 43%, transform 9%)
+api test:       Tests  79 passed (79)
+api test:    Start at  16:32:38
+api test:    Duration  8.23s (tests 71%, import 23%, transform 6%)
 api test: 
 api test: Done
 cli test$ vitest run
@@ -80,8 +145,8 @@ cli test:
 cli test: 
 cli test:  Test Files  1 passed (1)
 cli test:       Tests  13 passed (13)
-cli test:    Start at  08:10:36
-cli test:    Duration  20.10s (tests 84%, transform 11%, import 5%)
+cli test:    Start at  16:32:48
+cli test:    Duration  22.12s (tests 91%, import 5%, transform 4%)
 cli test: 
 cli test: Done
 exit: 0
@@ -96,7 +161,7 @@ exit: 0
 $ vite build && playwright test
 vite v8.4.4 building client environment for production...
 transforming...
-✓ 2250 modules transformed.
+✓ 2253 modules transformed.
 rendering chunks...
 computing gzip size...
 dist/index.html                                                         0.52 kB │ gzip:  0.33 kB
@@ -143,30 +208,30 @@ dist/assets/jetbrains-mono-latin-500-normal-BWZEU5yA.woff2             21.83 kB
 dist/assets/jetbrains-mono-latin-400-normal-6-qcROiO.woff              27.49 kB
 dist/assets/jetbrains-mono-latin-500-normal-CJOVTJB7.woff              28.20 kB
 dist/assets/material-symbols-outlined-lKcGSGmT.woff2                4,032.67 kB
-dist/assets/index-C4ARCwVw.css                                         66.99 kB │ gzip: 29.68 kB
-dist/assets/index-uFGxoFfy.js                                         311.56 kB │ gzip: 89.46 kB
+dist/assets/index-CTBHzfd9.css                                         67.78 kB │ gzip: 29.83 kB
+dist/assets/index-CaIu1bDW.js                                         323.90 kB │ gzip: 92.24 kB
 
-✓ built in 10.71s
+✓ built in 870ms
 
 Running 15 tests using 1 worker
 
   ok  1 e2e\flows.spec.ts:73:1 › a defect fix leaves out what the assessment allows and keeps the delivered architecture (12.3s)
-  ok  2 e2e\flows.spec.ts:114:1 › a brownfield iteration asks for the baseline to be approved before anything else (5.2s)
-  ok  3 e2e\governance.spec.ts:60:1 › editing a guideline after approval asks for re-approval, naming the file (5.1s)
-  ok  4 e2e\governance.spec.ts:81:1 › after a Fix, both versions of the document can be compared (4.9s)
-  ok  5 e2e\governance.spec.ts:98:1 › GitLab projects are previewed, confirmed and then shown as bound (5.3s)
-  ok  6 e2e\governance.spec.ts:123:1 › a parent group the token cannot see blocks confirmation (3.4s)
-  ok  7 e2e\live.spec.ts:49:1 › a live feature: chosen at intake, fixed by hand after three failed passes, completed after the merge (9.4s)
-  ok  8 e2e\mission-control.spec.ts:67:1 › a feature goes from intake to completed, surviving a killed service while paused (14.9s)
-  ok  9 e2e\mission-control.spec.ts:128:1 › a decision made against a stale view is refused and the person is told (5.4s)
-  ok 10 e2e\mission-control.spec.ts:146:1 › an approval goes to the iteration the person was looking at, even if a newer one arrives (6.0s)
-  ok 11 e2e\mission-control.spec.ts:177:1 › without a session there is no access, and a launch link works once (3.2s)
+  ok  2 e2e\flows.spec.ts:114:1 › a brownfield iteration asks for the baseline to be approved before anything else (4.6s)
+  ok  3 e2e\governance.spec.ts:60:1 › editing a guideline after approval asks for re-approval, naming the file (5.5s)
+  ok  4 e2e\governance.spec.ts:81:1 › after a Fix, both versions of the document can be compared (5.0s)
+  ok  5 e2e\governance.spec.ts:98:1 › GitLab projects are previewed, confirmed and then shown as bound (5.4s)
+  ok  6 e2e\governance.spec.ts:123:1 › a parent group the token cannot see blocks confirmation (3.3s)
+  ok  7 e2e\live.spec.ts:49:1 › a live feature: chosen at intake, fixed by hand after three failed passes, completed after the merge (12.5s)
+  ok  8 e2e\mission-control.spec.ts:67:1 › a feature goes from intake to completed, surviving a killed service while paused (17.6s)
+  ok  9 e2e\mission-control.spec.ts:138:1 › a decision made against a stale view is refused and the person is told (5.3s)
+  ok 10 e2e\mission-control.spec.ts:156:1 › an approval goes to the iteration the person was looking at, even if a newer one arrives (5.0s)
+  ok 11 e2e\mission-control.spec.ts:187:1 › without a session there is no access, and a launch link works once (3.5s)
 warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
 
-  ok 12 e2e\recovery.spec.ts:88:1 › over the spending limit, raised by a person, handed off and finished on another computer (14.1s)
-  ok 13 e2e\release.spec.ts:50:1 › a release: reviewed and authorized once, held by a failing security check, then tagged and published (15.8s)
-  ok 14 e2e\settings.spec.ts:46:1 › settings show the limits, the gate rules, the guidelines in force and the pinned tools (3.8s)
-  ok 15 e2e\settings.spec.ts:61:1 › every screen fits a phone without sideways scrolling and stays accessible (11.8s)
+  ok 12 e2e\recovery.spec.ts:88:1 › over the spending limit, raised by a person, handed off and finished on another computer (13.8s)
+  ok 13 e2e\release.spec.ts:50:1 › a release: reviewed and authorized once, held by a failing security check, then tagged and published (15.3s)
+  ok 14 e2e\settings.spec.ts:46:1 › settings show the limits, the gate rules, the guidelines in force and the pinned tools (3.5s)
+  ok 15 e2e\settings.spec.ts:61:1 › every screen fits a phone without sideways scrolling and stays accessible (12.2s)
 
   15 passed (2.1m)
 exit: 0
