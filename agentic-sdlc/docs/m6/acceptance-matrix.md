@@ -5,11 +5,11 @@ As of 18 December 2026, branch `feature-agentic/post-m6-hardening`. Full test ou
 | Status | Meaning | Count |
 |---|---|---:|
 | **Proven** | An automated test on this PC shows it, and nothing external is needed for that to mean something | 19 |
-| **Real run** | Done once against the real gitlab.com sandbox by a script that played the person, not through the UI. The in-memory test also passes. Not repeated automatically. [Evidence](evidence/real-gitlab.md) | 10 |
-| **Stand-in** | The automated test passes against the in-memory GitLab, scripted agents or simulated phases. **Never run against the real service** | 14 |
-| **Partly** | Some of it is done. The gap is named | 13 |
+| **Real run** | Done once against the real gitlab.com sandbox, or recorded from real Claude, by a script that played the person, not through the UI. The in-memory test also passes. Not repeated automatically. [Evidence](evidence/real-gitlab.md) | 13 |
+| **Stand-in** | The automated test passes against the in-memory GitLab, scripted agents or simulated phases. **Never run against the real service** | 12 |
+| **Partly** | Some of it is done. The gap is named | 21 |
 | **Blocked** | Needs something this PC did not have | 0 |
-| **Not built** | No implementation, or an implementation nothing uses | 10 |
+| **Not built** | No implementation, or an implementation nothing uses | 1 |
 
 Paths below are in `agentic-sdlc/`. `e/` is `engine/test/`, `u/` is `ui/e2e/`.
 
@@ -26,10 +26,10 @@ Paths below are in `agentic-sdlc/`. `e/` is `engine/test/`, `u/` is `ui/e2e/`.
 | 07 | Version proposal, docs through an MR first | Real run | `e/release-service.test.ts`, `e/release-scope.test.ts`. Real: `1.0.0.0` proposed; the documents merge request was merged before any tag |
 | 08 | Stage guidelines loaded | Proven | `e/guidelines.test.ts`, `e/brownfield-flow.test.ts` |
 | 09 | Guideline hashes and overrides | Proven | `e/guidelines.test.ts`, `u/governance.spec.ts` |
-| 10 | Feature, Defect Fix, Brownfield from the UI | Stand-in | `u/flows.spec.ts` (simulated), `u/live.spec.ts` (scripted agents). Defect Fix and Brownfield have never run with real Claude |
+| 10 | Feature, Defect Fix, Brownfield from the UI | Real run | `u/flows.spec.ts` (simulated), `u/live.spec.ts` (scripted agents). Real: a Defect Fix (I-0005, I-0007) and a Brownfield (I-0006) ran with real Claude on gitlab.com to merged merge requests and COMPLETED ([evidence](evidence/real-gitlab.md)). A script played the person; they were not driven from the UI |
 | 11 | Approve / Fix / Skip rules | Proven | `e/engine.test.ts`, `e/policy.test.ts` |
 | 12 | Changed artifact or SHA invalidates approval | Proven | `e/guidelines.test.ts`, `e/merge.test.ts`, `e/live-engine.test.ts` |
-| 13 | Stop after 3 passes, capture a manual fix | Partly | `e/live-engine.test.ts`, `e/live-slice.test.ts`. No test captures one manual fix across **both** app repositories |
+| 13 | Stop after 3 passes, capture a manual fix | Partly | `e/live-engine.test.ts`, `e/live-slice.test.ts`, `e/manual-fix.test.ts`. Fixing by hand in GitLab's editor was checked on the real sandbox on a throwaway branch (publish, a commit made in GitLab noticed, brought in, a changed remote refused). No test captures one manual fix across **both** app repositories, and no real iteration has reached the manual-fix state against GitLab |
 | 14 | Spec Kit paths map to canonical identities | Proven | `e/speckit.test.ts`; pinned Spec Kit run for real in M0 and M3 |
 | 15 | Duplicate, stale and conflicting patches | Proven | `e/coordinator.test.ts`, `e/coordinator-concurrency.test.ts` |
 | 16 | Every phase checkpoints remote-reachable commits | Partly | Hashes, evidence and budgets are checkpointed. Code reaches a remote only at merge or handoff |
@@ -41,7 +41,7 @@ Paths below are in `agentic-sdlc/`. `e/` is `engine/test/`, `u/` is `ui/e2e/`.
 |---|---|---|---|
 | 18 | Isolated concurrent work packages | Proven | `e/parallel-packages.test.ts`, against real git with scripted agents |
 | 19 | ADRs have six sections | Proven | `e/live-runner.test.ts` |
-| 20 | All ACs trace to evidence before final approval | **Not built** | This table is written by hand. G5 does not check it |
+| 20 | All ACs trace to evidence before final approval | Partly | `e/acceptance-matrix.test.ts` runs in the normal suite: every criterion has exactly one row, statuses are from a fixed set, the summary counts match, and every Proven, Real run or Stand-in row cites a file that exists. It cannot tell whether a test really proves a criterion, and G5 of an iteration does not read this table |
 | 21 | Engineering and security controls verified | Partly | HTTPS-only GitLab, loopback-only API, OS credential store. No TLS or security checks of generated applications |
 | 22 | Clarify questions in the UI | Stand-in | `e/live-runner.test.ts`, `u/mission-control.spec.ts`; real Claude in the M3 smoke runs |
 | 23 | Converge cannot falsely converge | Proven | `e/verification.test.ts`: unchanged code cannot pass, failed checks are not shown to an agent |
@@ -70,7 +70,7 @@ All of these pass against the in-memory GitLab. None has run against a real one.
 | 39 | Failure after first tag → `PARTIAL_TAG` | Stand-in | `e/release-service.test.ts`, `e/release-two-machines.test.ts` |
 | 40 | Conflicting tag blocks | Stand-in | `e/release-execute.test.ts` |
 | 41 | Partial publish reconciles | Stand-in | `e/release-execute.test.ts`, `e/release-service.test.ts` |
-| 42 | Manifest, and the next release's baseline | Stand-in | `e/release-service.test.ts`, `e/release-two-machines.test.ts` (baseline read from GitLab by another computer) |
+| 42 | Manifest, and the next release's baseline | Real run | `e/release-service.test.ts`, `e/release-two-machines.test.ts` (baseline read from GitLab by another computer). Real: release `1.0.0.1` took its baseline from the `v1.0.0.0` tag on gitlab.com, listed the three iterations merged since, and published ([evidence](evidence/real-gitlab.md)) |
 | 43 | Cross-repo security check fails → blocked | Stand-in | `e/release-service.test.ts`, `u/release.spec.ts` |
 
 ## Limits, portability and the end-to-end run
@@ -92,16 +92,16 @@ All of these pass against the in-memory GitLab. None has run against a real one.
 |---|---|---|---|
 | 52 | Recommendations shown, human confirms | Stand-in | `e/engine.test.ts`, `u/mission-control.spec.ts` |
 | 53 | Non-default choice recorded **and followed** | Partly | The choice and rationale are recorded and given to the agents. Nothing checks that the code follows it |
-| 54 | Fixtures show recommendations differ by case | **Not built** | No such fixtures exist |
+| 54 | Fixtures show recommendations differ by case | Real run | `e/architecture-cases.test.ts` over [recorded output](../../engine/test/fixtures/architecture-cases.json) of the live phase with real Claude: a simple CRUD case gets layered, a modular monolith and no optional patterns; a loan workflow gets hexagonal with CQRS and a transactional outbox; a brownfield change keeps the baseline. The patterns are not justified one by one: the assessment has one rationale each for backend, topology and frontend |
 | 55 | Architecture change invalidates; defect fix inherits | Proven | `e/defect-flow.test.ts`, `u/flows.spec.ts` |
-| 56 | Generated apps use Oracle only | Partly | Selection rejects other databases; a Brownfield app on another database needs a named migration plan. Nothing scans generated dependency files |
+| 56 | Generated apps use Oracle only | Partly | Selection rejects other databases, and verification fails a change that adds one (`e/verification.test.ts`, AC-56 cases). A Brownfield app on another database needs a named migration plan, which nothing checks |
 | 57 | Migrations and tests against real Oracle | Partly | A reference Spring Boot 4 app migrates and passes its JPA tests against Oracle Database Free on JDK 21 and 25 ([run](../m0/evidence/s4-oracle.json)). **No backend written by an iteration has been run against Oracle yet** |
-| 58 | API inventory CSV, verified | **Not built** | A planning guideline asks agents to record endpoints. No CSV and no check |
-| 59 | Versioned and unversioned API rules | **Not built** | Guideline text only. No contract test |
-| 60 | Backend coding rules enforced | **Not built** | Guideline text only |
-| 61 | Outbound REST conventions verified | **Not built** | Guideline text only |
-| 62 | Logging, OpenTelemetry, health verified | **Not built** | Guideline text only |
-| 63 | Generated frontend: strict TS, lint, architecture rules | **Not built** | Whatever check commands the owner configures will run. The engine adds none of its own |
-| 64 | Generated frontend: gateway client, auth boundaries | **Not built** | Guideline text only |
+| 58 | API inventory CSV, verified | Partly | `e/conformance.test.ts`, `e/verification.test.ts`. Verification compares the controller routes with `artifacts/product/api/api-inventory.csv` (exact header `s.no,api,security`, sorted rows, sequential serial numbers, Basic Auth) and with the OpenAPI contract, and a missing or stale inventory fails it. Routes are found by reading annotations, not by running the application, and a release does not re-check the inventory. Never run on a real generated backend |
+| 59 | Versioned and unversioned API rules | Partly | `e/conformance.test.ts`. Each OpenAPI operation needs an `x-audience`; frontend-exclusive URLs must be unversioned and the rest `/api/v<n>/...`; Spring Security must use `httpBasic`. The gateway-to-backend call is not tested end to end. Never run on a real generated backend |
+| 60 | Backend coding rules enforced | Partly | `e/conformance.test.ts`. Rules found by reading text: field injection, an unvalidated `@RequestBody`, queries built by joining strings, an empty `catch`. Whether APIs are concise or interfaces justified is for the reviewer |
+| 61 | Outbound REST conventions verified | Partly | `e/conformance.test.ts`. `RestTemplate` and raw connections are rejected, a `RestClient` needs timeouts, and the virtual-thread setting must be explicit. Tracing and error handling on the client are not checked |
+| 62 | Logging, OpenTelemetry, health verified | Partly | `e/conformance.test.ts`. No `System.out`, `printStackTrace` or non-SLF4J logging, no secret in log arguments, and the build must include the actuator and OpenTelemetry or micrometer-tracing. Log levels and redaction are not checked, and the health endpoints are not called |
+| 63 | Generated frontend: strict TS, lint, architecture rules | Partly | `e/conformance.test.ts`. Strict TypeScript, exact react and typescript versions, `lint` and `typecheck` scripts, a dependency rule in ESLint or dependency-cruiser, and no colour literals outside token files. The owner's own check commands still run as before. Never run on a real generated frontend |
+| 64 | Generated frontend: gateway client, auth boundaries | Partly | `e/conformance.test.ts`. Network calls only in `src/api/`, no Basic header or encoded user:password, no credential in browser storage, no secret in a `VITE_` variable. Loading, empty, error and validation flows are not checked |
 | 65 | Generated app: E2E, a11y, responsive, with real backend and Oracle | **Not built** | No full-stack app has been generated and tested this way. (Mission Control's own screens pass axe and a 390 px pass: `u/settings.spec.ts`) |
 | 66 | Text reviewed for clear, humane wording | Partly | Written that way and guided that way. No review was recorded |

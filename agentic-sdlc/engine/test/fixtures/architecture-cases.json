@@ -1,0 +1,86 @@
+{
+  "recorded": "2026-12-18",
+  "model": "haiku (Claude Code headless)",
+  "note": "Recorded output of the live architecture_assess phase. Re-record with runtime/probe-gitlab/ac54.mjs-style run; the test checks properties, not exact text.",
+  "cases": {
+    "simple_crud": {
+      "requirements": "REQ-001 People can add, edit, delete and list their saved web bookmarks (title, URL, tags). REQ-002 A list can be filtered by tag. REQ-003 One small team uses it; no integrations; about 50 users.",
+      "backend": {
+        "recommended": "layered",
+        "rationale": "REQ-001 is CRUD on one entity (bookmark with title, URL, tags). REQ-002 is one tag filter on the list query. REQ-003 rules out integrations and points to a small user base. Controller, service and repository packages inside one Spring Boot app cover this with the least code. Hexagonal or clean layers add ports and adapters with no second implementation or external system to justify them."
+      },
+      "topology": {
+        "recommended": "modular_monolith",
+        "rationale": "Guideline prefers a modular monolith unless independent deployment is required. REQ-003 states no integrations and a small team, so nothing requires independent deployment. Deploy one Spring Boot service with one bookmarks module plus the Oracle schema. Microservices add network calls, deployment pipelines and failure modes with no benefit at this size. Use microservices only if REQ-003 changes to require separate deployment or scaling."
+      },
+      "patterns": [],
+      "frontend": {
+        "recommended": "component_page",
+        "rationale": "REQ-001 and REQ-002 fit one page: a bookmark list with a tag filter, plus an add/edit form (modal or inline). Component-per-page with a shared API client is the least structure that meets these. Feature-based SPA folders become worth it only when more screens are added. Micro-frontends are not justified by REQ-003."
+      },
+      "missing_information": [
+        "Are bookmarks private per user or shared across the whole team? This decides the data model and the access rules for REQ-001.",
+        "How do users sign in (none, SSO, or local accounts)? Authentication is not in the spec. It changes the backend and the frontend.",
+        "For REQ-002, is a multi-tag filter AND or OR? Are tags free text or from a fixed list?",
+        "Is the URL validated (format only, or reachability)? Is there a maximum number of bookmarks or tags?",
+        "Where is Oracle hosted, and where is the app deployed? Affects the topology and the CI setup.",
+        "Do the 50 users need concurrent-edit handling (for example optimistic locking on edit)?"
+      ]
+    },
+    "complex_workflow": {
+      "requirements": "REQ-001 A loan application moves through submission, credit check, underwriting, manual review, approval, disbursement and servicing, with different rules per product and per country. REQ-002 Every state change must be auditable and reversible within a day. REQ-003 Credit checks call three external bureaus that fail independently and must be retried without double-charging. REQ-004 Underwriting rules change weekly and must be versioned. REQ-005 Reads (dashboards for 2,000 staff) are ten times heavier than writes and need different shapes of data. REQ-006 Disbursement must never happen twice and must be reconciled with the bank every night.",
+      "backend": {
+        "recommended": "hexagonal",
+        "rationale": "Build one modular monolith with a module per bounded area (origination, credit, underwriting rules, review, disbursement, servicing, reporting). Each module keeps its domain logic behind ports. Adapters sit at the edges for the three bureaus (REQ-003), the bank (REQ-006) and Oracle. This isolates the external integrations and keeps the weekly-changing, versioned rules (REQ-004) and per-product/per-country variation (REQ-001) in domain code, separate from transport and persistence. Simplest option that still isolates what fails independently."
+      },
+      "topology": {
+        "recommended": "modular_monolith",
+        "rationale": "No requirement states a need for independent deployment. REQ-005 needs different read shapes, which can be met with separate read models inside one deployment. Run one application artifact as two processes: an API process and a worker process for bureau retries, the outbox relay and the nightly bank reconciliation (REQ-003, REQ-006). The worker is a second process from the same codebase, not a separate service. Microservices would add distributed-transaction and consistency work that the requirements do not justify."
+      },
+      "patterns": [
+        "cqrs",
+        "transactional_outbox"
+      ],
+      "frontend": {
+        "recommended": "feature_based_spa",
+        "rationale": "A React and TypeScript single-page app organised by feature: origination, review queue, disbursement, servicing and dashboards. Dashboards (REQ-005) get their own feature folder and typed API clients that call read-model endpoints, so they do not reuse the write-side entities. Shared components sit in one common folder. This matches the backend module boundaries and keeps the number of frontend layers low."
+      },
+      "missing_information": [
+        "Reversibility (REQ-002): what does 'reversible within a day' mean for a disbursed loan? Compensating transaction, bank reversal, or undo of an internal state only? This could require event sourcing or a different disbursement design.",
+        "Data residency per country: if any country requires local data storage, the topology must become one deployment per country or per region. This would change the recommendation.",
+        "Bank interface (REQ-006): does the bank accept an idempotency key, and what format and timing does the nightly reconciliation file use?",
+        "Bureau contracts (REQ-003): does each bureau support idempotency keys or request references, what are the timeouts and rate limits, and is per-call billing a concern?",
+        "Write volume and peaks (REQ-005): the 10:1 read-to-write ratio is stated, but absolute write rates and peak hours are not. These decide whether the read models need separate Oracle schemas or replicas.",
+        "Number of products and countries, and whether rules must be configured by business staff or coded by engineers. A configurable rule engine would change the domain module design.",
+        "Team count and ownership: if separate teams need independent release cycles, that would be a reason to revisit the topology.",
+        "Oracle hosting and licensing constraints, including whether Oracle Advanced Queuing could replace a polled outbox table."
+      ]
+    },
+    "brownfield": {
+      "requirements": "REQ-001 Add a field \"preferred contact method\" to the customer profile and show it on the customer screen. REQ-002 Nothing else changes.",
+      "baseline": "# Baseline\n\nA Spring Boot 3 modular monolith deployed as one service, organised by feature packages (customer, billing, orders), Oracle database, REST API under /api/v1. React 18 single-page app organised by feature folders. One team of six, weekly releases. The customer screen lives in src/features/customer.",
+      "backend": {
+        "recommended": "feature_based",
+        "rationale": "Keep the existing feature packages (customer, billing, orders). REQ-001 touches only the customer package: entity field, DTO, service, and Oracle migration. REQ-002 is met by not editing billing or orders. No new layers or ports are needed for one field."
+      },
+      "topology": {
+        "recommended": "modular_monolith",
+        "rationale": "The requirements give no need for independent deployment. The service already ships as one unit with a team of six on weekly releases. REQ-001 is a single-field change, and REQ-002 forbids changes elsewhere, so splitting services adds cost and no benefit."
+      },
+      "patterns": [],
+      "frontend": {
+        "recommended": "feature_based_spa",
+        "rationale": "The React 18 app already uses feature folders, and the customer screen lives in src/features/customer. REQ-001's display change stays inside that folder, which satisfies REQ-002. No shared-state or routing redesign is needed."
+      },
+      "missing_information": [
+        "REQ-001: value type. Free text, or a fixed list such as email/phone/post? This decides the Oracle column type and validation. An enum would need a lookup table or a check constraint.",
+        "REQ-001: is the field editable, or display-only? 'Add to profile' suggests a write path (API input and validation). 'Show on screen' alone suggests read-only. Confirm which applies.",
+        "REQ-001: default for existing customers (null, or a backfill value)? This decides nullable versus not-null with a default in the migration.",
+        "REQ-002: do billing or orders read the customer profile or its DTO? If so, the additive field must not break their mapping. Confirm they ignore unknown fields.",
+        "Migration tooling: which tool manages Oracle schema changes (Flyway, Liquibase, or manual scripts)? Not stated.",
+        "Existing test conventions and coverage gate for customer (brownfield: characterise current behaviour with tests before changing it). Not stated.",
+        "Release and API versioning policy: is an additive field within /api/v1 allowed without a version bump? Not stated."
+      ]
+    }
+  }
+}

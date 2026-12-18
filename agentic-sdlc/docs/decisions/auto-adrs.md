@@ -716,3 +716,30 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Impact: One more read of the cloned repository per stage, no network after the first clone. File contents are untrusted data and are fenced like every other input. A repository larger than the limits is only partly shown, which the agents are told.
 - Revisit when: Repositories are large enough that the first 300 names miss the relevant folder. A search or a per-folder view would be next.
 
+## AUTO-ADR-065: The engine reads generated code for the API, coding, logging and frontend rules
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-18 · Milestone: after M6
+- Question: AC-58 to AC-64 were guideline text only. How much can the engine decide by itself?
+- Context: The plan says the engine verifies deterministic facts (API inventory, route and security evidence, dependency rules) and a reviewer judges meaning. Verification already ran a few static rules (secrets, other databases).
+- Decision: Verification now also reads the repository at the verified commit and fails the iteration with a plain finding for each of these. Backend: every controller route is in `artifacts/product/api/api-inventory.csv` (header `s.no,api,security`, rows sorted by the API column, serial numbers 1..n, Basic Auth for business routes) and in an OpenAPI file under `artifacts/product/api/`; each OpenAPI operation has an `x-audience` of frontend, internal, partner or public, frontend-exclusive URLs are unversioned and the others start with `/api/v<n>/`; Spring Security uses `httpBasic`; constructor injection, `@Valid` on request bodies, no concatenated queries, no empty catch; no `RestTemplate` or raw connections, `RestClient` with timeouts, and an explicit virtual-thread setting; SLF4J only with no secret in log arguments; actuator and OpenTelemetry or micrometer-tracing in the build. Frontend: strict TypeScript, exact react and typescript versions, lint and typecheck scripts, a dependency rule, colours only in token files, network calls only in `src/api/`, no credentials in the bundle or browser storage. The implementation guideline lists the same rules so agents are told before they are checked.
+- Alternatives considered:
+  - Leave them to the reviewer agent: it can be wrong about a fact the engine can read.
+  - Parse Java properly: needs a Java toolchain in the engine. The text patterns are cheap and name the file, at the price of some misses and some false alarms.
+  - Put the inventory in the orchestration project: the inventory would then not travel with the code that a merge request reviews.
+- Impact: Generated backends must follow the inventory and `x-audience` conventions, which are this decision and not in the plan's wording. A project that legitimately differs has to change the rule or the code. The rules ran only on test repositories, not on a real generated application.
+- Revisit when: A real generated backend shows false alarms, or the release step should re-check the inventory.
+
+## AUTO-ADR-066: After a merge, wait for the pipeline instead of asking for another unblock
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-18 · Milestone: after M6
+- Question: Every real iteration stopped with "merged, but the pipeline is running" and needed a second Unblock.
+- Context: A person's merge is the decision. Waiting for CI to finish is not one.
+- Decision: Once the merge request is merged, the merge phase checks the pipeline every 10 seconds for up to 3 minutes. It stops waiting if the phase is stopped. A failed, canceled or skipped pipeline does not wait. A merge request that is still open never waits. After three minutes it blocks as before.
+- Alternatives considered:
+  - Poll indefinitely: a pipeline stuck waiting for a runner would hold the phase and its lease with nobody told.
+  - A background re-check by the engine: needs a read-only check that does not write journal events each time.
+- Impact: The merge phase can now take up to three minutes while the lease is held.
+- Revisit when: CI on `main` regularly takes longer than three minutes.
+

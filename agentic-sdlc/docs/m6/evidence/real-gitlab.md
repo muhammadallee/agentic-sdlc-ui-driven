@@ -68,5 +68,31 @@ All three runs used the cheap model with bounded runs. Each ended with a merge r
 
 **Things a person reading the merge request would notice.** The first fix also treats a whitespace-only title as empty, which the owner did not ask for. In the third run the impact assessment called the architecture affected because no approved architecture was supplied, so the architecture stage ran instead of being skipped.
 
-Each run still stopped once with "merged, but the pipeline … is running" and needed a second Unblock. That wait is not yet automatic.
+Each run stopped once with "merged, but the pipeline … is running" and needed a second Unblock. The merge phase now waits for that pipeline itself (AUTO-ADR-066). That was tested with the in-memory GitLab and has not yet been seen on gitlab.com.
+
+## A second release, with the baseline read from GitLab (added later the same day)
+
+After the three iterations above, release `1.0.0.1` was proposed and published on gitlab.com.
+
+| What | Result |
+|---|---|
+| Version | `1.0.0.1`, proposed from `1.0.0.0` |
+| Baseline | Read from the `v1.0.0.0` tag on GitLab: frontend `ea84bb78…`. No local copy of the first release was used |
+| Scope | The three iterations merged since (I-0005, I-0006, I-0007). 6 commits in the frontend. The orchestration project changed too, by the release documents |
+| Commits nobody approved | None. The first release needed them accepted by name |
+| Result | Documents merged first, then tags `v1.0.0.1` in both projects, and the package `agentic-release` `1.0.0.1` with `release-notes.docx`, `transition-plan.docx` and `release-manifest.json` |
+
+Tags on the frontend project afterwards: `v1.0.0.1`, `v1.0.0.0`.
+
+## Recorded architecture assessments (AC-54)
+
+Three requirement sets went through the live architecture phase with real Claude (cheap model, about $0.01 in all) and the answers were recorded in `engine/test/fixtures/architecture-cases.json`:
+
+| Case | Backend | Deployment | Optional patterns | Frontend |
+|---|---|---|---|---|
+| Bookmarks CRUD, about 50 users | layered | modular monolith | none | component per page |
+| Loan workflow, many rules, external bureaus, heavy reads | hexagonal | modular monolith | CQRS, transactional outbox | feature-based SPA |
+| One field added to an existing monolith | feature-based (as the baseline) | modular monolith | none | feature-based SPA (as the baseline) |
+
+The tests check properties of these recordings: catalogue options only, a separate rationale for backend, topology and frontend that cites the case's requirement ids, nothing optional for the simple case, a richer backend and patterns for the complex one, microservices never chosen without a stated need, and the baseline kept for the brownfield case.
 

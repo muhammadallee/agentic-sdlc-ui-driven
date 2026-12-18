@@ -129,7 +129,7 @@ The same actions from a terminal: `node cli/src/dc.ts --help`, or the `/dc.*` co
 | You see | Why | What to do |
 |---|---|---|
 | Blocked, "to be merged" | A person has to merge | Merge in GitLab, press Unblock |
-| Blocked, "is merged, but the pipeline for … is running" | The merge started a pipeline on `main` and it has not finished | Wait for it to finish, press Unblock again |
+| Blocked, "is merged, but the pipeline for … is running" | The merge started a pipeline on `main`. Mission Control waits up to three minutes for it by itself and blocks only if it is still running | Wait for it to finish, press Unblock |
 | Blocked, "analysis found problems" or another question for you | An agent needs a decision it may not make | Write the decision under **Your answer** and press Continue (or `dc unblock <id> --note "..."`). The stopped phase runs again with your answer |
 | Waiting for a manual fix | Three implementation passes failed verification | Fix the branch yourself and capture the fix, or authorize a new run |
 | Over the spending limit | The iteration reached `--iteration-budget` | Agents & recovery → raise the limit, or cancel |
