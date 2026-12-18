@@ -159,6 +159,68 @@ describe('before anything leaves the machine (AC-31)', () => {
   });
 });
 
+describe('waiting for the pipeline after the merge', () => {
+  /** The merge request is already merged: only CI on the merged commit is outstanding. */
+  const runWaiting = (sleeps: number[], onSleep: (n: number) => void, signal = new AbortController().signal) => mergeRunner({
+    dataDir, configFor: () => config,
+    gitlabFor: () => Promise.resolve({ client: createGitLabClient({ baseUrl: gl.url, token: gl.token }), origin: gl.url, projectIds }),
+    pipelineWait: { totalMs: 30_000, everyMs: 10_000, sleep: (ms) => { sleeps.push(ms); onSleep(sleeps.length); return Promise.resolve(); } },
+  }).run({ ...ctx(), signal });
+  const pipeline = () => gl.pipelines[gl.pipelines.length - 1];
+
+  it('waits for a running pipeline instead of making a person unblock again', async () => {
+    implemented('backend', { changed: true });
+    await blockedWith(/waiting/i);
+    merge('backend', 'running');
+    const sleeps: number[] = [];
+    const output = await runWaiting(sleeps, (n) => { if (n === 2 && pipeline()) pipeline()!.status = 'success'; });
+    expect(output.content).toContain('succeeded');
+    expect(sleeps).toEqual([10_000, 10_000]);
+  });
+  it('waits for a pipeline that has not started yet', async () => {
+    implemented('backend', { changed: true });
+    await blockedWith(/waiting/i);
+    merge('backend', null);
+    const sleeps: number[] = [];
+    const output = await runWaiting(sleeps, (n) => {
+      if (n === 1) gl.pipelines.push({ id: 1, project_id: projectIds.backend ?? 0, sha: heads.backend ?? '', status: 'success' });
+    });
+    expect(output.content).toContain('succeeded');
+    expect(sleeps).toHaveLength(1);
+  });
+  it('gives up after the time allowed and says the pipeline is still running', async () => {
+    implemented('backend', { changed: true });
+    await blockedWith(/waiting/i);
+    merge('backend', 'running');
+    const sleeps: number[] = [];
+    await expect(runWaiting(sleeps, () => undefined)).rejects.toThrow(/pipeline for .* is running/);
+    expect(sleeps).toEqual([10_000, 10_000, 10_000]);
+  });
+  it.each(['failed', 'canceled', 'skipped'])('does not wait for a pipeline that has already ended as %s', async (status) => {
+    implemented('backend', { changed: true });
+    await blockedWith(/waiting/i);
+    merge('backend', status);
+    const sleeps: number[] = [];
+    await expect(runWaiting(sleeps, () => undefined)).rejects.toThrow(new RegExp(status));
+    expect(sleeps).toEqual([]);
+  });
+  it('does not wait for a person to merge', async () => {
+    implemented('backend', { changed: true });
+    const sleeps: number[] = [];
+    await expect(runWaiting(sleeps, () => undefined)).rejects.toThrow(/waiting for/);
+    expect(sleeps).toEqual([]);
+  });
+  it('stops waiting when the phase is stopped', async () => {
+    implemented('backend', { changed: true });
+    await blockedWith(/waiting/i);
+    merge('backend', 'running');
+    const stop = new AbortController();
+    const sleeps: number[] = [];
+    await expect(runWaiting(sleeps, () => stop.abort(), stop.signal)).rejects.toThrow(/is running/);
+    expect(sleeps).toHaveLength(1);
+  });
+});
+
 describe('completion', () => {
   it('succeeds once the merge request is merged and its pipeline succeeded', async () => {
     implemented('backend', { changed: true });

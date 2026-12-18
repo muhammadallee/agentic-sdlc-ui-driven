@@ -150,7 +150,7 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
           return { ready: readiness.status === 'READY', reason: readiness.reasons.join(' ') };
         },
       }),
-      merge: leased(mergeRunner({ dataDir, configFor, gitlabFor })),
+      merge: leased(mergeRunner({ dataDir, configFor, gitlabFor, pipelineWait: { totalMs: 180_000, everyMs: 10_000 } })),
     },
   });
   return {

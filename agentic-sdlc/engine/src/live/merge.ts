@@ -21,7 +21,15 @@ export interface MergeOptions {
   dataDir: string;
   configFor: (workspaceId: string) => WorkspaceLiveConfig;
   gitlabFor: (workspaceId: string) => Promise<MergeTarget | null>;
+  /**
+   * How long to wait, once a person has merged, for the pipeline on the merged commit to finish. Waiting for CI is not a
+   * decision, so a person should not have to unblock to see it pass. Without this the phase checks once.
+   */
+  pipelineWait?: { totalMs: number; everyMs: number; sleep?: (ms: number) => Promise<void> };
 }
+
+/** Pipeline states that will change by themselves. */
+const IN_PROGRESS = new Set(['created', 'waiting_for_resource', 'preparing', 'pending', 'running', 'scheduled']);
 
 const ROLES: readonly RepositoryRole[] = ['backend', 'frontend'];
 
@@ -94,7 +102,15 @@ export function mergeRunner(options: MergeOptions): PhaseRunner {
     }
     if (request.state === 'closed') return { done: false, line: `${change.role}: ${request.web_url} was closed without being merged` };
     if (request.state !== 'merged') return { done: false, line: `${change.role}: waiting for ${request.web_url} to be merged` };
-    const pipeline = await target.client.latestPipeline(projectId, change.head);
+    let pipeline = await target.client.latestPipeline(projectId, change.head);
+    const wait = options.pipelineWait;
+    if (wait) {
+      const sleep = wait.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+      for (let waited = 0; (!pipeline || IN_PROGRESS.has(pipeline.status)) && waited < wait.totalMs && !ctx.signal.aborted; waited += wait.everyMs) {
+        await sleep(wait.everyMs);
+        pipeline = await target.client.latestPipeline(projectId, change.head);
+      }
+    }
     if (!pipeline) return { done: false, line: `${change.role}: ${request.web_url} is merged, but no pipeline has run for ${change.head}` };
     if (pipeline.status !== 'success') return { done: false, line: `${change.role}: ${request.web_url} is merged, but the pipeline for ${change.head} is ${pipeline.status}` };
     return { done: true, line: `${change.role}: ${request.web_url} merged, pipeline ${pipeline.id} succeeded for \`${change.head}\`` };
