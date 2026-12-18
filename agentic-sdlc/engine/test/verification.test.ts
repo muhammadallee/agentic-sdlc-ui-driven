@@ -204,6 +204,17 @@ describe('Oracle (AC-57)', () => {
 });
 
 describe('convergence', () => {
+  it('is told which files this iteration changed, so files that were already there are not blamed on it', async () => {
+    implemented('frontend', { 'src/app.js': 'export {}\n', '.gitlab-ci.yml': 'test:\n  script: [true]\n' });
+    configure([node('process.exit(0)')]);
+    await run();
+    const prompt = requests[0]?.prompt ?? '';
+    const listed = /Changed by this iteration[^\n]*\n([\s\S]*?)\n\n/.exec(prompt)?.[1] ?? '';
+    expect(listed).toContain('frontend: A\tsrc/app.js');
+    expect(listed).toContain('frontend: A\t.gitlab-ci.yml');
+    expect(listed).not.toContain('README.md');
+    expect(prompt).toMatch(/already in the repository.*not part of this change/s);
+  });
   it('asks the Spec Kit skill, with the implemented code in front of it', async () => {
     implemented('frontend', { 'src/app.js': 'export {}\n' });
     configure([node('process.exit(0)')]);
