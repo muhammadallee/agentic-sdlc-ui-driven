@@ -62,7 +62,14 @@ test('a live feature: chosen at intake, fixed by hand after three failed passes,
   await expect(page.getByRole('main').getByText('Live run')).toBeVisible();
   await expect(page.getByRole('banner').getByText('Simulated')).toBeHidden();
   await button(page, 'Start').click();
-  await approve(page, 'G1');
+  // The documents are read where the decision is made.
+  await button(page, 'Review G1').click();
+  await expect(page.getByRole('dialog').getByRole('tabpanel')).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('tab', { name: /Requirements/ })).toBeVisible();
+  await noAxeViolations(page, 'gate with documents');
+  await page.screenshot({ path: join(screens, '06-gate-documents.png') });
+  await button(page, 'Approve').click();
+  await expect(page.getByRole('dialog')).toBeHidden();
   await approve(page, 'G2');
   await expect(page.getByRole('heading', { name: 'Choose the architecture' })).toBeVisible();
   await button(page, 'Confirm architecture').click();
@@ -76,7 +83,14 @@ test('a live feature: chosen at intake, fixed by hand after three failed passes,
   await page.screenshot({ path: join(screens, '02-manual-fix.png') });
   await button(page, 'I pushed a fix, verify it').click();
 
-  await approve(page, 'G5');
+  await button(page, 'Review G5').click();
+  await expect(page.getByRole('dialog').getByText('src/LinkList.tsx', { exact: true })).toBeVisible();
+  await page.getByRole('dialog').getByText('Show the lines').click();
+  await expect(page.getByRole('dialog').getByTestId('code-diff')).toContainText('+export const LinkList');
+  await noAxeViolations(page, 'final gate with code');
+  await page.screenshot({ path: join(screens, '07-gate-code.png') });
+  await button(page, 'Approve').click();
+  await expect(page.getByRole('dialog')).toBeHidden();
   await expect(page.getByRole('main').getByRole('status')).toContainText('merge_requests/7 to be merged');
   await noAxeViolations(page, 'waiting for merge');
   await page.screenshot({ path: join(screens, '03-waiting-for-merge.png') });

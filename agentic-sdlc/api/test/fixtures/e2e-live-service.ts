@@ -47,7 +47,14 @@ const liveRunner: PhaseRunner = {
   },
 };
 
-const engine = openEngine({ dataDir, liveRunner });
+const engine = openEngine({
+  dataDir, liveRunner,
+  changes: () => Promise.resolve([{
+    role: 'frontend', base: 'main', head: 'c0ffee'.repeat(7).slice(0, 40),
+    files: [{ status: 'A', path: 'src/LinkList.tsx' }, { status: 'M', path: 'README.md' }],
+    diff: 'diff --git a/src/LinkList.tsx b/src/LinkList.tsx\n+++ b/src/LinkList.tsx\n@@ -0,0 +1 @@\n+export const LinkList = () => null;\n', truncated: false,
+  }]),
+});
 const auth = createAuth();
 let port = 0;
 const app = buildServer({ engine, auth, port: () => port, uiDir: fileURLToPath(new URL('../../../ui/dist', import.meta.url)) });
