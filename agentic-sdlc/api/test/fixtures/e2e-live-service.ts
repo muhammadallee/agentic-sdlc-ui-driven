@@ -47,8 +47,16 @@ const liveRunner: PhaseRunner = {
   },
 };
 
+const repository = {
+  role: 'frontend' as const, branch: 'feature-agentic/i-0001', local_head: 'c0ffee'.repeat(7).slice(0, 40), remote_head: 'c0ffee'.repeat(7).slice(0, 40), state: 'in_sync' as const,
+  web: {
+    project: 'https://gitlab.example.invalid/acme/links', branch: 'https://gitlab.example.invalid/acme/links/-/tree/feature-agentic/i-0001',
+    edit: 'https://gitlab.example.invalid/acme/links/-/edit/feature-agentic/i-0001/', ide: 'https://gitlab.example.invalid/-/ide/project/acme/links/edit/feature-agentic/i-0001/-/',
+  },
+};
 const engine = openEngine({
   dataDir, liveRunner,
+  manualFix: { status: () => Promise.resolve([repository]), publish: () => Promise.resolve([repository]), importRemote: () => Promise.resolve([]) },
   changes: () => Promise.resolve([{
     role: 'frontend', base: 'main', head: 'c0ffee'.repeat(7).slice(0, 40),
     files: [{ status: 'A', path: 'src/LinkList.tsx' }, { status: 'M', path: 'README.md' }],

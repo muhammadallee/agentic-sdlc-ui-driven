@@ -79,6 +79,8 @@ test('a live feature: chosen at intake, fixed by hand after three failed passes,
   await expect(page.getByRole('heading', { name: 'This needs a person' })).toBeVisible();
   await expect(page.getByLabel('What failed')).toContainText('LinkList shows 2 links, expected 3');
   await expect(button(page, 'Allow one more pass')).toBeEnabled();
+  await expect(page.getByRole('link', { name: 'Edit src/LinkList.tsx in GitLab' })).toHaveAttribute('href', 'https://gitlab.example.invalid/acme/links/-/edit/feature-agentic/i-0001/src/LinkList.tsx');
+  await expect(page.getByRole('link', { name: 'Open the branch in GitLab (frontend)' })).toBeVisible();
   await noAxeViolations(page, 'manual fix');
   await page.screenshot({ path: join(screens, '02-manual-fix.png') });
   await button(page, 'I pushed a fix, verify it').click();

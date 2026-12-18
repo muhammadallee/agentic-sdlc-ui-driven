@@ -123,6 +123,16 @@ test('a feature goes from intake to completed, surviving a killed service while 
   await expect(page.getByText('Not configured')).toBeVisible();
   await noAxeViolations(page, 'details, completed');
   await page.screenshot({ path: join(screens, '05-details-completed.png') });
+
+  await button(page, 'Agents & recovery').click();
+  await expect(page.getByRole('main')).toContainText(/budget|spending|runs/i);
+  await noAxeViolations(page, 'agents and recovery');
+  await page.screenshot({ path: join(screens, '06-agents-and-recovery.png') });
+
+  await button(page, 'Home').click();
+  await expect(page.getByRole('main')).toContainText('Payments');
+  await noAxeViolations(page, 'home');
+  await page.screenshot({ path: join(screens, '07-workspace-home.png') });
 });
 
 test('a decision made against a stale view is refused and the person is told', async ({ page, context }) => {
