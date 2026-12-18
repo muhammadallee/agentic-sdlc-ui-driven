@@ -1,4 +1,4 @@
-import type { Actor, ArtifactVersion, GateDecision, Iteration, IterationWork, OracleReadiness, Policy, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Settings, Workspace } from './types.ts';
+import type { Actor, ArtifactVersion, GateDecision, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Settings, Workspace } from './types.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -56,6 +56,9 @@ export const api = {
   preview: (name: string) => request<{ simulated: boolean; projects: string[] }>('POST', '/workspaces/preview', { name }),
   createWorkspace: (name: string) => request<Workspace>('POST', '/workspaces', { name }),
   createIteration: (input: { workspace_id: string; title: string; flow: string; requirements: string; mode?: 'simulated' | 'live'; defect?: { id: string; reproduction: string; expected: string } }) => request<Accepted>('POST', '/iterations', input),
+  manualFixStatus: (id: string) => request<ManualFixRepository[]>('GET', `${iterationPath(id)}/manual-fix`),
+  publishManualFix: (id: string) => request<ManualFixRepository[]>('POST', `${iterationPath(id)}/manual-fix/publish`, {}),
+  importManualFix: (id: string) => request<ManualFixImport[]>('POST', `${iterationPath(id)}/manual-fix/import`, {}),
   changes: (id: string) => request<RepositoryChange[]>('GET', `${iterationPath(id)}/changes`),
   artifacts: (id: string) => request<ArtifactVersion[]>('GET', `${iterationPath(id)}/artifacts`),
   artifact: (id: string, phase: string, generation: number) => request<{ content: string }>('GET', `${iterationPath(id)}/artifacts/${encodeURIComponent(phase)}/${generation}`),

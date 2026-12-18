@@ -87,6 +87,20 @@ export interface RepositoryChange {
   diff: string;
   truncated: boolean;
 }
+export interface ManualFixRepository {
+  role: 'backend' | 'frontend';
+  branch: string;
+  local_head: string;
+  remote_head: string | null;
+  state: 'unpublished' | 'in_sync' | 'remote_changed';
+  web: { project: string; branch: string; edit: string; ide: string } | null;
+}
+export interface ManualFixImport {
+  role: 'backend' | 'frontend';
+  from: string;
+  to: string;
+  commits: { sha: string; author: string; title: string }[];
+}
 export interface ArtifactVersion {
   phase: PhaseName;
   generation: number;
