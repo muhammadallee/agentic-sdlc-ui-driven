@@ -111,3 +111,29 @@ Run on the sandbox by a script that played the person. It changed `main` of the 
 
 **Not exercised for real.** A failure after the first tag (PARTIAL_TAG) could not be provoked without breaking the token mid-run. A backend project does not exist in the sandbox, so the three-tag case and "backend stays pinned" remain tested against the in-memory GitLab only. A lost reply is also still in-memory only.
 
+
+## A backend iteration against Oracle Free
+
+Run on 2026-12-18 on this PC. Oracle Database Free ran as a container (image pinned by digest) inside a temporary WSL distro on drive E:, with podman, JDK 21 and Maven. The sandbox got a backend project `sandbox-api` (seeded through a merge request with the S4 reference service: a `Bookmark` entity, repository and one Flyway migration). A second workspace "Sandbox Full" has an Oracle profile and the three projects bound.
+
+**Oracle readiness.** The workspace's `oracle_check` (connects as the application schema, creates a table, inserts, selects, drops) ran through the engine: BLOCKED before ("No connection or migration test has run"), READY after the first run, BLOCKED with the reason `exited with code 255 … can only create exec sessions on running containers` when the container was stopped, READY again after it was started. The same path as the "Run the Oracle check" button.
+
+**The iteration (I-0008, "Bookmarks REST API", brownfield, real Claude Sonnet).** Requirements asked for `GET` and `POST /api/bookmarks` for the frontend only, Basic authentication, OpenAPI, the API inventory and an integration test against Oracle. The owner's script approved every gate. Total: 33 Claude calls, $5.35 (the first run was capped at $5; after the fixes below a continuation was capped at $3 and used $0.29).
+
+| What happened | Result |
+|---|---|
+| Specification, clarification, architecture, planning | Completed; six work packages (schema, authentication, validator, service and controller, OpenAPI and inventory, integration test) |
+| Implementation | Controller, service, validator, Basic authentication, migration V2, three test classes written; the agent's own test of the validator passes (25 of 25) |
+| Verification, pass 1 | Stopped at the 15 minute limit. Each test class started its own Oracle container (370 to 413 seconds each) and one failed with ORA-12541, a cached Spring context bound to a stopped container |
+| Verification findings the engine produced by reading the code | `api-inventory.csv` missing; both endpoints classified `internal`, so the URLs had to be versioned; the contract and the controllers disagreed on URLs; **a false finding**: "pom.xml declares a database other than Oracle", caused by the enforcer rule that bans those databases |
+| Verification, last pass (limit 40 minutes) | The real build ran to the end against real Oracle: validator 25 of 25, migration tests 3 of 3, V2 backfill 2 of 2, `BookmarkApiIT` 4 of 20. The failures were real: error bodies had `detail`, `status`, `title` where the test expected `id`, `title`, `url`, and a 404 response missing from the contract |
+| End state | MANUAL_FIX_REQUIRED after three implementation passes. Not completed, nothing merged |
+
+**Found and changed (AUTO-ADR-068 and 069).**
+- The false database finding: the check now ignores comments and `bannedDependencies` blocks (still finds a real dependency beside them).
+- 15 minutes cannot hold even one Oracle container start plus a Maven run: each repository can set `timeout_minutes`. This workspace uses 40.
+- The guideline now says database tests share one Oracle container for the whole run, and why.
+- The planning guideline now says the contract and inventory live at `artifacts/product/api/`. The planner had put them in `docs/`, and the agent had no way to know the engine compares them.
+- Readiness could never become READY. It now does after a passing configured check (see AUTO-ADR-068).
+
+**What this does and does not show.** It shows that a real backend written by an agent is built and tested against real Oracle by the engine, that the engine's own rules read that code, and that the failures are specific enough to act on. It does not show an agent finishing a backend iteration: that did not happen, and the corrections above were not re-run on a fresh iteration. Not exercised: the three-tag release (no backend iteration was merged), full-stack end-to-end, accessibility and responsive tests with a real backend (AC-65).

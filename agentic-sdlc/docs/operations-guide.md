@@ -81,6 +81,8 @@ Two files in the data directory. A person writes both; agents cannot change them
 - **Checks run the repository's code on this PC as you**, unless you give them a container (below). Without one, only point a workspace at a repository whose build scripts you would run yourself.
 - Never put a token in `remote`. It is refused.
 - `db_path` (backend, optional): where DDL and migrations live, used in the generated `CLAUDE.md` and `AGENTS.md`. Default `src/main/resources/db`.
+- `timeout_minutes` (optional, up to 120): how long each check of that repository may run. Default 15. A backend whose tests start an Oracle container needs about 40: a fresh container takes about six minutes to start.
+- `oracle_check` (top level, optional): the command that proves the approved Oracle instance can be reached and migrated, as a program and its arguments. You write it, and it holds or reaches the credentials itself: Mission Control never sees them. Exit code 0 is a pass. Press "Run the Oracle check" on the Oracle panel (owner or operator). Until a check has passed for the linked profile, Oracle readiness is BLOCKED and backend work cannot be verified. The check has a 20 minute limit, runs with the same minimal environment as the build checks, and what it prints is kept with credential-like text removed.
 
 To run a repository's checks in a container, add `container` to it:
 
