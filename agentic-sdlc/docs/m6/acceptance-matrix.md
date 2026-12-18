@@ -5,8 +5,8 @@ As of 18 December 2026, branch `feature-agentic/post-m6-hardening`. Full test ou
 | Status | Meaning | Count |
 |---|---|---:|
 | **Proven** | An automated test on this PC shows it, and nothing external is needed for that to mean something | 19 |
-| **Real run** | Done once against the real gitlab.com sandbox, or recorded from real Claude, by a script that played the person, not through the UI. The in-memory test also passes. Not repeated automatically. [Evidence](evidence/real-gitlab.md) | 16 |
-| **Stand-in** | The automated test passes against the in-memory GitLab, scripted agents or simulated phases. **Never run against the real service** | 9 |
+| **Real run** | Done once against the real gitlab.com sandbox, or recorded from real Claude, by a script that played the person, not through the UI. The in-memory test also passes. Not repeated automatically. [Evidence](evidence/real-gitlab.md) | 15 |
+| **Stand-in** | The automated test passes against the in-memory GitLab, scripted agents or simulated phases. **Never run against the real service** | 10 |
 | **Partly** | Some of it is done. The gap is named | 21 |
 | **Blocked** | Needs something this PC did not have | 0 |
 | **Not built** | No implementation, or an implementation nothing uses | 1 |
