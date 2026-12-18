@@ -41,7 +41,7 @@ Add these after `node scripts/launch.mjs`.
 
 ## 4. Connect GitLab
 
-Use a sandbox group first. This has not been run against a real GitLab yet (see the risk assessment).
+Use a sandbox group first. It has run once on a gitlab.com sandbox ([evidence](m6/evidence/real-gitlab.md)) and not on a self-hosted GitLab (see the risk assessment).
 
 1. Store two tokens in the OS credential store. They are separate on purpose: the first opens merge requests, only the second can tag and publish.
 
@@ -49,6 +49,8 @@ Use a sandbox group first. This has not been run against a real GitLab yet (see 
    node scripts/gitlab-token.mjs https://gitlab.example.com
    node scripts/gitlab-token.mjs https://gitlab.example.com --release
    ```
+
+   Each token needs the `api`, `read_repository` and `write_repository` scopes, and its account must be a Maintainer (or Owner) of the group. The tool does not check that the two tokens differ: use two.
 
 2. In Mission Control, open the workspace's GitLab panel, preview the group and projects, and confirm.
 
@@ -127,6 +129,7 @@ The same actions from a terminal: `node cli/src/dc.ts --help`, or the `/dc.*` co
 | You see | Why | What to do |
 |---|---|---|
 | Blocked, "to be merged" | A person has to merge | Merge in GitLab, press Unblock |
+| Blocked, "is merged, but the pipeline for … is running" | The merge started a pipeline on `main` and it has not finished | Wait for it to finish, press Unblock again |
 | Blocked, "analysis found problems" or another question for you | An agent needs a decision it may not make | Write the decision under **Your answer** and press Continue (or `dc unblock <id> --note "..."`). The stopped phase runs again with your answer |
 | Waiting for a manual fix | Three implementation passes failed verification | Fix the branch yourself and capture the fix, or authorize a new run |
 | Over the spending limit | The iteration reached `--iteration-budget` | Agents & recovery → raise the limit, or cancel |

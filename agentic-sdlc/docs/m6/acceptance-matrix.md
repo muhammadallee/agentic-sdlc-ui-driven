@@ -1,11 +1,12 @@
 # Acceptance criteria: where each one stands
 
-As of 17 December 2026, branch `feature-agentic/m6-flows-hardening`. Full test output: [evidence/verification-run.txt](evidence/verification-run.txt).
+As of 18 December 2026, branch `feature-agentic/post-m6-hardening`. Full test output: [evidence/verification-run.txt](evidence/verification-run.txt).
 
 | Status | Meaning | Count |
 |---|---|---:|
 | **Proven** | An automated test on this PC shows it, and nothing external is needed for that to mean something | 19 |
-| **Stand-in** | The automated test passes against the in-memory GitLab, scripted agents or simulated phases. **Never run against the real service** | 24 |
+| **Real run** | Done once against the real gitlab.com sandbox by a script that played the person, not through the UI. The in-memory test also passes. Not repeated automatically. [Evidence](evidence/real-gitlab.md) | 10 |
+| **Stand-in** | The automated test passes against the in-memory GitLab, scripted agents or simulated phases. **Never run against the real service** | 14 |
 | **Partly** | Some of it is done. The gap is named | 13 |
 | **Blocked** | Needs something this PC did not have | 0 |
 | **Not built** | No implementation, or an implementation nothing uses | 10 |
@@ -17,12 +18,12 @@ Paths below are in `agentic-sdlc/`. `e/` is `engine/test/`, `u/` is `ui/e2e/`.
 | AC | Short form | Status | Evidence, or what is missing |
 |---|---|---|---|
 | 01 | UI bootstrap, schemas, authenticated API | Proven | `scripts/launch.mjs --check`, `u/mission-control.spec.ts`, `pnpm schemas:check` |
-| 02 | Create/bind GitLab group and projects | Stand-in | `e/gitlab.test.ts`, `u/governance.spec.ts` |
-| 03 | master → main → branch, protections | Stand-in | `e/gitlab.test.ts`. A real GitLab has never rejected a push for us |
-| 04 | `CLAUDE.md` and `AGENTS.md` in app repos | Stand-in | `e/context-delivery.test.ts`, `e/live-slice.test.ts`. Added on the iteration branch of each changed repository that lacks them, so they arrive in the merge request. Existing files are not touched |
+| 02 | Create/bind GitLab group and projects | Real run | `e/gitlab.test.ts`, `u/governance.spec.ts`. Real: both projects and the subgroup created; a repeat preview found nothing to do. A lookup without permission was not tried |
+| 03 | master → main → branch, protections | Real run | `e/gitlab.test.ts`. A real GitLab has never rejected a push for us. Real: GitLab itself refused direct pushes to `main` and `master` and a force push |
+| 04 | `CLAUDE.md` and `AGENTS.md` in app repos | Real run | `e/context-delivery.test.ts`, `e/live-slice.test.ts`. Added on the iteration branch of each changed repository that lacks them, so they arrive in the merge request. Existing files are not touched. Real: both files arrived through the merge request and are on `main` |
 | 05 | Workers write only assigned paths | Proven | `e/implementation.test.ts`, `e/parallel-packages.test.ts`, against real git |
-| 06 | MRs only for changed projects | Stand-in | `e/merge.test.ts`, `e/live-slice.test.ts` |
-| 07 | Version proposal, docs through an MR first | Stand-in | `e/release-service.test.ts`, `e/release-scope.test.ts` |
+| 06 | MRs only for changed projects | Real run | `e/merge.test.ts`, `e/live-slice.test.ts`. Real: a merge request in the changed project only; none in orchestration |
+| 07 | Version proposal, docs through an MR first | Real run | `e/release-service.test.ts`, `e/release-scope.test.ts`. Real: `1.0.0.0` proposed; the documents merge request was merged before any tag |
 | 08 | Stage guidelines loaded | Proven | `e/guidelines.test.ts`, `e/brownfield-flow.test.ts` |
 | 09 | Guideline hashes and overrides | Proven | `e/guidelines.test.ts`, `u/governance.spec.ts` |
 | 10 | Feature, Defect Fix, Brownfield from the UI | Stand-in | `u/flows.spec.ts` (simulated), `u/live.spec.ts` (scripted agents). Defect Fix and Brownfield have never run with real Claude |
@@ -60,12 +61,12 @@ All of these pass against the in-memory GitLab. None has run against a real one.
 | AC | Short form | Status | Evidence |
 |---|---|---|---|
 | 32 | All three changed → three tags | Stand-in | `e/release-service.test.ts`, `e/release-two-machines.test.ts` |
-| 33 | Only the changed subset is tagged | Stand-in | `e/release-scope.test.ts`, `e/release-two-machines.test.ts` |
+| 33 | Only the changed subset is tagged | Real run | `e/release-scope.test.ts`, `e/release-two-machines.test.ts`. Real: frontend and orchestration tagged and nothing else. The workspace has no backend, so "backend stays pinned" is still the stand-in |
 | 34 | No change → no release | Stand-in | `e/release-service.test.ts` |
 | 35 | Any required pipeline not green → no tags | Stand-in | `e/release-service.test.ts`, `e/release-evidence.test.ts` |
-| 36 | Last green pipeline → tags with no click | Stand-in | `e/release-service.test.ts`, `u/release.spec.ts` |
-| 37 | Docs MR merged before tagging | Stand-in | `e/release-service.test.ts` |
-| 38 | Drift or unapproved commit blocks | Stand-in | `e/release-service.test.ts` |
+| 36 | Last green pipeline → tags with no click | Real run | `e/release-service.test.ts`, `u/release.spec.ts`. Real: tags appeared after the last pipeline passed, with no click |
+| 37 | Docs MR merged before tagging | Real run | `e/release-service.test.ts`. Real: documents merge request !2 merged, after its pipeline, before tagging |
+| 38 | Drift or unapproved commit blocks | Real run | `e/release-service.test.ts`. Real: the preview refused four commits that no iteration produced until they were accepted by name |
 | 39 | Failure after first tag → `PARTIAL_TAG` | Stand-in | `e/release-service.test.ts`, `e/release-two-machines.test.ts` |
 | 40 | Conflicting tag blocks | Stand-in | `e/release-execute.test.ts` |
 | 41 | Partial publish reconciles | Stand-in | `e/release-execute.test.ts`, `e/release-service.test.ts` |
@@ -81,7 +82,7 @@ All of these pass against the in-memory GitLab. None has run against a real one.
 | 46 | Secrets kept out of prompts, logs, state, handoffs | Partly | Tokens, credentialed remotes and handoff files are covered. Nothing scans requirement text or agent output for a secret a person pasted in |
 | 47 | One writing computer per workspace | Partly | `e/portable.test.ts`, `e/handoff.test.ts` against a local git remote. Releases do not take the lease |
 | 48 | Spec Kit pinned, checklist, analyze, adapter checks | Stand-in | `e/live-runner.test.ts`, `e/speckit.test.ts`. Planning runs `checklist` and shows it at G4; seen working with real Claude ([runs](evidence/real-claude-post-m6.json)) |
-| 49 | DOCX notes and transition plan, with checksums | Stand-in | `e/release-docs.test.ts`, `e/release-service.test.ts`. The API inventory section says "Not provided" |
+| 49 | DOCX notes and transition plan, with checksums | Real run | `e/release-docs.test.ts`, `e/release-service.test.ts`. The API inventory section says "Not provided". Real: both documents uploaded; SHA-256 of the downloaded files matches the manifest. The content was not reviewed |
 | 50 | Feature release, then defect release, on another machine | Partly | Each part is tested: `u/release.spec.ts`, `e/release-two-machines.test.ts` (two journals, one PC), `u/recovery.spec.ts`. Not run as one flow on two physical machines |
 | 51 | Authorization is separate from tagging | Stand-in | `e/release-service.test.ts` |
 

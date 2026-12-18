@@ -648,3 +648,42 @@ A default never changes an immutable control from the implementation plan: Oracl
   - Let critical analysis findings through to G4 so Fix can be used: a plan known to be wrong would become approvable.
 - Impact: One optional field in the API, the UI and `dc unblock --note`. The specification document itself is not edited by the answer.
 - Revisit when: Answers need to outlive the phase they were given to.
+
+## AUTO-ADR-060: One pasted token serves as both the working and the release token
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-18 · Milestone: after M6
+- Question: The sandbox run needed two GitLab tokens (one opens merge requests, one tags and publishes). One token was pasted and not labelled.
+- Context: The owner said it is only a test token on an account they do not otherwise use, and that they will rotate it afterwards. The code stores two entries but does not check that they differ.
+- Decision: The one token is stored under both names, in the OS credential store only. For this run the release token is therefore not separate from the working token.
+- Alternatives considered:
+  - Ask for a second token: against the no-questions rule, and the owner had already said how the token would be handled.
+  - Store it only as the working token: the release could not have run, and a real release was the point of the run.
+- Impact: The separation between working and release credentials (AC-51) is **not** shown by the real run. The token is rotated by the owner afterwards.
+- Revisit when: Before any use beyond the sandbox. Use two tokens, ideally for two different accounts.
+
+## AUTO-ADR-061: Release tags are protected just before they are created
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-18 · Milestone: after M6
+- Question: Plan 7.3 asks for protected `v<version>` tags. The first real release left both tags unprotected. Where should the protection be applied?
+- Context: Tags do not exist at provisioning time, and provisioning leaves projects it did not create alone. A pattern such as `v*` covers every future tag. GitLab Free supports protected tags.
+- Decision: In each repository that is about to get its first tag, protect `v*` so that only Maintainers may create matching tags. A wider existing protection is replaced by the narrower one. If the protection cannot be made, no tag is created and the release says why.
+- Alternatives considered:
+  - Protect at provisioning: misses projects that were only bound, and changes the confirmed preview.
+  - Only report it in the UI: a control that is described but not enforced.
+- Impact: One extra call per repository on its first release. A release into a bound project narrows that project's `v*` protection if it was wider. Checked against the real API.
+- Revisit when: A project legitimately needs a different tag protection (for example a pattern other than `v*`).
+
+## AUTO-ADR-062: The convergence reviewer is told which files the iteration changed
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-18 · Milestone: after M6
+- Question: Against a real repository the reviewer blamed the iteration for files that were already there, and for the context files the engine adds. Three passes were wasted each time.
+- Context: The reviewer saw a whole checkout with no way to tell new from existing.
+- Decision: The prompt now lists the files changed against the base branch (name and status), says every other file was already in the repository, and says never to report `CLAUDE.md` or `AGENTS.md` added by the engine.
+- Alternatives considered:
+  - Show a diff instead: large for real changes, and the reviewer needs the whole files for context anyway.
+  - Filter findings after the fact: the reviewer's words are not reliably matched to files.
+- Impact: Fewer wasted passes. A genuine problem in an existing file is no longer something the reviewer is asked to raise.
+- Revisit when: A change legitimately has to touch a file that was already there and the reviewer should weigh it.

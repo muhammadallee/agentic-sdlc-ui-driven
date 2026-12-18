@@ -13,7 +13,7 @@ Ordered by how much damage and how likely.
 | # | Risk | How bad | How likely today | What limits it now | What would close it |
 |---|---|---|---|---|---|
 | R1 | **Code from a repository or an agent runs on your PC.** Verification runs the configured build and test commands, which execute that code as your user | High: your files, your sessions | Medium on a repository you do not fully control | Commands are chosen by a person, no shell, a filtered environment, a timeout. **A repository can be set to run its checks in a container** with no network and only the checkout mounted | Turn the container on for every repository you do not fully control. It is off until you do, and has been verified with podman on Linux, not yet with Docker Desktop on Windows |
-| R2 | **The GitLab integration has never met a real GitLab.** Protections, merge detection, tagging and publishing are proven only against an in-memory stand-in written by the same author as the code | High: a wrong tag or a missed protection | Medium: some API behaviour will differ | Separate release token, tags never moved or deleted, drift checks | One full feature and release on a sandbox group, then on self-hosted GitLab Free at your version |
+| R2 | **The GitLab integration has met a real GitLab only once.** On 18 December one feature and one release ran on a gitlab.com sandbox ([evidence](evidence/real-gitlab.md)). The API behaved like the stand-in; four engine bugs were found and fixed. Failure paths, a backend repository, a second release and a self-hosted GitLab have still not been tried | Medium: a wrong tag or a missed protection | Low to medium: the common path works, the rest is unproven | Separate release token (in the sandbox run both were the same token), tags protected and never moved or deleted, drift checks | The failure paths on the sandbox, then a run on self-hosted GitLab Free at your version |
 | R3 | **GitLab Free cannot enforce everything the plan wants.** No required MR approval rules, no push rules, no built-in dependency scanning | High: a person with Maintainer can merge around the process | Depends on who has Maintainer | Protected branches, pipeline gate before tags, unapproved commits block a release | Decide on compensating controls or a paid tier |
 | R4 | **An agent writes wrong or insecure code that passes its checks** | High | Medium: checks are only as good as their tests | Human G5 approval, path limits, merge by a person | Review the merge request as you would a new colleague's. Add SAST and dependency scanning to the required jobs |
 | R5 | **A handoff file is forged.** It carries approvals and is protected by a hash, not a signature | Medium | Low while you only import your own files | Owner-only import, scope checks, code is verified against git | Sign handoff files |
@@ -27,7 +27,7 @@ Ordered by how much damage and how likely.
 
 1. One person, on their own PC, holding both tokens.
 2. Only repositories whose build scripts that person would run by hand.
-3. A sandbox GitLab group until R2 is closed.
+3. A sandbox GitLab group until R2 is closed. One run is not closing it.
 4. A person reads every merge request before merging it.
 
 ## Decision
