@@ -183,7 +183,9 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
     const changed: string[] = [];
     for (const target of all) {
       const names = (await git(['diff', '--name-status', '--no-renames', `refs/heads/${target.base}...${target.head}`], { gitDir: target.gitDir })).trim();
-      for (const line of names.split('\n').filter(Boolean)) changed.push(`${target.role}: ${line}`);
+      // The engine adds these two itself (AC-04); they are not what the iteration was asked to do.
+      const engineAdded = /^A\t(CLAUDE|AGENTS)\.md$/i;
+      for (const line of names.split('\n').filter((l) => l && !engineAdded.test(l))) changed.push(`${target.role}: ${line}`);
     }
     await runSpecKitStep({
       step: 'converge', iterationId: ctx.doc.id, baseCommit: '0'.repeat(40), coordinator, root,
@@ -205,7 +207,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
             preamble(options.guidelinesDir, ctx),
             `The engine has already run this skill's prerequisite script. Its output is: ${JSON.stringify({ FEATURE_DIR: join(dir, featureDir), FEATURE_SPEC: at('spec.md'), IMPL_PLAN: at('plan.md'), TASKS: at('tasks.md'), AVAILABLE_DOCS: ['tasks.md'] })}.`,
             `Changed by this iteration (name and status against the base branch):\n${data('changed_files', changed.join('\n') || 'nothing')}`,
-            'Every other file under code/ was already in the repository and is not part of this change. Do not report one of them as unrequested, and do not ask for it to be removed or changed.',
+            'Every other file under code/ was already in the repository and is not part of this change. Do not report one of them as unrequested, and do not ask for it to be removed or changed. The engine adds `CLAUDE.md` and `AGENTS.md` itself, at the root of a repository that lacks them. They are not part of the requested change: never report them.',
             `The implemented code is under code/ (${all.map((t) => `code/${t.role}`).join(', ')}). Read it, change none of it. If work remains, append it to tasks.md as the skill describes. If nothing remains, change nothing.`,
             'The engine has already run the owner\'s build and test commands, and they passed. You have no shell and neither does the implementation agent. Running a command, or recording that one ran, is never missing work: do not append it or return it. Judge only what is in the files.',
             'Then return in `remaining` every piece of work the specification still needs from this code. Include work that an earlier convergence section already lists, unless the code now does it. Return an empty list only if nothing is missing.',

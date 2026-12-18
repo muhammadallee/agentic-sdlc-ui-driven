@@ -204,6 +204,17 @@ describe('Oracle (AC-57)', () => {
 });
 
 describe('convergence', () => {
+  it('does not count the context files the engine adds itself as part of what was asked for', async () => {
+    implemented('frontend', { 'src/app.js': 'export {}\n', 'CLAUDE.md': '# generated\n', 'AGENTS.md': '# generated\n', 'docs/CLAUDE.md': '# an agent wrote this\n' });
+    configure([node('process.exit(0)')]);
+    await run();
+    const prompt = requests[0]?.prompt ?? '';
+    const listed = /Changed by this iteration[^\n]*\n([\s\S]*?)\n\n/.exec(prompt)?.[1] ?? '';
+    expect(listed).toContain('frontend: A\tsrc/app.js');
+    expect(listed).toContain('frontend: A\tdocs/CLAUDE.md');
+    expect(listed).not.toMatch(/\tCLAUDE\.md|\tAGENTS\.md/);
+    expect(prompt).toMatch(/engine adds `CLAUDE\.md` and `AGENTS\.md` itself/);
+  });
   it('is told which files this iteration changed, so files that were already there are not blamed on it', async () => {
     implemented('frontend', { 'src/app.js': 'export {}\n', '.gitlab-ci.yml': 'test:\n  script: [true]\n' });
     configure([node('process.exit(0)')]);
