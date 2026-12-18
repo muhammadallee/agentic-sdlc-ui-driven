@@ -39,3 +39,18 @@ Also seen, and correct: the release preview listed four commits as "not part of 
 - No failure path: a red pipeline, a failure after the first tag, a conflicting tag and a lost reply were not forced on the real service.
 - A second release, to see that the next baseline is read from GitLab, was not run.
 - gitlab.com is not your self-hosted version, and shared runners may not exist there.
+
+## Fixing by hand in GitLab (added later the same day)
+
+Checked on the real sandbox with a throwaway branch (`feature-agentic/i-9001`) that the script made and removed afterwards:
+
+| Step | Result |
+|---|---|
+| Branch only in Mission Control's copy | Reported as `unpublished` |
+| Publish | The branch appeared on GitLab at the same commit. `main` was not touched |
+| A person commits in GitLab (made through the commits API, which is what the web editor does) | Reported as `remote_changed` with the new commit |
+| Bring in | The engine's branch moved forward to that commit, the author name came through |
+| Publish again after the remote moved on | Refused: "already has commits that Mission Control does not" |
+
+Not exercised for real: the browser editor itself (the link format `…/-/edit/<branch>/<file>` is GitLab's standard one, but nobody opened it), and an iteration that actually reached the manual-fix state against GitLab.
+

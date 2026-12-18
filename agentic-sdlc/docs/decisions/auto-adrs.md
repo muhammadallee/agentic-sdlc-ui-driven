@@ -687,3 +687,18 @@ A default never changes an immutable control from the implementation plan: Oracl
   - Filter findings after the fact: the reviewer's words are not reliably matched to files.
 - Impact: Fewer wasted passes. A genuine problem in an existing file is no longer something the reviewer is asked to raise.
 - Revisit when: A change legitimately has to touch a file that was already there and the reviewer should weigh it.
+
+## AUTO-ADR-063: A manual fix can be made in GitLab's editor, and Mission Control notices it
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-18 · Milestone: after M6
+- Question: A manual fix meant cloning a folder on the engine's PC, because the branch is not on GitLab until after G5. How should a person fix code from a browser?
+- Context: The owner asked for GitLab's editor to open on the failing file and for commits made there to be noticed by Mission Control.
+- Decision: A person presses **Publish the branch to GitLab**, which pushes the iteration branch (never the base branch, never forced). The panel then links to the editor for each changed file, the one named in the failure first. Every five seconds the panel compares GitLab's branch with the engine's copy. A new commit is shown, and **Bring in the commits and verify** fast-forwards the engine's branch and starts verification. Histories that have split are never merged: nothing changes and the person is told.
+- Alternatives considered:
+  - Publish automatically when the manual fix starts: sends code that failed its checks to a remote without anyone choosing it.
+  - Verify automatically on every new commit: the web editor makes one commit per save, so verification would start in the middle of an edit.
+  - Merge diverged histories: could hide a person's change under an agent's.
+- Impact: Works only when the remote is an http(s) address; a local-path remote keeps the old instructions. Publishing and bringing in are recorded with who did them and which commits arrived.
+- Revisit when: Verification should start by itself after a quiet period, or fixes need to be made on a branch other than the iteration's.
+
