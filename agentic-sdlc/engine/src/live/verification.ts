@@ -50,6 +50,12 @@ interface Target {
   base: string;
   checks: string[][];
   container: CheckContainer | undefined;
+  timeoutMs: number | undefined;
+}
+
+/** A build file without comments and without the lists that forbid databases: those name them to keep them out. */
+function declaredIn(content: string): string {
+  return content.replace(/<!--[\s\S]*?-->/g, '').replace(/<bannedDependencies>[\s\S]*?<\/bannedDependencies>/g, '');
 }
 
 async function staticFindings(target: Target): Promise<string[]> {
@@ -61,7 +67,7 @@ async function staticFindings(target: Target): Promise<string[]> {
     for (const [what, pattern] of SECRETS) {
       if (pattern.test(content)) findings.push(`${target.role}: ${path} contains what looks like ${what}. Remove it and read the value from configuration.`);
     }
-    if (BUILD_FILES.test(path) && OTHER_DATABASES.test(content)) findings.push(`${target.role}: ${path} declares a database other than Oracle. Oracle is the only permitted persistence, including in tests.`);
+    if (BUILD_FILES.test(path) && OTHER_DATABASES.test(declaredIn(content))) findings.push(`${target.role}: ${path} declares a database other than Oracle. Oracle is the only permitted persistence, including in tests.`);
   }
   findings.push(...await conformanceFindings({ role: target.role, repo: await repoAt(gitDir, target.head), changed }));
   return findings;
@@ -167,7 +173,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
       const repository = config.repositories[role];
       if (!repository || repository.checks.length === 0) throw new PhaseBlockedError(`This iteration changed the ${role}, but no checks are configured for the ${role}. Add the commands that build and test it to the workspace's live configuration, then unblock.`);
       const head = (await git(['rev-parse', `refs/heads/${iterationBranch(ctx.doc.id)}`], { gitDir })).trim();
-      found.push({ role, gitDir, head, base: repository.base, checks: repository.checks, container: repository.container });
+      found.push({ role, gitDir, head, base: repository.base, checks: repository.checks, container: repository.container, timeoutMs: repository.timeout_minutes === undefined ? undefined : Math.round(repository.timeout_minutes * 60_000) });
     }
     if (found.length === 0) throw new PhaseBlockedError('There is no implemented code to verify for this iteration.');
     return found;
@@ -267,7 +273,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
           for (const command of target.checks) {
             const container = target.container;
             const contained = container && { container, runtime: options.containerProgram?.(container.runtime) ?? [container.runtime] };
-            const failure = await runCheck(command, dir, options.checkTimeoutMs ?? 15 * 60_000, ctx.signal, contained);
+            const failure = await runCheck(command, dir, target.timeoutMs ?? options.checkTimeoutMs ?? 15 * 60_000, ctx.signal, contained);
             ctx.signal.throwIfAborted();
             const shown = command.join(' ');
             const where = container ? ` (in ${container.image}, ${container.network === 'none' ? 'no network' : 'with network'})` : '';

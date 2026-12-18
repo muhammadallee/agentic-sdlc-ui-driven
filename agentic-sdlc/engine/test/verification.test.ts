@@ -185,6 +185,38 @@ describe('static rules on what was added', () => {
     expect(output.verification?.passed).toBe(false);
     expect(output.verification?.findings).toContain('Oracle');
   });
+  // A real run found this: the pom that forbids other databases has to name them to do it.
+  const enforcer = [
+    '<project><build><plugins><plugin><artifactId>maven-enforcer-plugin</artifactId><executions><execution><configuration><rules>',
+    '<bannedDependencies><excludes><exclude>com.h2database:*</exclude><exclude>org.postgresql:*</exclude><exclude>org.xerial:sqlite-jdbc</exclude></excludes></bannedDependencies>',
+    '</rules></configuration></execution></executions></plugin></plugins></build></project>',
+  ].join('\n');
+  it('a pom that bans other databases is not itself a finding', async () => {
+    implemented('backend', { 'pom.xml': enforcer });
+    configure([node('process.exit(0)')], 'backend');
+    expect((await run()).verification?.findings ?? '').not.toContain('declares a database other than Oracle');
+  });
+  it('a commented-out dependency is not a finding', async () => {
+    implemented('backend', { 'pom.xml': '<project><!-- <artifactId>h2</artifactId> was removed --></project>' });
+    configure([node('process.exit(0)')], 'backend');
+    expect((await run()).verification?.findings ?? '').not.toContain('declares a database other than Oracle');
+  });
+  it('a real dependency is still found next to a ban list', async () => {
+    implemented('backend', { 'pom.xml': `${enforcer}\n<dependency><artifactId>h2</artifactId></dependency>` });
+    configure([node('process.exit(0)')], 'backend');
+    expect((await run()).verification?.findings).toContain('declares a database other than Oracle');
+  });
+});
+
+describe('how long a repository\'s checks may take', () => {
+  const slow = node('setTimeout(() => {}, 30000)');
+  it('uses the limit configured for that repository', async () => {
+    implemented('backend', { 'src/A.java': 'class A {}\n' });
+    config = { repositories: { backend: { remote: 'unused', base: 'main', checks: [slow], timeout_minutes: 0.01 } } };
+    const output = await run();
+    expect(output.verification?.passed).toBe(false);
+    expect(output.verification?.findings).toContain('did not finish within 1s');
+  });
 });
 
 describe('conformance rules (AC-58 to AC-64)', () => {

@@ -157,6 +157,11 @@ describe('the live service', () => {
   it('says what to add when no command is configured', async () => {
     expect(await service().oracleCheck('ws-1')).toEqual({ passed: false, detail: expect.stringContaining('oracle_check') });
   });
+  it.each([[30, false], [0.5, false], [500, true], [0, true], [-1, true]])('a check limit of %s minutes is refused: %s', async (minutes, refused) => {
+    configure({ repositories: { backend: { remote: 'git@gitlab.invalid:acme/api.git', checks: [['true']], timeout_minutes: minutes } } });
+    const outcome = await service().portable.claim('ws-1').then(() => '', (e: Error) => e.message);
+    expect(outcome.includes('not a valid live configuration')).toBe(refused);
+  });
   it('refuses an empty command in the configuration', async () => {
     configure({ repositories: {}, oracle_check: [] });
     await expect(Promise.resolve().then(() => service().oracleCheck('ws-1'))).rejects.toThrow(/not a valid live configuration/);

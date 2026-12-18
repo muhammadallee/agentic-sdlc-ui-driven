@@ -33,6 +33,8 @@ export interface RepositoryConfig {
   checks: string[][];
   /** Where a backend keeps its DDL and migrations, relative to the repository. */
   db_path?: string | undefined;
+  /** How long each check may run. Defaults to 15. A check that starts an Oracle container needs more. */
+  timeout_minutes?: number | undefined;
   /** Run the checks in a container instead of directly on this computer. */
   container?: CheckContainer | undefined;
 }

@@ -33,6 +33,7 @@ const Repository = z.strictObject({
   base: text.default('main'),
   checks: z.array(z.array(text).min(1)).default([]),
   db_path: text.optional(),
+  timeout_minutes: z.number().positive().max(120).optional(),
   container: CheckContainer.optional(),
 });
 const Config = z.strictObject({

@@ -770,3 +770,17 @@ A default never changes an immutable control from the implementation plan: Oracl
   - Run the check automatically before every backend verification: each run can take minutes (a container start), so it stays a deliberate action.
 - Impact: Without an `oracle_check` command the answer is still BLOCKED, with the reason "No Oracle check command is configured". Backend iterations need a READY workspace as before.
 - Revisit when: Checks need to run on a schedule, or readiness has to expire after some time.
+
+## AUTO-ADR-069: What the first real backend run taught the checks
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-18 · Milestone: after M6
+- Question: The first real backend iteration against Oracle Free failed in ways that were the checks' fault or the instructions' fault, not the agent's alone.
+- Context: Three things came out of run I-0008 (31 calls, Claude Sonnet, $5.06). (1) The check for "a database other than Oracle" read a pom that the rule itself had put there: the Maven enforcer rule that forbids H2, PostgreSQL and the rest names them. (2) The default limit of 15 minutes per check is shorter than an Oracle container start (about six minutes) plus a first Maven download, and the agent's tests started more than one container. (3) The agent's tests started one container per test class, and Spring reused a context bound to a container that was already stopped (ORA-12541).
+- Decision: The database finding ignores XML comments and `bannedDependencies` blocks, and still finds a real dependency next to them. Each repository in the live configuration may set `timeout_minutes` (up to 120, default 15) for its checks. The implementation guideline now says that database tests share one Oracle container for the whole run and why.
+- Alternatives considered:
+  - Drop the database finding for poms: it is the only thing that stops an H2 dependency in a backend.
+  - One global longer limit: frontend checks that hang would then hold a lease for an hour.
+  - Reuse the Oracle container across runs: the plan wants isolated, synthetic test data per run.
+- Impact: Backend workspaces with Oracle tests should set `timeout_minutes` to about 30.
+- Revisit when: The check for other databases needs to understand Gradle ban rules, or Oracle starts faster.
