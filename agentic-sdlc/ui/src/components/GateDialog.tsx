@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { GateDecision, Iteration, Policy, Role } from '../types.ts';
+import { GateDocuments } from './GateDocuments.tsx';
 import { Modal } from './Modal.tsx';
 import { button, field, phaseLabels, sunken } from './ui.ts';
 
@@ -66,14 +67,15 @@ export function GateDialog({ iteration, policy, role, onDecide, onClose }: Props
     <Modal eyebrow={`${seen.gate.id} · ${iteration.id}`} title={`${rules.title} gate`} onClose={onClose} footer={footer}>
       {mode === 'review' && (
         <>
-          <div className={`${sunken} flex flex-col gap-xs`}>
-            <span className="font-label text-label text-foreground-muted">You are approving these files{iteration.mode === 'live' ? '' : ' (simulated)'}</span>
-            <ul className="flex flex-col gap-xs">
+          <GateDocuments iteration={iteration} paths={Object.keys(seen.gate.artifact_hashes)} />
+          <details className={`${sunken} flex flex-col gap-xs`}>
+            <summary className="font-label text-label text-foreground-muted cursor-pointer">You are approving these files{iteration.mode === 'live' ? '' : ' (simulated)'}: fingerprints</summary>
+            <ul className="flex flex-col gap-xs mt-xs">
               {Object.entries(seen.gate.artifact_hashes).map(([path, hash]) => (
                 <li key={path} className="font-mono text-mono text-foreground break-all">{path} <span className="text-foreground-muted">{hash.slice(0, 12)}</span></li>
               ))}
             </ul>
-          </div>
+          </details>
           {assessment && (
             <fieldset className={`${sunken} flex flex-col gap-md`} disabled={!canDecide}>
               <legend className="font-label text-label text-foreground">Which stages does this fix need?</legend>
