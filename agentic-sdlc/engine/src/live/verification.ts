@@ -18,6 +18,7 @@ import { runSpecKitStep } from '../speckit/adapter.ts';
 import { data, preamble } from './prompt.ts';
 import { git, iterationBranch, repositoryPath, type CheckContainer, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
 import { hideAgentFiles } from './agent-files.ts';
+import { conformanceFindings, type Repo } from './conformance.ts';
 import { agentFor, type Agent } from './runner.ts';
 
 export interface VerificationOptions {
@@ -80,8 +81,25 @@ async function staticFindings(target: Target): Promise<string[]> {
     }
     if (BUILD_FILES.test(path) && OTHER_DATABASES.test(content)) findings.push(`${target.role}: ${path} declares a database other than Oracle. Oracle is the only permitted persistence, including in tests.`);
   }
+  findings.push(...await conformanceFindings({ role: target.role, repo: await repoAt(gitDir, target.head), changed }));
   return findings;
 }
+
+/** The repository at one commit, for rules that need to see more than what changed. */
+async function repoAt(gitDir: string, head: string): Promise<Repo> {
+  const list = (await git(['ls-tree', '-r', '--name-only', '-z', head], { gitDir })).split('\0').filter(Boolean);
+  const present = new Set(list);
+  return {
+    list,
+    read: async (path) => {
+      if (!present.has(path)) return null;
+      const size = Number((await git(['cat-file', '-s', `${head}:${path}`], { gitDir })).trim());
+      if (!(size <= MAX_READ)) return null;
+      return git(['cat-file', 'blob', `${head}:${path}`], { gitDir });
+    },
+  };
+}
+const MAX_READ = 400_000;
 
 interface Invocation {
   program: string;

@@ -187,6 +187,39 @@ describe('static rules on what was added', () => {
   });
 });
 
+describe('conformance rules (AC-58 to AC-64)', () => {
+  const controller = '@RestController\n@RequestMapping("/api/v1/items")\nclass ItemController {\n  @GetMapping String all() { return ""; }\n}\n';
+  it('a backend route missing from the API inventory fails verification, naming the route', async () => {
+    implemented('backend', { 'src/main/java/app/ItemController.java': controller });
+    configure([node('process.exit(0)')], 'backend');
+    const output = await run();
+    expect(output.verification?.passed).toBe(false);
+    expect(output.verification?.findings).toContain('api-inventory.csv');
+  });
+  it('a stale inventory fails even when the checks pass', async () => {
+    implemented('backend', {
+      'src/main/java/app/ItemController.java': controller,
+      'src/main/java/app/Security.java': 'class Security { void c(HttpSecurity h) { h.httpBasic(w -> {}); } }',
+      'artifacts/product/api/api-inventory.csv': 's.no,api,security\n1,GET /api/v1/gone,Basic Auth\n',
+      'artifacts/product/api/openapi.yaml': 'openapi: 3.0.3\npaths:\n  /api/v1/items:\n    get: { x-audience: internal }\n',
+    });
+    configure([node('process.exit(0)')], 'backend');
+    expect((await run()).verification?.findings).toContain('inventory is stale');
+  });
+  it('a frontend that calls the network from a component fails verification', async () => {
+    implemented('frontend', { 'package.json': '{}', 'src/List.tsx': 'export const load = () => fetch("/api/items");\n' });
+    configure([node('process.exit(0)')]);
+    const output = await run();
+    expect(output.verification?.passed).toBe(false);
+    expect(output.verification?.findings).toContain('gateway client');
+  });
+  it('a change with nothing to check against these rules is not affected', async () => {
+    implemented('frontend', { 'docs/notes.md': 'hello\n' });
+    configure([node('process.exit(0)')]);
+    expect((await run()).verification?.passed).toBe(true);
+  });
+});
+
 describe('Oracle (AC-57)', () => {
   it('backend work cannot be verified without a ready Oracle environment', async () => {
     implemented('backend', { 'src/App.java': 'class App {}\n' });
