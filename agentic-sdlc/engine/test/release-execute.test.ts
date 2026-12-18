@@ -50,6 +50,29 @@ describe('tagging', () => {
   });
 });
 
+describe('protected tags (plan 7.3 step 6)', () => {
+  it('the v* tags are protected for Maintainers before the first tag is created in each repository', async () => {
+    await tagRelease(client, intent);
+    for (const project of [web, api, ops]) {
+      expect(gl.tagProtections.get(`${project}/v*`)).toBe(40);
+      const mine = gl.mutations.filter((m) => m.includes(`/projects/${project}/`));
+      expect(mine.findIndex((m) => m.includes('/protected_tags'))).toBeGreaterThanOrEqual(0);
+      expect(mine.findIndex((m) => m.includes('/protected_tags'))).toBeLessThan(mine.findIndex((m) => m.includes('/repository/tags')));
+    }
+  });
+  it('a pattern protected for a wider group is narrowed to Maintainers, not left as it was', async () => {
+    gl.tagProtections.set(`${web}/v*`, 30);
+    await tagRelease(client, intent);
+    expect(gl.tagProtections.get(`${web}/v*`)).toBe(40);
+  });
+  it('a repository that cannot be protected gets no tag, and the release says why', async () => {
+    gl.failOn('POST', new RegExp(`/projects/${api}/protected_tags`));
+    const result = await tagRelease(client, intent);
+    expect(result).toMatchObject({ status: expect.stringMatching(/failed|partial/) });
+    expect(gl.tags.has(`${api}/v1.0.0.0`)).toBe(false);
+  });
+});
+
 describe('a tag that is already there (AC-40)', () => {
   it('at another commit blocks before any tag is created anywhere', async () => {
     gl.tags.set(`${ops}/v1.0.0.0`, { sha: sha('f'), message: 'Agentic-SDLC release R-0001, version 1.0.0.0' });
@@ -85,7 +108,8 @@ describe('failing partway (AC-39)', () => {
     await tagRelease(client, intent);
     gl.mutations.length = 0;
     expect(await tagRelease(client, intent)).toEqual({ status: 'tagged' });
-    expect(gl.mutations).toEqual([`POST /api/v4/projects/${api}/repository/tags`, `POST /api/v4/projects/${ops}/repository/tags`]);
+    // api was already protected by the first attempt, so only ops needs it. The web tag is never touched.
+    expect(gl.mutations).toEqual([`POST /api/v4/projects/${api}/repository/tags`, `POST /api/v4/projects/${ops}/protected_tags`, `POST /api/v4/projects/${ops}/repository/tags`]);
   });
   it('a tag that was created although the reply was lost counts as created', async () => {
     gl.dropReplyTo('POST', new RegExp(`/projects/${api}/repository/tags`));

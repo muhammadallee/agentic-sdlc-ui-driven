@@ -42,6 +42,19 @@ describe('pipelines and jobs', () => {
   });
 });
 
+describe('tag protection', () => {
+  it('a pattern nobody protected is null, and a protected one reports who may create tags that match it', async () => {
+    expect(await client.tagProtection(id, 'v*')).toBeNull();
+    await client.protectTags(id, 'v*', 40);
+    expect(await client.tagProtection(id, 'v*')).toEqual({ create: [40] });
+  });
+  it('removing it makes the pattern unprotected again', async () => {
+    await client.protectTags(id, 'v*', 40);
+    await client.unprotectTags(id, 'v*');
+    expect(await client.tagProtection(id, 'v*')).toBeNull();
+  });
+});
+
 describe('tags', () => {
   it('a tag that does not exist is null', async () => {
     expect(await client.tag(id, 'v1.0.0.0')).toBeNull();

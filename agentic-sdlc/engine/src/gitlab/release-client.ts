@@ -11,6 +11,7 @@ const Commits = z.array(z.object({ id: sha }));
 const Comparison = z.object({ commits: Commits, diffs: z.array(z.unknown()), compare_timeout: z.boolean().default(false) });
 const Pipelines = z.array(z.object({ id: z.int(), sha, ref: z.string(), source: z.string(), status: z.string() }));
 const Jobs = z.array(z.object({ id: z.int(), name: z.string(), status: z.string(), allow_failure: z.boolean() }));
+const TagProtection = z.object({ create_access_levels: z.array(z.object({ access_level: z.int().nullable() })) });
 const Tag = z.object({ message: z.string().nullish(), commit: z.object({ id: sha }) });
 const Release = z.object({ description: z.string().nullish(), assets: z.object({ links: z.array(z.object({ name: z.string(), url: z.string() })) }) });
 const Releases = z.array(z.object({ tag_name: z.string() }));
@@ -30,6 +31,10 @@ export interface ReleaseClient {
   mergedCommits(projectId: number, source: string, target: string): Promise<string[] | null>;
   tag(projectId: number, name: string): Promise<{ sha: string; message: string } | null>;
   createTag(projectId: number, name: string, commit: string, message: string): Promise<void>;
+  /** Who may create tags that match `pattern`, or null if the pattern is not protected. */
+  tagProtection(projectId: number, pattern: string): Promise<{ create: number[] } | null>;
+  protectTags(projectId: number, pattern: string, createLevel: number): Promise<void>;
+  unprotectTags(projectId: number, pattern: string): Promise<void>;
   release(projectId: number, tag: string): Promise<{ description: string; links: ReleaseLink[] } | null>;
   /** The tag names of every GitLab release in the project. */
   releaseTags(projectId: number): Promise<string[]>;
@@ -116,6 +121,16 @@ export function createReleaseClient(options: { baseUrl: string; token: string; t
     },
     async createTag(projectId, name, commit, message) {
       await request('POST', `/projects/${projectId}/repository/tags`, { json: { tag_name: name, ref: commit, message } });
+    },
+    async tagProtection(projectId, pattern) {
+      const found = await get(TagProtection, `/projects/${projectId}/protected_tags/${enc(pattern)}`);
+      return found ? { create: found.create_access_levels.map((l) => l.access_level ?? 0) } : null;
+    },
+    async protectTags(projectId, pattern, createLevel) {
+      await request('POST', `/projects/${projectId}/protected_tags`, { json: { name: pattern, create_access_level: createLevel } });
+    },
+    async unprotectTags(projectId, pattern) {
+      await request('DELETE', `/projects/${projectId}/protected_tags/${enc(pattern)}`);
     },
     async release(projectId, tag) {
       const found = await get(Release, `/projects/${projectId}/releases/${enc(tag)}`);

@@ -26,6 +26,9 @@ export type TagResult =
 export const PACKAGE = 'agentic-release';
 export const MANIFEST_FILE = 'release-manifest.json';
 const tagName = (intent: ReleaseIntent) => `v${intent.version}`;
+/** Every release tag matches this, so one protection covers all of them. Only Maintainers may create a tag that matches. */
+const TAG_PATTERN = 'v*';
+const MAINTAINER = 40;
 /** Written into the tag. It is how a later run knows the tag is this release's own. */
 const tagMessage = (intent: ReleaseIntent) => `Agentic-SDLC release ${intent.release_id}, version ${intent.version}`;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -39,6 +42,14 @@ async function inspectTag(client: ReleaseClient, intent: ReleaseIntent, componen
   if (found.sha !== component.sha) return { conflict: `${component.role}: tag ${tagName(intent)} already exists at ${found.sha.slice(0, 12)}, but this release verified ${component.sha.slice(0, 12)}. A person has to look at it; it will not be moved.` };
   if (found.message.trim() !== tagMessage(intent)) return { conflict: `${component.role}: tag ${tagName(intent)} already exists and was not created by this release. A person has to look at it.` };
   return 'ours';
+}
+
+/** Makes the release tags protected before the first one is created. Idempotent; a wider group is narrowed. */
+async function protectReleaseTags(client: ReleaseClient, projectId: number): Promise<void> {
+  const current = await client.tagProtection(projectId, TAG_PATTERN);
+  if (current && current.create.length === 1 && current.create[0] === MAINTAINER) return;
+  if (current) await client.unprotectTags(projectId, TAG_PATTERN);
+  await client.protectTags(projectId, TAG_PATTERN, MAINTAINER);
 }
 
 export async function tagRelease(client: ReleaseClient, intent: ReleaseIntent): Promise<TagResult> {
@@ -59,6 +70,7 @@ export async function tagRelease(client: ReleaseClient, intent: ReleaseIntent): 
   for (const [index, component] of missing.entries()) {
     let failure: string | null = null;
     try {
+      await protectReleaseTags(client, component.project_id);
       await client.createTag(component.project_id, tagName(intent), component.sha, tagMessage(intent));
     } catch (error) {
       failure = messageOf(error);

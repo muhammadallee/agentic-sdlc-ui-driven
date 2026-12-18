@@ -32,6 +32,8 @@ export interface FakeGitLab {
   jobs: { id: number; pipeline_id: number; name: string; status: string; allow_failure: boolean }[];
   /** Keyed by "<project id>/<tag name>". */
   tags: Map<string, FakeTag>;
+  /** The access level allowed to create tags that match a pattern. Keyed by "<project id>/<pattern>". */
+  tagProtections: Map<string, number>;
   /** Keyed by "<project id>/<tag name>". */
   releases: Map<string, { name: string; description: string; links: { name: string; url: string }[] }>;
   /** Keyed by "<project id>/<package>/<version>/<file>". */
@@ -82,6 +84,7 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
     pipelines: [],
     jobs: [],
     tags: new Map(),
+    tagProtections: new Map(),
     releases: new Map(),
     packages: new Map(),
     files: new Map(),
@@ -227,6 +230,19 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
           fake.tags.set(key, { sha: String(body.ref), message: String(body.message ?? '') });
           return [201, {}];
         }
+      }
+      if (a === 'protected_tags') {
+        if (method === 'GET' && b) {
+          const level = fake.tagProtections.get(`${project.id}/${b}`);
+          return level === undefined ? [404, {}] : [200, { name: b, create_access_levels: [{ access_level: level }] }];
+        }
+        if (method === 'POST') {
+          const key = `${project.id}/${String(body.name)}`;
+          if (fake.tagProtections.has(key)) return [409, {}];
+          fake.tagProtections.set(key, Number(body.create_access_level));
+          return [201, {}];
+        }
+        if (method === 'DELETE' && b) return fake.tagProtections.delete(`${project.id}/${b}`) ? [204, null] : [404, {}];
       }
       if (a === 'releases') {
         if (method === 'GET' && !b) {
