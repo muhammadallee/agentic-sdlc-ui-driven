@@ -210,7 +210,11 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
     } catch {
       // Not JSON: handled like a missing file.
     }
-    const usable = manifest?.version === latest && ROLES.every((role) => connection.projects[role] === undefined || manifest.components[role]?.project_id === connection.projects[role]);
+    const usable = manifest?.version === latest && ROLES.every((role) => {
+      const described = manifest.components[role];
+      // A repository the last release did not know yet (added to the workspace since) starts from its master branch. One it did know has to be the same project.
+      return described === undefined ? role !== 'orchestration' : connection.projects[role] === undefined || connection.projects[role] === described.project_id;
+    });
     if (!manifest || !usable) return { versions, baselines, elsewhere: true, problem: `${latest} was published from another computer, but its ${MANIFEST_FILE} is missing from GitLab or does not describe this workspace's repositories. Without it there is no safe starting point for the next release.` };
     for (const role of ROLES) {
       const sha = manifest.components[role]?.candidate_sha;

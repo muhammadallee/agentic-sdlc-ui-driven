@@ -827,3 +827,27 @@ A default never changes an immutable control from the implementation plan: Oracl
   - Free-text model names: a typo would fail only when the first agent runs; a list prevents it.
 - Impact: A per-iteration model or spending change changes cost, not safety: the iteration budget still stops the run. A shorter CI wait makes the merge phase ask a person sooner. Nothing already running changes.
 - Revisit when: A new Claude model should appear in the list without a code change (today the list is fixed apart from the starting model).
+
+## AUTO-ADR-073: The convergence check is told which dependencies the engine itself requires
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-19 · Milestone: after M6
+- Question: A real backend iteration (I-0009) used its three passes on one low finding: the convergence check called `spring-boot-starter-actuator` and `micrometer-tracing` unrequested. The engine's own conformance rules fail a backend without both. Which one is right?
+- Context: The plan makes health checks and tracing mandatory for every generated backend (section 5). The convergence skill only reads the specification and the plan, which do not name them. A person who followed the finding by removing the two dependencies made the engine fail the backend for lacking them.
+- Decision: The convergence prompt now says the guidelines and the engine's checks require these two dependencies of every backend, so they are never reported as unrequested and nobody is asked to remove or justify them. The conformance rule stays as it is (it is the mandatory control).
+- Alternatives considered:
+  - Drop the check from conformance: it is a mandatory control of the plan, and a generated backend without health checks is worse than one pass of noise.
+  - Add the dependencies to every specification: shifts the engine's own rule onto every requester.
+- Impact: One fewer false finding for every backend. The memo that stops the check running again on unchanged code is not keyed by the prompt, so an iteration that was already stopped by this finding needs a changed commit before the check runs again.
+- Revisit when: Other mandatory dependencies appear (for example the scanner plugins) and the list in the prompt should come from the conformance rules themselves.
+
+## AUTO-ADR-074: A repository added to a workspace can join an existing release lineage
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-19 · Milestone: after M6
+- Question: A workspace that gains a backend repository after releases of the frontend were published was told the last release "was published from another computer" and could not release at all.
+- Context: The previous manifest lists the repositories of that release. The old rule required it to describe every repository the workspace has now.
+- Decision: The manifest still has to describe the orchestration project, and every repository it does list has to be the same GitLab project as the workspace's. A repository it does not list starts from its master branch, like the first release of a new workspace, so every commit in it must be one of the iterations being released or be accepted by name. A repository the workspace no longer has is still tolerated.
+- Alternatives considered: Refusing until a person edits the manifest by hand: nothing in the product writes manifests by hand. Guessing the baseline from the newest tag: the backend has none.
+- Impact: Releasing after adding a repository works and shows its whole history for acceptance, which is long for a repository that existed for a while.
+- Revisit when: A person wants to say "this repository started at this commit" instead of accepting each commit.

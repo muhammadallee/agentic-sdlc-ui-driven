@@ -30,7 +30,7 @@ let ops: number;
 let machines: Machine[];
 let pipelineId: number;
 
-function machine(): Machine {
+function machine(withBackend = true): Machine {
   const dir = mkdtempSync(join(tmpdir(), 'agentic-machine-'));
   const db = openJournal(dir);
   const iterations: IterationDoc[] = [];
@@ -39,7 +39,7 @@ function machine(): Machine {
     iterations: () => iterations,
     profileFor: () => ({ jobs: { frontend: ['test'], backend: ['test'], orchestration: ['integration', 'security'] } }),
     connect: () => Promise.resolve({
-      projects: { frontend: web, backend: api, orchestration: ops },
+      projects: { frontend: web, ...(withBackend ? { backend: api } : {}), orchestration: ops },
       release: createReleaseClient({ baseUrl: gl.url, token: gl.token }),
       gitlab: createGitLabClient({ baseUrl: gl.url, token: gl.token }),
     }),
@@ -143,6 +143,41 @@ describe('a release from a second computer', () => {
     completed(b, 'I-0002', 'Deleting twice shows an error', 'defect_fix');
     const preview = await b.releases.preview(ws);
     await expect(b.releases.authorize(approver, ws, { version: '1.0.0.0', confirm: preview.hash, accept_commits: [] })).rejects.toThrow(/already been used/);
+  });
+
+  it('a repository added to the workspace after the last release starts from its master branch, and its earlier commits need accepting', async () => {
+    const a = machine(false);
+    merge(web, 'I-0001', sha('a'), sha('b'), 'web-v1');
+    completed(a, 'I-0001', 'Saved links', 'feature');
+    await untilPipelines(a, sha('7'));
+    for (const project of [web, ops]) pipeline(project);
+    expect((await settle(a)).state).toBe('PUBLISHED');
+
+    const b = machine();
+    merge(api, 'I-0002', sha('e'), sha('f'), 'api-v2');
+    completed(b, 'I-0002', 'A backend arrives', 'feature');
+    expect(await b.releases.preview(ws)).toMatchObject({
+      version: '1.0.0.1',
+      components: [
+        { role: 'frontend', baseline: sha('b'), candidate: sha('b'), changed: false },
+        { role: 'backend', baseline: sha('2'), candidate: sha('f'), changed: true },
+        { role: 'orchestration', baseline: sha('7'), candidate: sha('7'), changed: false },
+      ],
+      problems: [],
+    });
+  });
+
+  it('still refuses when the other computer\'s manifest names a repository this workspace has bound differently', async () => {
+    await firstRelease();
+    const b = machine();
+    b.releases = releaseService({
+      db: b.db, iterations: () => b.iterations, profileFor: () => ({ jobs: {} }), emit: () => undefined,
+      connect: () => Promise.resolve({
+        projects: { frontend: web + 1000, backend: api, orchestration: ops },
+        release: createReleaseClient({ baseUrl: gl.url, token: gl.token }), gitlab: createGitLabClient({ baseUrl: gl.url, token: gl.token }),
+      }),
+    });
+    expect((await b.releases.preview(ws)).problems).toEqual([expect.stringContaining('was published from another computer')]);
   });
 
   it('refuses to guess when the other computer\'s release has no readable manifest', async () => {

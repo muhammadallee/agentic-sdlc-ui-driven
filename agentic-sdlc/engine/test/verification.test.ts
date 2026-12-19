@@ -280,6 +280,12 @@ describe('convergence', () => {
     expect(listed).not.toMatch(/\tCLAUDE\.md|\tAGENTS\.md/);
     expect(prompt).toMatch(/engine adds `CLAUDE\.md` and `AGENTS\.md` itself/);
   });
+  it('is told that what the engine itself requires of a backend is not unrequested work, because the engine fails a backend without it', async () => {
+    implemented('frontend', { 'src/app.js': 'export {}\n' });
+    configure([node('process.exit(0)')]);
+    await run();
+    expect(requests[0]?.prompt ?? '').toMatch(/require some dependencies of every backend.*spring-boot-starter-actuator.*micrometer-tracing.*never report them/s);
+  });
   it('is told which files this iteration changed, so files that were already there are not blamed on it', async () => {
     implemented('frontend', { 'src/app.js': 'export {}\n', '.gitlab-ci.yml': 'test:\n  script: [true]\n' });
     configure([node('process.exit(0)')]);

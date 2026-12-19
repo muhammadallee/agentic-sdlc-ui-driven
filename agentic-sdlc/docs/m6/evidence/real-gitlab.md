@@ -137,3 +137,28 @@ Run on 2026-12-18 on this PC. Oracle Database Free ran as a container (image pin
 - Readiness could never become READY. It now does after a passing configured check (see AUTO-ADR-068).
 
 **What this does and does not show.** It shows that a real backend written by an agent is built and tested against real Oracle by the engine, that the engine's own rules read that code, and that the failures are specific enough to act on. It does not show an agent finishing a backend iteration: that did not happen, and the corrections above were not re-run on a fresh iteration. Not exercised: the three-tag release (no backend iteration was merged), full-stack end-to-end, accessibility and responsive tests with a real backend (AC-65).
+
+
+## The backend iteration completes, and a three-repository release (19 December 2026)
+
+Same PC, same temporary WSL distro (rebuilt, Oracle Free again pinned by digest). The sandbox backend `sandbox-api` got a small CI job through a merge request so that merged commits have a pipeline.
+
+**I-0009 ("Bookmarks REST API", brownfield, real Claude Sonnet).** It started with its own limits chosen in the new-iteration step: spending 9 dollars, one agent run at most 1.50 dollars and 10 minutes, wait for CI 5 minutes. The iteration recorded them. Total: 33 Claude calls, 6.53 dollars.
+
+| What happened | Result |
+|---|---|
+| Specification to G4 | Completed, no human input beyond the script approving every gate |
+| Implementation, three passes | The owner's check (Maven build with the Oracle integration tests in the distro) passed |
+| Verification | Stopped each time on one low convergence finding: `spring-boot-starter-actuator` and `micrometer-tracing` "unrequested". The engine's own conformance rule requires both (AUTO-ADR-073) |
+| MANUAL_FIX_REQUIRED | Reached for real against GitLab. The person (script) published the branch, followed the finding by removing both dependencies in GitLab's editor, and the engine brought the commit in. The engine then failed the backend for the missing dependencies, which is how the contradiction showed |
+| Second manual fix | The person put the dependencies back (one commit in GitLab, brought in, fix captured). Verification, G5, merge request !3 merged, pipeline succeeded, **COMPLETED** |
+
+**Release 1.0.0.2 (R-0006), frontend, backend and orchestration.** The workspace gained the backend after 1.0.0.0 and 1.0.0.1 had been published for the other repositories, and the engine first refused to release ("published from another computer"). It now lets the new repository start from its master branch (AUTO-ADR-074). Then, with the backend project made read-only (archived) on purpose:
+
+| Step | Result |
+|---|---|
+| Documents merge request, pipelines | Merged, `test`, `structure` and `test` jobs passed |
+| Tagging | `v1.0.0.2` created in the frontend; GitLab answered 403 for the backend, which stopped as **PARTIAL_TAG** with "created for frontend, not yet for backend, orchestration" |
+| Recovery | The project was un-archived and the release resumed: tags created in the backend and orchestration, assets published, **PUBLISHED**. Three tags on gitlab.com |
+
+**Not shown.** The partial tag came from a refused request, not from a lost reply (the read-back after a failed call is the same code, the lost reply itself is still only tested in memory). The frontend repository had no commit in I-0009, so a manual fix across both repositories is still not shown. The person in every step was a script.
