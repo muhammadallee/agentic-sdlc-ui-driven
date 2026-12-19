@@ -1,51 +1,68 @@
-/** The limits and the review rule, as one set of fields. Used for the global defaults and again when an iteration starts. */
+/** The limits, the agent and the review rule, as one set of fields. Used for the global defaults and again when an iteration starts. */
 import type { Preferences, SettingBounds } from '../types.ts';
 import { field } from './ui.ts';
+
+type NumberKey = 'iteration_budget_usd' | 'max_implementation_passes' | 'max_job_attempts' | 'agent_call_budget_usd' | 'agent_call_timeout_minutes' | 'pipeline_wait_minutes';
+const NUMBER_KEYS: NumberKey[] = ['iteration_budget_usd', 'max_implementation_passes', 'max_job_attempts', 'agent_call_budget_usd', 'agent_call_timeout_minutes', 'pipeline_wait_minutes'];
+const WHOLE: ReadonlySet<NumberKey> = new Set(['max_implementation_passes', 'max_job_attempts', 'agent_call_timeout_minutes', 'pipeline_wait_minutes']);
 
 /** What is typed, before it is known to be a number. */
 export interface Draft {
   require_documents_viewed: boolean;
+  agent_model: string;
   iteration_budget_usd: string;
   max_implementation_passes: string;
   max_job_attempts: string;
+  agent_call_budget_usd: string;
+  agent_call_timeout_minutes: string;
+  pipeline_wait_minutes: string;
 }
 
 export const toDraft = (p: Preferences): Draft => ({
   require_documents_viewed: p.require_documents_viewed,
+  agent_model: p.agent_model,
   iteration_budget_usd: String(p.iteration_budget_usd),
   max_implementation_passes: String(p.max_implementation_passes),
   max_job_attempts: String(p.max_job_attempts),
+  agent_call_budget_usd: String(p.agent_call_budget_usd),
+  agent_call_timeout_minutes: String(p.agent_call_timeout_minutes),
+  pipeline_wait_minutes: String(p.pipeline_wait_minutes),
 });
 
-const names = { iteration_budget_usd: 'Spending per iteration', max_implementation_passes: 'Unattended implementation passes', max_job_attempts: 'Attempts at a phase that fails' } as const;
+const names: Record<NumberKey, string> = {
+  iteration_budget_usd: 'Spending per iteration',
+  max_implementation_passes: 'Unattended implementation passes',
+  max_job_attempts: 'Attempts at a phase that fails',
+  agent_call_budget_usd: 'What one agent run may spend',
+  agent_call_timeout_minutes: 'How long one agent run may take',
+  pipeline_wait_minutes: 'How long to wait for CI after a merge',
+};
 
 /** The values the draft holds, or what is wrong with it. */
 export function parseDraft(draft: Draft, bounds: SettingBounds): { ok: true; values: Preferences } | { ok: false; error: string } {
-  const budget = Number(draft.iteration_budget_usd);
-  const b = bounds.iteration_budget_usd;
-  if (draft.iteration_budget_usd.trim() === '' || !Number.isFinite(budget) || budget < b.min || budget > b.max) return { ok: false, error: `${names.iteration_budget_usd} must be an amount between ${b.min} and ${b.max} dollars.` };
-  const counts = (['max_implementation_passes', 'max_job_attempts'] as const).map((key) => {
+  const numbers: Partial<Record<NumberKey, number>> = {};
+  for (const key of NUMBER_KEYS) {
     const n = Number(draft[key]);
     const { min, max } = bounds[key];
-    return draft[key].trim() !== '' && Number.isInteger(n) && n >= min && n <= max ? n : `${names[key]} must be a whole number between ${min} and ${max}.`;
-  });
-  const bad = counts.find((c) => typeof c === 'string');
-  if (typeof bad === 'string') return { ok: false, error: bad };
-  return { ok: true, values: { require_documents_viewed: draft.require_documents_viewed, iteration_budget_usd: budget, max_implementation_passes: counts[0] as number, max_job_attempts: counts[1] as number } };
+    const valid = draft[key].trim() !== '' && Number.isFinite(n) && n >= min && n <= max && (!WHOLE.has(key) || Number.isInteger(n));
+    if (!valid) return { ok: false, error: `${names[key]} must be ${WHOLE.has(key) ? 'a whole number' : 'an amount'} between ${min} and ${max}.` };
+    numbers[key] = n;
+  }
+  if (!bounds.agent_models.includes(draft.agent_model)) return { ok: false, error: `The model must be one of ${bounds.agent_models.join(', ')}.` };
+  return { ok: true, values: { require_documents_viewed: draft.require_documents_viewed, agent_model: draft.agent_model, ...(numbers as Record<NumberKey, number>) } };
 }
 
 /** Only the values that differ from a base. */
 export function differences(values: Preferences, base: Preferences): Partial<Preferences> {
-  const out: Partial<Preferences> = {};
-  if (values.require_documents_viewed !== base.require_documents_viewed) out.require_documents_viewed = values.require_documents_viewed;
-  if (values.iteration_budget_usd !== base.iteration_budget_usd) out.iteration_budget_usd = values.iteration_budget_usd;
-  if (values.max_implementation_passes !== base.max_implementation_passes) out.max_implementation_passes = values.max_implementation_passes;
-  if (values.max_job_attempts !== base.max_job_attempts) out.max_job_attempts = values.max_job_attempts;
-  return out;
+  const out: Record<string, unknown> = {};
+  for (const key of [...NUMBER_KEYS, 'require_documents_viewed', 'agent_model'] as const) {
+    if (values[key] !== base[key]) out[key] = values[key];
+  }
+  return out as Partial<Preferences>;
 }
 
 export function LimitsFields({ draft, bounds, onChange, disabled, id }: { draft: Draft; bounds: SettingBounds; onChange: (next: Draft) => void; disabled: boolean; id: string }) {
-  const number = (key: 'iteration_budget_usd' | 'max_implementation_passes' | 'max_job_attempts', label: string, step: string) => (
+  const number = (key: NumberKey, label: string, step: string) => (
     <label htmlFor={`${id}-${key}`} className="flex items-center justify-between gap-md font-body text-body-sm text-foreground">
       <span>{label}</span>
       <input id={`${id}-${key}`} type="number" inputMode="decimal" step={step} min={bounds[key].min} max={bounds[key].max} disabled={disabled}
@@ -54,9 +71,21 @@ export function LimitsFields({ draft, bounds, onChange, disabled, id }: { draft:
   );
   return (
     <div className="flex flex-col gap-sm">
+      <h3 className="font-label text-label text-foreground-muted">Spending and effort</h3>
       {number('iteration_budget_usd', 'Spending per iteration, in dollars, before a person is asked', '0.5')}
       {number('max_implementation_passes', 'Unattended implementation passes', '1')}
       {number('max_job_attempts', 'Attempts at a phase that fails', '1')}
+      <h3 className="font-label text-label text-foreground-muted mt-sm">The agents</h3>
+      <label htmlFor={`${id}-agent_model`} className="flex items-center justify-between gap-md font-body text-body-sm text-foreground">
+        <span>The Claude model the agents use</span>
+        <select id={`${id}-agent_model`} disabled={disabled} className={`${field} w-40`} value={draft.agent_model} onChange={(e) => onChange({ ...draft, agent_model: e.target.value })}>
+          {bounds.agent_models.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+      </label>
+      {number('agent_call_budget_usd', 'What one agent run may spend, in dollars', '0.1')}
+      {number('agent_call_timeout_minutes', 'How long one agent run may take, in minutes', '1')}
+      <h3 className="font-label text-label text-foreground-muted mt-sm">Review and release</h3>
+      {number('pipeline_wait_minutes', 'How long to wait for CI after a merge, in minutes, before asking a person', '1')}
       <label className="flex items-start gap-sm">
         <input type="checkbox" className="mt-xs" checked={draft.require_documents_viewed} disabled={disabled} onChange={(e) => onChange({ ...draft, require_documents_viewed: e.target.checked })} />
         <span className="flex flex-col">

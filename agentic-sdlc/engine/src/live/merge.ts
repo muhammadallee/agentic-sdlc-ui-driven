@@ -106,7 +106,10 @@ export function mergeRunner(options: MergeOptions): PhaseRunner {
     const wait = options.pipelineWait;
     if (wait) {
       const sleep = wait.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-      for (let waited = 0; (!pipeline || IN_PROGRESS.has(pipeline.status)) && waited < wait.totalMs && !ctx.signal.aborted; waited += wait.everyMs) {
+      // The iteration may have chosen how long to wait. One that started before it could choose uses the service's.
+      const chosen = (ctx.doc.settings as { pipeline_wait_minutes?: number } | undefined)?.pipeline_wait_minutes;
+      const totalMs = chosen === undefined ? wait.totalMs : chosen * 60_000;
+      for (let waited = 0; (!pipeline || IN_PROGRESS.has(pipeline.status)) && waited < totalMs && !ctx.signal.aborted; waited += wait.everyMs) {
         await sleep(wait.everyMs);
         pipeline = await target.client.latestPipeline(projectId, change.head);
       }

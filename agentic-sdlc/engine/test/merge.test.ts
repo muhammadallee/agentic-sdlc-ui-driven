@@ -204,6 +204,19 @@ describe('waiting for the pipeline after the merge', () => {
     await expect(runWaiting(sleeps, () => undefined)).rejects.toThrow(new RegExp(status));
     expect(sleeps).toEqual([]);
   });
+  it.each([[0, 0], [1, 6]])('the wait follows the iteration: %s minutes means %s checks', async (minutes, checks) => {
+    implemented('backend', { changed: true });
+    await blockedWith(/waiting/i);
+    merge('backend', 'running');
+    const sleeps: number[] = [];
+    const own = { ...ctx(), doc: { ...ctx().doc, settings: { pipeline_wait_minutes: minutes } } } as unknown as ReturnType<typeof ctx>;
+    await expect(mergeRunner({
+      dataDir, configFor: () => config,
+      gitlabFor: () => Promise.resolve({ client: createGitLabClient({ baseUrl: gl.url, token: gl.token }), origin: gl.url, projectIds }),
+      pipelineWait: { totalMs: 30_000, everyMs: 10_000, sleep: (ms) => { sleeps.push(ms); return Promise.resolve(); } },
+    }).run(own)).rejects.toThrow(/is running/);
+    expect(sleeps).toHaveLength(checks);
+  });
   it('does not wait for a person to merge', async () => {
     implemented('backend', { changed: true });
     const sleeps: number[] = [];

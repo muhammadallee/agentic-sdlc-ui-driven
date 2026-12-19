@@ -17,8 +17,10 @@ const USAGE = `usage: dc <command> [options]
   new-workspace <name>
   new-iteration --workspace <id> --title <t> (--requirements <text> | --requirements-file <path>) [--flow feature|defect_fix|brownfield]
                 [--defect-id <id> --reproduction <text> --expected <text>]   (defect_fix)
-                [--budget <usd>] [--passes <n>] [--attempts <n>] [--require-read yes|no]   (instead of the defaults)
-  settings [--budget <usd>] [--passes <n>] [--attempts <n>] [--require-read yes|no]   show the defaults, or change them (owner)
+                [--budget <usd>] [--passes <n>] [--attempts <n>] [--require-read yes|no]
+                [--model <name>] [--call-budget <usd>] [--call-timeout <min>] [--pipeline-wait <min>]   (instead of the defaults)
+  settings [--budget <usd>] [--passes <n>] [--attempts <n>] [--require-read yes|no]
+           [--model <name>] [--call-budget <usd>] [--call-timeout <min>] [--pipeline-wait <min>]   show the defaults, or change them (owner)
   start|pause|resume|cancel|reapprove <iteration>
   unblock <iteration> [--note <answer for the agents>]
   answer <iteration> <question> --text <answer>
@@ -56,7 +58,7 @@ function parse() {
         text: { type: 'string' }, note: { type: 'string' }, reason: { type: 'string' }, file: { type: 'string' },
         comment: { type: 'string' }, target: { type: 'string' },
         rationale: { type: 'string' }, risk: { type: 'string' }, control: { type: 'string' },
-        budget: { type: 'string' }, passes: { type: 'string' }, attempts: { type: 'string' }, 'require-read': { type: 'string' },
+        budget: { type: 'string' }, passes: { type: 'string' }, attempts: { type: 'string' }, 'require-read': { type: 'string' }, model: { type: 'string' }, 'call-budget': { type: 'string' }, 'call-timeout': { type: 'string' }, 'pipeline-wait': { type: 'string' },
       },
     });
   } catch (e) {
@@ -119,6 +121,10 @@ async function main(): Promise<number> {
     number('budget', 'iteration_budget_usd', values.budget);
     number('passes', 'max_implementation_passes', values.passes);
     number('attempts', 'max_job_attempts', values.attempts);
+    number('call-budget', 'agent_call_budget_usd', values['call-budget']);
+    number('call-timeout', 'agent_call_timeout_minutes', values['call-timeout']);
+    number('pipeline-wait', 'pipeline_wait_minutes', values['pipeline-wait']);
+    if (values.model !== undefined) out.agent_model = values.model;
     const read = values['require-read'];
     if (read !== undefined) {
       if (read !== 'yes' && read !== 'no') throw usage('--require-read is yes or no.');

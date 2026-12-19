@@ -7,6 +7,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openEngine, type Actor, type Engine, type PhaseContext, type PhaseOutput } from '../src/index.ts';
 
+const ALL_DEFAULTS = { require_documents_viewed: false, iteration_budget_usd: 10, max_implementation_passes: 3, max_job_attempts: 3, agent_model: 'sonnet', agent_call_budget_usd: 2, agent_call_timeout_minutes: 30, pipeline_wait_minutes: 3 };
 const owner: Actor = { id: 'ali', role: 'owner' };
 const operator: Actor = { id: 'op', role: 'operator' };
 const approver: Actor = { id: 'sam', role: 'approver' };
@@ -33,7 +34,7 @@ afterEach(() => {
 
 describe('the global defaults', () => {
   it('start from the service options and the policy', () => {
-    expect(engine.preferences()).toEqual({ require_documents_viewed: false, iteration_budget_usd: 10, max_implementation_passes: 3, max_job_attempts: 3 });
+    expect(engine.preferences()).toEqual(ALL_DEFAULTS);
   });
   it('start from the --iteration-budget the service was started with', () => {
     engine.close();
@@ -44,7 +45,7 @@ describe('the global defaults', () => {
     engine.setPreferences(owner, { iteration_budget_usd: 2.5, max_implementation_passes: 2, max_job_attempts: 5 });
     engine.close();
     open();
-    expect(engine.preferences()).toEqual({ require_documents_viewed: false, iteration_budget_usd: 2.5, max_implementation_passes: 2, max_job_attempts: 5 });
+    expect(engine.preferences()).toEqual({ ...ALL_DEFAULTS, iteration_budget_usd: 2.5, max_implementation_passes: 2, max_job_attempts: 5 });
     const event = engine.events(0).find((e) => e.type === 'settings.changed');
     expect(event?.data).toEqual({ changes: {
       iteration_budget_usd: { was: 10, now: 2.5 }, max_implementation_passes: { was: 3, now: 2 }, max_job_attempts: { was: 3, now: 5 },
@@ -64,6 +65,13 @@ describe('the global defaults', () => {
     [{ iteration_budget_usd: 0 }, /iteration_budget_usd/],
     [{ iteration_budget_usd: 100000 }, /iteration_budget_usd/],
     [{ iteration_budget_usd: Number.NaN }, /iteration_budget_usd/],
+    [{ agent_model: 'gpt-4' }, /agent_model/],
+    [{ agent_call_budget_usd: 0 }, /agent_call_budget_usd/],
+    [{ agent_call_budget_usd: 500 }, /agent_call_budget_usd/],
+    [{ agent_call_timeout_minutes: 0 }, /agent_call_timeout_minutes/],
+    [{ agent_call_timeout_minutes: 600 }, /agent_call_timeout_minutes/],
+    [{ pipeline_wait_minutes: -1 }, /pipeline_wait_minutes/],
+    [{ pipeline_wait_minutes: 90 }, /pipeline_wait_minutes/],
   ])('refuses %j: the policy sets the ceilings', (patch, message) => {
     expect(() => engine.setPreferences(owner, patch)).toThrow(message);
     expect(engine.preferences().max_implementation_passes).toBe(3);
@@ -81,11 +89,31 @@ describe('the global defaults', () => {
   });
 });
 
+describe('the agent and the wait for CI', () => {
+  it('start from how the service was started', () => {
+    engine.close();
+    open({ agentDefaults: { model: 'opus', call_budget_usd: 1.5, call_timeout_minutes: 12 } });
+    expect(engine.preferences()).toMatchObject({ agent_model: 'opus', agent_call_budget_usd: 1.5, agent_call_timeout_minutes: 12, pipeline_wait_minutes: 3 });
+  });
+  it('can be changed by an owner, and an iteration can choose its own', () => {
+    engine.setPreferences(owner, { agent_model: 'haiku', pipeline_wait_minutes: 10 });
+    const id = create({ agent_model: 'sonnet', agent_call_budget_usd: 0.5, pipeline_wait_minutes: 0 });
+    expect(engine.preferences()).toMatchObject({ agent_model: 'haiku', pipeline_wait_minutes: 10 });
+    expect(engine.getIteration(id).settings).toMatchObject({ agent_model: 'sonnet', agent_call_budget_usd: 0.5, pipeline_wait_minutes: 0 });
+  });
+  it('accepts the model the service was started with, even if it is not a usual one', () => {
+    engine.close();
+    open({ agentDefaults: { model: 'claude-sonnet-5-5', call_budget_usd: 2, call_timeout_minutes: 30 } });
+    expect(() => engine.setPreferences(owner, { agent_model: 'claude-sonnet-5-5' })).not.toThrow();
+    expect(() => engine.setPreferences(owner, { agent_model: 'haiku' })).not.toThrow();
+  });
+});
+
 describe('what an iteration starts with', () => {
   it('copies the global values at that moment', () => {
     engine.setPreferences(owner, { iteration_budget_usd: 2, max_implementation_passes: 2, max_job_attempts: 4, require_documents_viewed: true });
     const id = create();
-    expect(engine.getIteration(id).settings).toEqual({ require_documents_viewed: true, iteration_budget_usd: 2, max_implementation_passes: 2, max_job_attempts: 4 });
+    expect(engine.getIteration(id).settings).toEqual({ ...ALL_DEFAULTS, require_documents_viewed: true, iteration_budget_usd: 2, max_implementation_passes: 2, max_job_attempts: 4 });
     expect(engine.getIteration(id).passes.max).toBe(2);
     expect(engine.work(id).budget.limit_usd).toBe(2);
   });
@@ -99,7 +127,7 @@ describe('what an iteration starts with', () => {
   it('can be chosen differently when the iteration starts, and only what is named differs', () => {
     engine.setPreferences(owner, { iteration_budget_usd: 2 });
     const id = create({ iteration_budget_usd: 6, max_implementation_passes: 1 });
-    expect(engine.getIteration(id).settings).toEqual({ require_documents_viewed: false, iteration_budget_usd: 6, max_implementation_passes: 1, max_job_attempts: 3 });
+    expect(engine.getIteration(id).settings).toEqual({ ...ALL_DEFAULTS, iteration_budget_usd: 6, max_implementation_passes: 1 });
     expect(engine.getIteration(id).passes.max).toBe(1);
     expect(engine.work(id).budget.limit_usd).toBe(6);
   });

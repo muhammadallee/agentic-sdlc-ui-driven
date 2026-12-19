@@ -70,6 +70,9 @@ describe('dc', () => {
     expect(refused.code).toBe(2);
     expect(refused.err).toMatch(/max_implementation_passes/);
     expect((await dc('settings', '--require-read', 'maybe')).code).toBe(2);
+    const agent = await dc('settings', '--model', 'haiku', '--call-budget', '0.5', '--call-timeout', '10', '--pipeline-wait', '6', '--json');
+    expect(JSON.parse(agent.out)).toMatchObject({ agent_model: 'haiku', agent_call_budget_usd: 0.5, agent_call_timeout_minutes: 10, pipeline_wait_minutes: 6 });
+    expect((await dc('settings', '--model', 'gpt-4')).code).toBe(2);
   });
   it('settings is refused for a viewer', async () => {
     writeServerFile('viewer');

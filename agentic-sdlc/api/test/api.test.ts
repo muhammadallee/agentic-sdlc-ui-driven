@@ -222,7 +222,7 @@ describe('reads', () => {
       return created.iteration_id;
     };
     it('serves the preferences, off by default', async () => {
-      expect((await get('/api/v1/preferences')).json()).toEqual({ require_documents_viewed: false, iteration_budget_usd: 10, max_implementation_passes: 3, max_job_attempts: 3 });
+      expect((await get('/api/v1/preferences')).json()).toMatchObject({ require_documents_viewed: false, iteration_budget_usd: 10, max_implementation_passes: 3, max_job_attempts: 3, agent_model: 'sonnet', pipeline_wait_minutes: 3 });
     });
     it('lets the owner change them and a viewer only read them', async () => {
       const res = await app.inject({ method: 'PUT', url: '/api/v1/preferences', payload: { require_documents_viewed: true }, headers: { host, origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() } });

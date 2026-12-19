@@ -29,9 +29,10 @@ Add these after `node scripts/launch.mjs`.
 | Option | Default | What it does |
 |---|---|---|
 | `--live` | off | Allows live iterations. **They call Claude and cost money** |
-| `--live-model <name>` | `sonnet` | Model for agent runs |
-| `--live-budget <usd>` | `2` | Spending cap for one agent run |
-| `--iteration-budget <usd>` | `10` | Spending for one iteration before a person is asked |
+| `--live-model <name>` | `sonnet` | The starting value of the setting "The Claude model the agents use" (Settings can change it) |
+| `--live-budget <usd>` | `2` | The starting value of "What one agent run may spend" |
+| `--live-timeout-minutes <n>` | `30` | The starting value of "How long one agent run may take" |
+| `--iteration-budget <usd>` | `10` | The starting value of "Spending per iteration, before a person is asked" |
 | `--live-timeout-minutes <n>` | `30` | Time limit for one agent run |
 | `--max-iterations <n>` | `3` | Iterations that may have a phase running at once |
 | `--role <name>` | `owner` | `owner`, `approver`, `operator` or `viewer` |
@@ -123,8 +124,8 @@ Without this file a release blocks.
 | Merge | Merge the merge request in GitLab, then press Unblock |
 | Release | Releases → review the scope → Authorize. Tags follow by themselves once every required job is green |
 | See limits and versions | Settings |
-| Change the limits or the review rule for everything | Settings → Defaults for every iteration (owner): spending per iteration, unattended implementation passes, attempts at a failing phase, and "Read every document of a gate before approving". Or `dc settings --budget 5 --attempts 4 --require-read yes`. The ceilings come from `policy.yaml`: passes can be lowered but never raised above it |
-| Use other limits for one iteration | New iteration, step 2 → "Limits for this iteration". It starts with the defaults and you change what you need. Or `dc new-iteration … --budget 3 --passes 2`. Later changes to the defaults do not reach an iteration that already started |
+| Change the limits, the agents or the review rule for everything | Settings → Defaults for every iteration (owner): spending per iteration, unattended implementation passes, attempts at a failing phase; the Claude model, what one agent run may spend and how long it may take; how long to wait for CI after a merge; and "Read every document of a gate before approving". Or `dc settings --budget 5 --attempts 4 --model opus --call-budget 3 --call-timeout 45 --pipeline-wait 10 --require-read yes`. The ceilings come from `policy.yaml`: passes can be lowered but never raised above it |
+| Use other limits for one iteration | New iteration, step 2 → "Limits for this iteration". It starts with the defaults and you change what you need. Or `dc new-iteration … --budget 3 --passes 2 --model haiku`. Every setting in the Defaults list can be chosen here. Later changes to the defaults do not reach an iteration that already started |
 | Read before approving | When the rule is on, showing a document in the gate dialog counts as reading it, and a document that changed must be shown again. On the command line run `dc read <iteration>` first. Requesting a fix is never held back |
 
 The same actions from a terminal: `node cli/src/dc.ts --help`, or the `/dc.*` commands in Claude Code.

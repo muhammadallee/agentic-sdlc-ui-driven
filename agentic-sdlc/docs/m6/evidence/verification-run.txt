@@ -1,16 +1,16 @@
-# M6 verification run, 2026-12-18T23:12:51Z, win32-x64, node v22.23.3, commit a3265d3
+# M6 verification run, 2026-12-18T23:49:54Z, win32-x64, node v22.23.3, commit d9ebc55
 
 ===== pnpm install --frozen-lockfile
 Scope: all 5 workspace projects
 ✓ Lockfile passes supply-chain policies (verified 1d ago)
 Lockfile is up to date, resolution step is skipped
-Done in 102ms using pnpm v12.14.0
+Done in 111ms using pnpm v12.14.0
 exit: 0
 
 ===== pnpm lint
 $ pnpm -r lint
-engine lint$ eslint .
 ui lint$ eslint .
+engine lint$ eslint .
 ui lint: Done
 engine lint: Done
 api lint$ eslint .
@@ -48,11 +48,11 @@ engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRL
 engine test: warning: in the working copy of 'b.txt', LF will be replaced by CRLF the next time Git touches it
 ui test: 
 ui test:  Test Files  8 passed (8)
-ui test:       Tests  60 passed (60)
-ui test:    Start at  03:13:30
-ui test:    Duration  21.94s (environment 73%, setup 15%, tests 8%, import 3%, transform 1%)
+ui test:       Tests  62 passed (62)
+ui test:    Start at  03:50:34
+ui test:    Duration  20.92s (environment 74%, setup 16%, tests 8%, import 2%)
 ui test: 
-ui test: Environment  jsdom was created 8 times · 62.50s total, 73% of tracked time
+ui test: Environment  jsdom was created 8 times · 59.69s total, 74% of tracked time
 ui test:              create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
 ui test:              learn more: https://vitest.dev/guide/improving-performance#test-environments
 ui test: 
@@ -126,9 +126,9 @@ engine test: warning: in the working copy of 'old.txt', LF will be replaced by C
 engine test: warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
 engine test: 
 engine test:  Test Files  51 passed (51)
-engine test:       Tests  1141 passed | 5 skipped (1146)
-engine test:    Start at  03:13:30
-engine test:    Duration  174.40s (tests 96%, import 3%)
+engine test:       Tests  1156 passed | 5 skipped (1161)
+engine test:    Start at  03:50:34
+engine test:    Duration  179.60s (tests 96%, import 3%)
 engine test: 
 engine test: Done
 api test$ vitest run
@@ -138,8 +138,8 @@ api test:
 api test: 
 api test:  Test Files  4 passed (4)
 api test:       Tests  89 passed (89)
-api test:    Start at  03:16:25
-api test:    Duration  8.31s (tests 72%, import 24%, transform 4%)
+api test:    Start at  03:53:35
+api test:    Duration  8.79s (tests 75%, import 23%, transform 2%)
 api test: 
 api test: Done
 cli test$ vitest run
@@ -149,8 +149,8 @@ cli test:
 cli test: 
 cli test:  Test Files  1 passed (1)
 cli test:       Tests  18 passed (18)
-cli test:    Start at  03:16:34
-cli test:    Duration  26.65s (tests 95%, import 4%, transform 1%)
+cli test:    Start at  03:53:44
+cli test:    Duration  28.25s (tests 96%, import 4%, transform 1%)
 cli test: 
 cli test: Done
 exit: 0
@@ -212,33 +212,33 @@ dist/assets/jetbrains-mono-latin-500-normal-BWZEU5yA.woff2             21.83 kB
 dist/assets/jetbrains-mono-latin-400-normal-6-qcROiO.woff              27.49 kB
 dist/assets/jetbrains-mono-latin-500-normal-CJOVTJB7.woff              28.20 kB
 dist/assets/material-symbols-outlined-lKcGSGmT.woff2                4,032.67 kB
-dist/assets/index-Dy5gqBRs.css                                         67.83 kB │ gzip: 29.84 kB
-dist/assets/index-DUTCNfqS.js                                         330.00 kB │ gzip: 94.00 kB
+dist/assets/index-CR2VRrHN.css                                         67.87 kB │ gzip: 29.84 kB
+dist/assets/index-5S2QYel_.js                                         331.13 kB │ gzip: 94.22 kB
 
-✓ built in 699ms
+✓ built in 1.99s
 
 Running 16 tests using 1 worker
 
-  ok  1 e2e\flows.spec.ts:73:1 › a defect fix leaves out what the assessment allows and keeps the delivered architecture (12.8s)
-  ok  2 e2e\flows.spec.ts:114:1 › a brownfield iteration asks for the baseline to be approved before anything else (4.6s)
-  ok  3 e2e\governance.spec.ts:60:1 › editing a guideline after approval asks for re-approval, naming the file (5.7s)
-  ok  4 e2e\governance.spec.ts:81:1 › after a Fix, both versions of the document can be compared (4.4s)
-  ok  5 e2e\governance.spec.ts:98:1 › GitLab projects are previewed, confirmed and then shown as bound (5.1s)
-  ok  6 e2e\governance.spec.ts:123:1 › a parent group the token cannot see blocks confirmation (3.2s)
-  ok  7 e2e\live.spec.ts:49:1 › a live feature: chosen at intake, fixed by hand after three failed passes, completed after the merge (12.3s)
-  ok  8 e2e\mission-control.spec.ts:67:1 › a feature goes from intake to completed, surviving a killed service while paused (17.3s)
-  ok  9 e2e\mission-control.spec.ts:138:1 › a decision made against a stale view is refused and the person is told (5.5s)
-  ok 10 e2e\mission-control.spec.ts:156:1 › an approval goes to the iteration the person was looking at, even if a newer one arrives (5.4s)
-  ok 11 e2e\mission-control.spec.ts:187:1 › without a session there is no access, and a launch link works once (3.7s)
+  ok  1 e2e\flows.spec.ts:73:1 › a defect fix leaves out what the assessment allows and keeps the delivered architecture (13.1s)
+  ok  2 e2e\flows.spec.ts:114:1 › a brownfield iteration asks for the baseline to be approved before anything else (4.8s)
+  ok  3 e2e\governance.spec.ts:60:1 › editing a guideline after approval asks for re-approval, naming the file (6.1s)
+  ok  4 e2e\governance.spec.ts:81:1 › after a Fix, both versions of the document can be compared (4.8s)
+  ok  5 e2e\governance.spec.ts:98:1 › GitLab projects are previewed, confirmed and then shown as bound (5.5s)
+  ok  6 e2e\governance.spec.ts:123:1 › a parent group the token cannot see blocks confirmation (3.4s)
+  ok  7 e2e\live.spec.ts:49:1 › a live feature: chosen at intake, fixed by hand after three failed passes, completed after the merge (12.7s)
+  ok  8 e2e\mission-control.spec.ts:67:1 › a feature goes from intake to completed, surviving a killed service while paused (18.5s)
+  ok  9 e2e\mission-control.spec.ts:138:1 › a decision made against a stale view is refused and the person is told (5.6s)
+  ok 10 e2e\mission-control.spec.ts:156:1 › an approval goes to the iteration the person was looking at, even if a newer one arrives (8.0s)
+  ok 11 e2e\mission-control.spec.ts:187:1 › without a session there is no access, and a launch link works once (3.6s)
 warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
 
-  ok 12 e2e\recovery.spec.ts:88:1 › over the spending limit, raised by a person, handed off and finished on another computer (13.9s)
-  ok 13 e2e\release.spec.ts:50:1 › a release: reviewed and authorized once, held by a failing security check, then tagged and published (15.7s)
-  ok 14 e2e\settings.spec.ts:46:1 › settings show the limits, the gate rules, the guidelines in force and the pinned tools (4.3s)
+  ok 12 e2e\recovery.spec.ts:88:1 › over the spending limit, raised by a person, handed off and finished on another computer (14.7s)
+  ok 13 e2e\release.spec.ts:50:1 › a release: reviewed and authorized once, held by a failing security check, then tagged and published (15.9s)
+  ok 14 e2e\settings.spec.ts:46:1 › settings show the limits, the gate rules, the guidelines in force and the pinned tools (3.9s)
   ok 15 e2e\settings.spec.ts:63:1 › an owner can make approval wait for the documents to be read, and the gate then follows it (5.7s)
-  ok 16 e2e\settings.spec.ts:105:1 › every screen fits a phone without sideways scrolling and stays accessible (11.5s)
+  ok 16 e2e\settings.spec.ts:105:1 › every screen fits a phone without sideways scrolling and stays accessible (12.6s)
 
-  16 passed (2.2m)
+  16 passed (2.4m)
 exit: 0
 
 ===== node scripts/launch.mjs --check

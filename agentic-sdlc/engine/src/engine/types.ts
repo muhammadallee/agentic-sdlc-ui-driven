@@ -153,6 +153,7 @@ export const CreateIterationInput = z.strictObject({
   /** Values for this iteration that differ from the global ones. Checked against the policy ceilings when it is created. */
   limits: z.strictObject({
     require_documents_viewed: z.boolean(), iteration_budget_usd: z.number(), max_implementation_passes: z.number(), max_job_attempts: z.number(),
+    agent_model: z.string(), agent_call_budget_usd: z.number(), agent_call_timeout_minutes: z.number(), pipeline_wait_minutes: z.number(),
   }).partial().optional(),
 }).superRefine((input, ctx) => {
   if (input.flow === 'defect_fix' && !input.defect) ctx.addIssue({ code: 'custom', path: ['defect'], message: 'a defect fix needs the defect id, how to reproduce it and the expected behaviour' });

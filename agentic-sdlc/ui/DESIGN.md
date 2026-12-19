@@ -147,7 +147,7 @@ Every pill shows the state name as text. Colour is never the only signal.
 | Plan §11 screen | Coverage | Milestone |
 |---|---|---|
 | Workspace home | Partial: queue sidebar and empty state in `src/`; rest derived | M1 |
-| Iteration creation wizard | Partial: flow picker in `src/`; wizard steps derived | M1 |
+| Iteration creation wizard | Partial: flow picker in `src/`; wizard steps derived; step 2 has a collapsed "Limits for this iteration" section (same fields as the Settings defaults, prefilled, with "Use the defaults") | M1 |
 | Workflow timeline | Covered by `src/` | M1 |
 | Clarification panel | Covered by `src/` (history and impact derived) | M1 |
 | Architecture selection | **Derived** | M1 |
@@ -161,4 +161,4 @@ Every pill shows the state name as text. Colour is never the only signal.
 | GitLab panel | **Derived** | M2 / M3 |
 | Release center | **Derived** | M4 |
 | Recovery center | Supplementary: Portable Handoff screen in the HTML; job recovery derived | M5 |
-| Guidelines / settings | **Derived** | M6 |
+| Guidelines / settings | **Derived**, M6; since extended: "Defaults for every iteration" (grouped number fields, a model list, a review checkbox, one "Save defaults" button, disabled until a value changes; read-only for non-owners) | M6 |

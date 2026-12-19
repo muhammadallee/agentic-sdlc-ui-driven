@@ -11,6 +11,7 @@ import {
   simulatedRecommendation, type Recommendation,
 } from '../architecture/catalogue.ts';
 import { ImpactSchema, PhaseBlockedError, type PhaseContext, type PhaseOutput, type PhaseRunner } from '../engine/phase-runner.ts';
+import type { Preferences } from '../engine/preferences.ts';
 import type { PhaseName } from '../engine/types.ts';
 import { ClaudeError, runClaude, type RunClaude } from '../claude/runner.ts';
 import { resolveInside } from '../platform/paths.ts';
@@ -26,6 +27,10 @@ export interface AgentRequest<T> {
   untrusted?: boolean;
   schema?: z.ZodType<T>;
   signal: AbortSignal;
+  /** What the iteration asked for. Without them the agent keeps how the service was started. */
+  model?: string;
+  budgetUsd?: number;
+  timeoutMs?: number;
   /** Told what the run cost, whether or not it succeeded, when that is known. */
   onCost?: (usd: number) => void;
 }
@@ -35,8 +40,18 @@ export type Agent = <T = undefined>(request: AgentRequest<T>) => Promise<T>;
 /** The same agent, with its runs recorded against the phase that is asking. */
 export function agentFor(agent: Agent, ctx: PhaseContext, label: string): Agent {
   const { agents } = ctx;
-  if (!agents) return agent;
-  return (request) => agents.track(label, (onCost) => agent({ ...request, onCost }));
+  if (!agents) return (request) => agent({ ...own(ctx), ...request });
+  return (request) => agents.track(label, (onCost) => agent({ ...own(ctx), ...request, onCost }));
+}
+
+/** What the iteration chose for its agents. Missing for an iteration that started before it chose. */
+function own(ctx: PhaseContext): Pick<AgentRequest<unknown>, 'model' | 'budgetUsd' | 'timeoutMs'> {
+  const s = ctx.doc.settings as Partial<Preferences> | undefined;
+  return {
+    ...(s?.agent_model ? { model: s.agent_model } : {}),
+    ...(s?.agent_call_budget_usd ? { budgetUsd: s.agent_call_budget_usd } : {}),
+    ...(s?.agent_call_timeout_minutes ? { timeoutMs: s.agent_call_timeout_minutes * 60_000 } : {}),
+  };
 }
 
 export function claudeAgent(options: { model: string; budgetUsd: number; timeoutMs: number; run?: RunClaude }): Agent {
@@ -44,7 +59,8 @@ export function claudeAgent(options: { model: string; budgetUsd: number; timeout
   return async (request) => {
     try {
       const { onCost, ...rest } = request;
-      const result = await run({ ...rest, model: options.model, budgetUsd: options.budgetUsd, timeoutMs: options.timeoutMs });
+      const { model, budgetUsd, timeoutMs, ...forRun } = rest;
+      const result = await run({ ...forRun, model: model ?? options.model, budgetUsd: budgetUsd ?? options.budgetUsd, timeoutMs: timeoutMs ?? options.timeoutMs });
       onCost?.(result.costUsd);
       return result.output as never;
     } catch (e) {

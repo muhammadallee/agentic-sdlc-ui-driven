@@ -63,10 +63,16 @@ describe('approving when the documents have to be read first', () => {
   });
 });
 
-const bounds = { iteration_budget_usd: { min: 0.5, max: 1000 }, max_implementation_passes: { min: 1, max: 3 }, max_job_attempts: { min: 1, max: 10 } };
+const bounds = {
+  iteration_budget_usd: { min: 0.5, max: 1000 }, max_implementation_passes: { min: 1, max: 3 }, max_job_attempts: { min: 1, max: 10 },
+  agent_models: ['haiku', 'sonnet', 'opus'], agent_call_budget_usd: { min: 0.1, max: 50 }, agent_call_timeout_minutes: { min: 1, max: 120 }, pipeline_wait_minutes: { min: 0, max: 30 },
+};
 const settings: Settings = { iteration_budget_usd: 10, bounds, live: true, guidelines: [], toolchain: {} };
 const policyFull = { limits: { max_implementation_passes: 3, max_job_attempts: 3 }, gates: {} } as unknown as Policy;
-const defaults: Preferences = { require_documents_viewed: false, iteration_budget_usd: 10, max_implementation_passes: 3, max_job_attempts: 3 };
+const defaults: Preferences = {
+  require_documents_viewed: false, iteration_budget_usd: 10, max_implementation_passes: 3, max_job_attempts: 3,
+  agent_model: 'sonnet', agent_call_budget_usd: 2, agent_call_timeout_minutes: 30, pipeline_wait_minutes: 3,
+};
 function showSettings(role: 'owner' | 'approver', values: Preferences = defaults) {
   vi.spyOn(api, 'settings').mockResolvedValue(settings);
   vi.spyOn(api, 'preferences').mockResolvedValue(values);
@@ -115,6 +121,28 @@ describe('the global defaults on the settings screen', () => {
     expect((await spending()).disabled).toBe(true);
     expect(screen.queryByRole('button', { name: /save defaults/i })).toBeNull();
     expect(screen.getByText(/only an owner/i)).toBeTruthy();
+  });
+});
+
+describe('the agent and CI settings', () => {
+  it('offers the models, and saves a different one with a different wait for CI', async () => {
+    showSettings('owner');
+    const save = vi.spyOn(api, 'setPreferences').mockResolvedValue({ ...defaults, agent_model: 'haiku', pipeline_wait_minutes: 10 });
+    const model = await screen.findByLabelText(/model the agents use/i) as HTMLSelectElement;
+    expect([...model.options].map((o) => o.value)).toEqual(['haiku', 'sonnet', 'opus']);
+    expect(model.value).toBe('sonnet');
+    fireEvent.change(model, { target: { value: 'haiku' } });
+    fireEvent.change(screen.getByLabelText(/wait for ci/i), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: /save defaults/i }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith({ agent_model: 'haiku', pipeline_wait_minutes: 10 }));
+  });
+  it('does not send a spending cap per agent run outside its bounds', async () => {
+    showSettings('owner');
+    const save = vi.spyOn(api, 'setPreferences').mockResolvedValue(defaults);
+    fireEvent.change(await screen.findByLabelText(/one agent run may spend/i), { target: { value: '500' } });
+    fireEvent.click(screen.getByRole('button', { name: /save defaults/i }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/between 0\.1 and 50/);
+    expect(save).not.toHaveBeenCalled();
   });
 });
 

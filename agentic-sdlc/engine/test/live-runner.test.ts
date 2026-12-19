@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ClaudeError } from '../src/claude/runner.ts';
 import { PhaseBlockedError, type PhaseContext } from '../src/engine/phase-runner.ts';
 import type { IterationDoc, PhaseName } from '../src/engine/types.ts';
-import { claudeAgent, createLiveRunner, type Agent, type AgentRequest } from '../src/live/runner.ts';
+import { agentFor, claudeAgent, createLiveRunner, type Agent, type AgentRequest } from '../src/live/runner.ts';
 import { parsePlanBlock } from '../src/live/work-packages.ts';
 
 const guidelinesDir = fileURLToPath(new URL('../../guidelines', import.meta.url));
@@ -307,6 +307,36 @@ describe('planning', () => {
 describe('phases that need the code runner', () => {
   it.each(['implementation', 'verification', 'merge'] as const)('%s blocks when none is configured', async (phase) => {
     await expect(runner().run(ctx(phase))).rejects.toThrow(PhaseBlockedError);
+  });
+});
+
+describe('what an iteration says about the agent', () => {
+  const settings = { agent_model: 'haiku', agent_call_budget_usd: 0.4, agent_call_timeout_minutes: 7 };
+  const seen = () => {
+    const requests: AgentRequest<unknown>[] = [];
+    const base: Agent = <T,>(request: AgentRequest<T>) => { requests.push(request); return Promise.resolve(undefined as T); };
+    return { requests, base };
+  };
+  const ctx = (withSettings: boolean) => ({ doc: { settings: withSettings ? settings : undefined }, signal: new AbortController().signal }) as unknown as PhaseContext;
+  const request = { cwd: '.', prompt: 'p', access: 'read' as const, signal: new AbortController().signal };
+
+  it('is put on every request the iteration makes', async () => {
+    const { requests, base } = seen();
+    await agentFor(base, ctx(true), 'specify')(request);
+    expect(requests[0]).toMatchObject({ model: 'haiku', budgetUsd: 0.4, timeoutMs: 7 * 60_000 });
+  });
+  it('leaves a request alone for an iteration that has no values of its own', async () => {
+    const { requests, base } = seen();
+    await agentFor(base, ctx(false), 'specify')(request);
+    expect(requests[0]).not.toHaveProperty('model');
+    expect(requests[0]).not.toHaveProperty('budgetUsd');
+  });
+  it('reaches Claude: the request wins over how the service was started', async () => {
+    const calls: { model: string; budgetUsd: number; timeoutMs: number }[] = [];
+    const agent = claudeAgent({ model: 'sonnet', budgetUsd: 2, timeoutMs: 1_800_000, run: (r) => { calls.push(r); return Promise.resolve({ output: undefined, costUsd: 0 } as never); } });
+    await agent({ ...request, model: 'haiku', budgetUsd: 0.4, timeoutMs: 420_000 });
+    await agent(request);
+    expect(calls).toMatchObject([{ model: 'haiku', budgetUsd: 0.4, timeoutMs: 420_000 }, { model: 'sonnet', budgetUsd: 2, timeoutMs: 1_800_000 }]);
   });
 });
 

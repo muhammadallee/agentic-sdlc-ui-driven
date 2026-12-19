@@ -82,11 +82,19 @@ export interface Preferences {
   iteration_budget_usd: number;
   max_implementation_passes: number;
   max_job_attempts: number;
+  agent_model: string;
+  agent_call_budget_usd: number;
+  agent_call_timeout_minutes: number;
+  pipeline_wait_minutes: number;
 }
 export interface SettingBounds {
   iteration_budget_usd: { min: number; max: number };
   max_implementation_passes: { min: number; max: number };
   max_job_attempts: { min: number; max: number };
+  agent_models: string[];
+  agent_call_budget_usd: { min: number; max: number };
+  agent_call_timeout_minutes: { min: number; max: number };
+  pipeline_wait_minutes: { min: number; max: number };
 }
 export interface GateViews {
   required: boolean;

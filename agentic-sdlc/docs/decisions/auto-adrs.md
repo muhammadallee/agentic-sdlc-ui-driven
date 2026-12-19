@@ -813,3 +813,17 @@ A default never changes an immutable control from the implementation plan: Oracl
   - Let passes go above the policy: that would weaken an immutable control.
 - Impact: An operator can start an iteration with a larger spending limit than the global default (up to 1000 dollars). If that is not wanted, an owner lowers the ceiling by changing the bound in the code, not a setting.
 - Revisit when: Operators should not choose spending, or there are enough settings that they should be grouped into named profiles.
+
+## AUTO-ADR-072: The agent's model, per-run limits and the CI wait become settings too
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-19 · Milestone: after M6
+- Question: Which other settings make sense at both levels, global and per iteration?
+- Context: The model, the per-run spending cap and the per-run time limit were start-up flags for the whole service. The wait for CI after a merge was a constant (3 minutes). A cheap iteration (exploring) and an expensive one (a backend with a database) rarely want the same values.
+- Decision: Four more settings, handled exactly like those in AUTO-ADR-071 (global default, copied into the iteration at its start, overridable there, bounded): the Claude model (haiku, sonnet, opus, plus whatever the service was started with), what one agent run may spend (0.10 to 50 dollars), how long one agent run may take (1 to 120 minutes), and how long the merge phase waits for CI on the merged commit before it asks a person to unblock (0 to 30 minutes). The start-up flags `--live-model`, `--live-budget` and `--live-timeout-minutes` remain, and become the starting values. An iteration that started before these settings existed uses the service's values, as before. The request carries the iteration's values to Claude, and a request that names none (a stage with no iteration) keeps the service's.
+- Alternatives considered:
+  - Also make the Spec Kit version, the policy ceilings, the GitLab base URL and the role settings: they are pinned or immutable controls (plan §0, §2.3) and are not choices of one iteration.
+  - Also make the review-gate set (which gates need a person): G3 and G5 must not be skippable, and the others are policy; letting a setting weaken them is the exact thing the immutable controls exist to prevent.
+  - Free-text model names: a typo would fail only when the first agent runs; a list prevents it.
+- Impact: A per-iteration model or spending change changes cost, not safety: the iteration budget still stops the run. A shorter CI wait makes the merge phase ask a person sooner. Nothing already running changes.
+- Revisit when: A new Claude model should appear in the list without a code change (today the list is fixed apart from the starting model).

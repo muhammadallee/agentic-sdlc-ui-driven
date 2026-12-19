@@ -15,7 +15,7 @@ import { workspaceGitLab, type GitLabOptions, type WorkspaceGitLab } from '../gi
 import { loadGuidelines, STAGES, stagesFor } from '../guidelines/guidelines.ts';
 import { openJournal, type Db } from '../journal/db.ts';
 import { oracleReadiness, type OracleReadiness } from '../oracle/readiness.ts';
-import { BUDGET_BOUNDS, MAX_ATTEMPTS_ALLOWED, valuesSchema, type GateViews, type Preferences, type SettingBounds } from './preferences.ts';
+import { AGENT_BOUNDS, BUDGET_BOUNDS, MAX_ATTEMPTS_ALLOWED, USUAL_MODELS, valuesSchema, type GateViews, type Preferences, type SettingBounds } from './preferences.ts';
 import { writeFileAtomic } from '../platform/atomic-write.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { parsePolicy, type Policy } from '../policy/policy.ts';
@@ -58,6 +58,8 @@ export interface EngineOptions {
   portable?: Portability;
   /** How much the agents of one iteration may spend before a person is asked. */
   iterationBudgetUsd?: number;
+  /** How the agent was configured when the service started: the defaults of the settings that govern it. */
+  agentDefaults?: { model: string; call_budget_usd: number; call_timeout_minutes: number };
   /** Artificial duration of each simulated phase, so a person can watch the UI move. */
   phaseDelayMs?: number;
   /** Fault-injection points for tests. */
@@ -800,8 +802,10 @@ export function openEngine(options: EngineOptions): Engine {
 
   // The pass limit is an immutable control: policy.yaml's value is a ceiling. Attempts are a default that may be raised to what the policy loader allows.
   const ceilings = { max_implementation_passes: policy.limits.max_implementation_passes, max_job_attempts: MAX_ATTEMPTS_ALLOWED };
-  const preferenceSchema = valuesSchema(ceilings);
-  const PREFERENCE_KEYS = ['require_documents_viewed', 'iteration_budget_usd', 'max_implementation_passes', 'max_job_attempts'] as const;
+  const agentDefaults = options.agentDefaults ?? { model: 'sonnet', call_budget_usd: 2, call_timeout_minutes: 30 };
+  const models = [...new Set<string>([...USUAL_MODELS, agentDefaults.model])];
+  const preferenceSchema = valuesSchema(ceilings, models);
+  const PREFERENCE_KEYS = ['require_documents_viewed', 'iteration_budget_usd', 'max_implementation_passes', 'max_job_attempts', 'agent_model', 'agent_call_budget_usd', 'agent_call_timeout_minutes', 'pipeline_wait_minutes'] as const;
 
   /** The global values: what an owner stored, else the service's options, else the policy. A stored value that is no longer allowed is ignored. */
   function preferences(): Preferences {
@@ -820,6 +824,10 @@ export function openEngine(options: EngineOptions): Engine {
       iteration_budget_usd: valid.iteration_budget_usd ?? options.iterationBudgetUsd ?? 10,
       max_implementation_passes: valid.max_implementation_passes ?? ceilings.max_implementation_passes,
       max_job_attempts: valid.max_job_attempts ?? policy.limits.max_job_attempts,
+      agent_model: valid.agent_model ?? agentDefaults.model,
+      agent_call_budget_usd: valid.agent_call_budget_usd ?? agentDefaults.call_budget_usd,
+      agent_call_timeout_minutes: valid.agent_call_timeout_minutes ?? agentDefaults.call_timeout_minutes,
+      pipeline_wait_minutes: valid.pipeline_wait_minutes ?? 3,
     };
   }
 
@@ -1017,6 +1025,10 @@ export function openEngine(options: EngineOptions): Engine {
           iteration_budget_usd: BUDGET_BOUNDS,
           max_implementation_passes: { min: 1, max: ceilings.max_implementation_passes },
           max_job_attempts: { min: 1, max: ceilings.max_job_attempts },
+          agent_models: models,
+          agent_call_budget_usd: AGENT_BOUNDS.call_budget_usd,
+          agent_call_timeout_minutes: AGENT_BOUNDS.call_timeout_minutes,
+          pipeline_wait_minutes: AGENT_BOUNDS.pipeline_wait_minutes,
         },
         guidelines: loadGuidelines(guidelinesDir, STAGES).map(({ path, sha256: hash }) => ({ path, sha256: hash })),
       };
@@ -1099,6 +1111,10 @@ export function openEngine(options: EngineOptions): Engine {
           iteration_budget_usd: limits?.iteration_budget_usd ?? base.iteration_budget_usd,
           max_implementation_passes: limits?.max_implementation_passes ?? base.max_implementation_passes,
           max_job_attempts: limits?.max_job_attempts ?? base.max_job_attempts,
+          agent_model: limits?.agent_model ?? base.agent_model,
+          agent_call_budget_usd: limits?.agent_call_budget_usd ?? base.agent_call_budget_usd,
+          agent_call_timeout_minutes: limits?.agent_call_timeout_minutes ?? base.agent_call_timeout_minutes,
+          pipeline_wait_minutes: limits?.pipeline_wait_minutes ?? base.pipeline_wait_minutes,
         };
         const doc: IterationDoc = {
           id: `I-${String((sql.lastIteration.get()?.n ?? 0) + 1).padStart(4, '0')}`,
