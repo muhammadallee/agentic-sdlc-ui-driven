@@ -1,0 +1,5 @@
+{
+  "role": "frontend",
+  "description": "React 19, TypeScript strict, Vite, ESLint with the dependency-architecture rule, a typed gateway client and Playwright with axe. Exact versions; the engine writes the lockfile.",
+  "lockfile": "package-lock.json"
+}

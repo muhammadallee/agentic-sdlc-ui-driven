@@ -10,6 +10,23 @@ import { z } from 'zod';
 const text = z.string().trim().min(1);
 const PackageId = z.string().regex(/^WP-[A-Z0-9][A-Z0-9-]*$/);
 
+export const NpmName = z.string().regex(/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/);
+// One exact version. A range, a tag, a URL or a git reference would let the installer choose what the plan did not name.
+export const ExactVersion = z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+
+/**
+ * A package the engine makes itself from a reviewed template, instead of an agent: a new project needs a
+ * lockfile, and only an installer can write one. What a person approves at G4 names the template, the
+ * project and every added dependency with its exact version.
+ */
+export const Scaffold = z.strictObject({
+  template: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  name: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+  /** Libraries the requirements need beyond what the template has. */
+  dependencies: z.array(z.strictObject({ name: NpmName, version: ExactVersion, dev: z.boolean() })),
+});
+export type Scaffold = z.output<typeof Scaffold>;
+
 export const PlannedPackage = z.strictObject({
   id: PackageId,
   title: text,
@@ -17,6 +34,8 @@ export const PlannedPackage = z.strictObject({
   depends_on: z.array(PackageId),
   allowed_paths: z.array(text).min(1),
   instructions: text,
+  /** Set only on the package that starts a repository that has no project yet. */
+  scaffold: Scaffold.optional(),
 });
 export type PlannedPackage = z.output<typeof PlannedPackage>;
 
@@ -59,6 +78,8 @@ function fixedSegments(pattern: string): string[] {
  */
 export function mayOverlap(a: PlannedPackage, b: PlannedPackage): boolean {
   if (a.repository !== b.repository) return false;
+  // A scaffold writes the root of the project.
+  if (a.scaffold || b.scaffold) return true;
   return a.allowed_paths.some((left) => b.allowed_paths.some((right) => {
     const [x, y] = [fixedSegments(left), fixedSegments(right)];
     return x.slice(0, y.length).every((segment, i) => segment === y[i]);

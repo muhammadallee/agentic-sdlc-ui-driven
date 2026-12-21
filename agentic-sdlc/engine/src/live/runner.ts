@@ -17,6 +17,7 @@ import { ClaudeError, runClaude, type RunClaude } from '../claude/runner.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { data, preamble } from './prompt.ts';
 import { runSpecKitStep, type StepName } from '../speckit/adapter.ts';
+import { listTemplates, scaffoldProblems } from './scaffold.ts';
 import { PlannedPackage, planProblems, renderPlanBlock } from './work-packages.ts';
 
 export interface AgentRequest<T> {
@@ -137,6 +138,18 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       const content = ctx.inputs[phase];
       return content === undefined ? [] : [data(phase, content)];
     }).join('\n\n');
+  }
+
+  const templatesDir = join(options.guidelinesDir, '..', 'templates');
+  /** Agents have no shell, so they cannot make a new project's lockfile. The engine starts one from a template. */
+  function scaffoldAdvice(): string {
+    const templates = listTemplates(templatesDir);
+    if (templates.length === 0) return 'An agent has no shell. It cannot run npm and cannot create package-lock.json, so a package never creates a project manifest or a lockfile.';
+    return [
+      'An agent has no shell. It cannot run npm and cannot create package-lock.json. A package therefore never creates package.json or package-lock.json by hand.',
+      `When a repository has no project yet (no package.json in the code you were shown), the first package of that repository is a scaffold package: set "scaffold" to {"template", "name", "dependencies"} and the engine makes the project from a reviewed template and writes the lockfile. Put in "dependencies" only libraries the requirements need beyond the template, each with one exact version ("dev": true for a development tool). Every other package of that repository depends on the scaffold package. Templates: ${templates.map((t) => `${t.name} (${t.role}): ${t.description}`).join('; ')}`,
+      'Do not use a scaffold package when the repository already has a package.json.',
+    ].join('\n');
   }
 
   async function ask<T>(ctx: PhaseContext, schema: z.ZodType<T>, prompt: string): Promise<T> {
@@ -305,12 +318,13 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         preamble(options.guidelinesDir, ctx),
         'Split the tasks below into work packages for implementation agents. Each package belongs to one repository (backend or frontend), lists the narrowest paths it needs to write, relative to that repository, and says what to build and which tests to write. Use ids WP-001, WP-002, ... and depends_on for ordering. Never include CI configuration, .git or .claude in the paths.',
         'The packages run as soon as a person approves this plan, and nobody is asked anything in between. Never tell a package to wait for a confirmation, a decision, a review or another gate. Where something is still open, decide it here: follow the requirements, including any file names and languages they state.',
+        scaffoldAdvice(),
         ...(ctx.doc.defect ? [`This fixes defect ${ctx.doc.defect.id}. Where the repository can run tests, the first thing the first package does is add a regression test that fails because of the defect, before changing the code. If that is not feasible, its instructions must say why.`] : []),
         data('requirements', ctx.doc.requirements),
         data('plan', read('PLAN')),
         data('tasks', read('TASKS')),
       ].join('\n\n'));
-      const problems = planProblems(answer.work_packages);
+      const problems = [...planProblems(answer.work_packages), ...scaffoldProblems(answer.work_packages, templatesDir)];
       if (problems.length > 0) throw new Error(problems.join('; '));
       // Plan and tasks come from a tool; their own fences must not be mistaken for the package block.
       const embedded = (document: string) => document.replaceAll('```json work-packages', '```json');

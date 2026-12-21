@@ -35,6 +35,8 @@ const Repository = z.strictObject({
   db_path: text.optional(),
   timeout_minutes: z.number().positive().max(120).optional(),
   container: CheckContainer.optional(),
+  quick_checks: z.array(z.array(text).min(1)).optional(),
+  repair_attempts: z.number().int().min(0).max(5).optional(),
 });
 const Config = z.strictObject({
   repositories: z.strictObject({ backend: Repository.optional(), frontend: Repository.optional() }),

@@ -137,7 +137,7 @@ function inContainer(container: CheckContainer, runtime: string[], command: stri
 // What docker and podman exit with when the runtime itself failed, as opposed to the command in the container.
 const RUNTIME_FAILED = 125;
 
-function runCheck(command: string[], cwd: string, timeoutMs: number, signal: AbortSignal, contained?: { container: CheckContainer; runtime: string[] }): Promise<string | null> {
+export function runCheck(command: string[], cwd: string, timeoutMs: number, signal: AbortSignal, contained?: { container: CheckContainer; runtime: string[] }): Promise<string | null> {
   if (!command[0]) return Promise.resolve('an empty command is configured');
   const { program, args, env, abandon } = contained ? inContainer(contained.container, contained.runtime, command, cwd) : onThisComputer(command);
   return new Promise((resolve, reject) => {

@@ -37,6 +37,13 @@ export interface RepositoryConfig {
   timeout_minutes?: number | undefined;
   /** Run the checks in a container instead of directly on this computer. */
   container?: CheckContainer | undefined;
+  /**
+   * Cheap commands (lint, type check, unit tests) run on what each work package's agent wrote, before it is committed.
+   * A failure goes back to the same agent. Written by a person, like `checks`.
+   */
+  quick_checks?: string[][] | undefined;
+  /** How many times an agent may be asked to fix what the quick checks found in its package. Defaults to 2. */
+  repair_attempts?: number | undefined;
 }
 
 export interface WorkspaceLiveConfig {

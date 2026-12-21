@@ -287,6 +287,20 @@ describe('planning', () => {
     expect(prompt).toContain('Never tell a package to wait for a confirmation');
     expect(prompt).toContain('<data name="requirements">\nPeople can save web bookmarks and find them again.\n</data>');
   });
+  it('tells the planner which templates the engine can start a new project from, and that it may not write a lockfile', async () => {
+    await withSpec();
+    replies = script(packages);
+    await runner().run(ctx('planning'));
+    const prompt = requests.at(-1)?.prompt ?? '';
+    expect(prompt).toContain('frontend-react (frontend)');
+    expect(prompt).toContain('scaffold');
+    expect(prompt).toContain('package-lock.json');
+  });
+  it('a scaffold from a template that does not exist fails the phase before anyone is asked to approve it', async () => {
+    await withSpec();
+    replies = script([{ ...packages[0], repository: 'frontend', scaffold: { template: 'nope', name: 'web', dependencies: [] } }]);
+    await expect(runner().run(ctx('planning'))).rejects.toThrow('WP-001 asks for the template nope, which does not exist');
+  });
   it('an unsafe work package fails the phase', async () => {
     await withSpec();
     replies = script([{ ...packages[0], allowed_paths: ['.gitlab-ci.yml'] }]);

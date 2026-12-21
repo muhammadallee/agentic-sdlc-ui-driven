@@ -4,14 +4,18 @@
  * Each package gets a fresh checkout of the iteration branch. What it changed is compared with the
  * paths it was given, and either all of it becomes one commit on the branch or none of it does.
  */
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { renderContextFiles } from '../portable/context-files.ts';
 import { hideAgentFiles } from './agent-files.ts';
 import { PhaseBlockedError, type PhaseContext, type PhaseRunner } from '../engine/phase-runner.ts';
-import { ensureRepository, git, iterationBranch, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
+import { ensureRepository, git, iterationBranch, type CheckContainer, type RepositoryConfig, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
+import { runCheck } from './verification.ts';
 import { data, preamble } from './prompt.ts';
 import { agentFor, type Agent } from './runner.ts';
+import { applyDependencies, describeTrailer, LOCKFILE, REQUEST_FILE, takeRequests, trailerFor, TRAILER, type DependencyRequest } from './dependency-requests.ts';
+import { applyScaffold, npmLockOnly, type Installer } from './scaffold.ts';
 import { executionOrder, isProtectedPath, matchesAllowed, mayOverlap, parsePlanBlock, type PlannedPackage } from './work-packages.ts';
 
 export interface ImplementationOptions {
@@ -25,6 +29,12 @@ export interface ImplementationOptions {
   orchestrationFor?: (workspaceId: string) => Promise<string | null>;
   /** Credentials for git operations on a remote, as environment variables. */
   envFor?: (remote: string) => Promise<NodeJS.ProcessEnv>;
+  /** The reviewed templates a scaffold package starts from. Defaults to `templates` beside the guidelines. */
+  templatesDir?: string;
+  /** Writes a lockfile for a new project. Tests replace it; it never receives credentials. */
+  install?: Installer;
+  /** How a container runtime is invoked. Replaced in tests. */
+  containerProgram?: (runtime: CheckContainer['runtime']) => string[];
 }
 
 /** Things that must not exist in an agent's directory at all, found before git looks at it. */
@@ -75,6 +85,27 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
     const commit = (await git(['commit-tree', result, '-p', head, '-m', `${pkg.id}: ${pkg.title}`, '-m', trailer], { gitDir })).trim();
     // Compare-and-swap: fails if anything outside this queue moved the branch.
     await git(['update-ref', branch, commit, head], { gitDir });
+  }
+
+  /** Runs a repository's quick checks on a copy of `tree`. Returns what the first failure said, or null when all passed. */
+  async function quickCheckFailure(ctx: PhaseContext, gitDir: string, tree: string, repository: RepositoryConfig, scratch: string): Promise<string | null> {
+    const dir = join(scratch, `quick-${randomUUID()}`);
+    mkdirSync(dir);
+    try {
+      const at = { gitDir, workTree: dir, indexFile: join(scratch, `quick-index-${randomUUID()}`) };
+      await git(['read-tree', tree], at);
+      await git(['checkout-index', '--all', '--force'], at);
+      const container = repository.container;
+      const contained = container && { container, runtime: options.containerProgram?.(container.runtime) ?? [container.runtime] };
+      for (const command of repository.quick_checks ?? []) {
+        const failure = await runCheck(command, dir, (repository.timeout_minutes ?? 15) * 60_000, ctx.signal, contained);
+        ctx.signal.throwIfAborted();
+        if (failure) return failure;
+      }
+      return null;
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
   }
 
   /** Runs every package once its dependencies are done and nothing running could touch the same files. */
@@ -132,32 +163,75 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
         const content = ctx.inputs[phase];
         return content === undefined ? [] : [data(phase, content)];
       });
-      const restoreAgentFiles = hideAgentFiles(workTree);
-      await agentFor(options.agent, ctx, pkg.id)({
-        cwd: workTree, untrusted: true, access: 'edit', signal: ctx.signal,
-        prompt: [
-          preamble(options.guidelinesDir, ctx),
-          `Implement work package ${pkg.id}: ${pkg.title}`,
-          pkg.instructions,
-          `You may create, change or delete files only under these paths. Anything else causes all of your work to be discarded:\n${pkg.allowed_paths.map((p) => `- ${p}`).join('\n')}`,
-          'A person has approved this plan and nothing is waiting for confirmation. If the instructions leave a choice open, make the choice the specification supports and build it.',
-          'Write the tests for what you build. You cannot run anything; the engine runs the tests afterwards.',
-          ...(ctx.findings ? [`The previous attempt failed verification. Fix what belongs to this package:\n${data('verification', ctx.findings)}`] : []),
-          ...context,
-        ].join('\n\n'),
-      });
-      ctx.signal.throwIfAborted();
-
-      assertPlainTree(workTree, pkg.id);
-      restoreAgentFiles();
+      let scaffolded: string[] | null = null;
+      const repository = options.configFor(ctx.doc.workspace_id).repositories[pkg.repository];
+      const prompt = [
+        preamble(options.guidelinesDir, ctx),
+        `Implement work package ${pkg.id}: ${pkg.title}`,
+        pkg.instructions,
+        `You may create, change or delete files only under these paths. Anything else causes all of your work to be discarded:\n${pkg.allowed_paths.map((p) => `- ${p}`).join('\n')}`,
+        'A person has approved this plan and nothing is waiting for confirmation. If the instructions leave a choice open, make the choice the specification supports and build it.',
+        'Write the tests for what you build. You cannot run anything; the engine runs the tests afterwards.',
+        `You cannot run npm, so never edit package-lock.json. If this package needs a library the repository does not have yet, write ${REQUEST_FILE} in the repository root as {"dependencies":[{"name":"...","version":"1.2.3","dev":false,"reason":"why"}]} with one exact version for each (a range is refused), at most 5. The engine adds them to package.json, writes the lockfile and deletes the file. A person sees what was added when the work is reviewed. Ask only for what the requirements need.`,
+        ...(ctx.findings ? [`The previous attempt failed verification. Fix what belongs to this package:\n${data('verification', ctx.findings)}`] : []),
+        ...context,
+      ].join('\n\n');
+      /** One agent run in the package's checkout. Files that agents load by name are hidden for as long as it runs. */
+      const lockfile = join(workTree, LOCKFILE);
+      const lockText = () => (existsSync(lockfile) ? readFileSync(lockfile, 'utf8') : null);
+      const asked: DependencyRequest[] = [];
+      const work = async (text: string): Promise<void> => {
+        const lockBefore = lockText();
+        const restoreAgentFiles = hideAgentFiles(workTree);
+        await agentFor(options.agent, ctx, pkg.id)({ cwd: workTree, untrusted: true, access: 'edit', signal: ctx.signal, prompt: text });
+        ctx.signal.throwIfAborted();
+        assertPlainTree(workTree, pkg.id);
+        restoreAgentFiles();
+        const wanted = takeRequests(workTree);
+        // A lockfile an agent wrote could point anywhere. Only the installer writes one.
+        if (lockText() !== lockBefore) throw new Error(`${pkg.id} changed ${LOCKFILE}. ${LOCKFILE} is written by the engine from a dependency request; its work was rejected`);
+        if (wanted.length === 0) return;
+        if (!matchesAllowed('package.json', pkg.allowed_paths)) throw new Error(`${pkg.id} asked for a dependency, but package.json is outside its allowed paths; its work was rejected`);
+        await applyDependencies({ workTree, requests: wanted, install: options.install ?? npmLockOnly, signal: ctx.signal });
+        asked.push(...wanted);
+      };
       // --force: an ignore file the agent wrote must not decide which of its writes we get to see.
-      await git(['add', '--all', '--force'], at);
+      const stage = async (): Promise<string> => {
+        await git(['add', '--all', '--force'], at);
+        return (await git(['write-tree'], at)).trim();
+      };
+
+      if (pkg.scaffold) {
+        // The engine makes a new project itself: only a program can write its lockfile.
+        scaffolded = await applyScaffold({ templatesDir: options.templatesDir ?? join(options.guidelinesDir, '..', 'templates'), scaffold: pkg.scaffold, workTree, install: options.install ?? npmLockOnly, signal: ctx.signal });
+      } else {
+        await work(prompt);
+        // The cheap checks of the repository run on a copy of what the agent wrote, so what they leave behind is never committed.
+        // Whatever is left after the last attempt is committed anyway: verification then reports it with everything else.
+        for (let attempt = 0; repository?.quick_checks?.length && attempt < (repository.repair_attempts ?? 2); attempt++) {
+          const failure = await quickCheckFailure(ctx, gitDir, await stage(), repository, scratch);
+          if (!failure) break;
+          await work([
+            prompt,
+            `You already wrote files for this package, and they are in your directory now. The engine ran the repository's quick checks on them and one failed. Fix it by changing only the paths above. You cannot run anything; the engine runs the checks again afterwards.\n${data('check_failure', failure)}`,
+          ].join('\n\n'));
+        }
+      }
+      await stage();
       const changed = (await git(['diff', '--cached', '--name-only', '--no-renames', '-z', head], at)).split('\0').filter(Boolean);
-      const outside = changed.filter((path) => isProtectedPath(path) || !matchesAllowed(path, pkg.allowed_paths));
-      if (outside.length > 0) throw new Error(`${pkg.id} changed ${outside.join(', ')}, which is outside its allowed paths; its work was rejected`);
+      if (scaffolded) {
+        // The engine's own files may include protected ones, such as .gitignore. Anything else is not the template's.
+        const extra = changed.filter((path) => !scaffolded.includes(path));
+        if (extra.length > 0) throw new Error(`${pkg.id} changed ${extra.join(', ')}, which is not part of the template; its work was rejected`);
+      } else {
+        // The lockfile of a dependency the engine added is the engine's own write.
+        const outside = changed.filter((path) => isProtectedPath(path) || !(matchesAllowed(path, pkg.allowed_paths) || (asked.length > 0 && path === LOCKFILE)));
+        if (outside.length > 0) throw new Error(`${pkg.id} changed ${outside.join(', ')}, which is outside its allowed paths; its work was rejected`);
+      }
 
       const tree = (await git(['write-tree'], at)).trim();
-      await movingBranch(() => commitPackage(gitDir, branch, scratch, pkg, trailer, head, tree, changed));
+      const message = [trailer, ...asked.map((request) => trailerFor(pkg.id, request))].join('\n');
+      await movingBranch(() => commitPackage(gitDir, branch, scratch, pkg, message, head, tree, changed));
     } finally {
       rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
@@ -245,6 +319,16 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
       }
 
       const sections = [`# Implementation, pass ${ctx.doc.passes.used}`];
+      // What agents asked the engine to add stays in the commits, so it is listed again after a later pass.
+      const addedByAgents: string[] = [];
+      for (const [role, gitDir] of gitDirs) {
+        const base = config.repositories[role]?.base ?? 'main';
+        const log = await git(['log', '--format=%B', `refs/heads/${base}..refs/heads/${iterationBranch(ctx.doc.id)}`], { gitDir });
+        for (const line of log.split('\n').filter((l) => l.startsWith(TRAILER))) {
+          const described = describeTrailer(line, role);
+          if (described) addedByAgents.push(described);
+        }
+      }
       for (const [role, gitDir] of gitDirs) {
         const base = config.repositories[role]?.base ?? 'main';
         const branch = iterationBranch(ctx.doc.id);
@@ -253,6 +337,7 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
         const note = notes.get(role);
         sections.push(`## ${role}\n\nBranch \`${branch}\` at \`${head}\`.\n\n${files ? `\`\`\`text\n${files}\n\`\`\`` : 'No files changed.'}${note ? `\n\n${note}` : ''}`);
       }
+      if (addedByAgents.length > 0) sections.push(`## Dependencies added by agents\n\nThe engine added these at an agent's request, with exact versions, and wrote the lockfile without running any package's scripts. Check that you want each one.\n\n${addedByAgents.join('\n')}`);
       return { content: `${sections.join('\n\n')}\n` };
     },
   };
