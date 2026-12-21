@@ -7,9 +7,9 @@ As of 18 December 2026, branch `feature-agentic/post-m6-hardening`. Full test ou
 | **Proven** | An automated test on this PC shows it, and nothing external is needed for that to mean something | 19 |
 | **Real run** | Done once against the real gitlab.com sandbox, or recorded from real Claude, by a script that played the person, not through the UI. The in-memory test also passes. Not repeated automatically. [Evidence](evidence/real-gitlab.md) | 15 |
 | **Stand-in** | The automated test passes against the in-memory GitLab, scripted agents or simulated phases. **Never run against the real service** | 10 |
-| **Partly** | Some of it is done. The gap is named | 21 |
+| **Partly** | Some of it is done. The gap is named | 22 |
 | **Blocked** | Needs something this PC did not have | 0 |
-| **Not built** | No implementation, or an implementation nothing uses | 1 |
+| **Not built** | No implementation, or an implementation nothing uses |0 |
 
 Paths below are in `agentic-sdlc/`. `e/` is `engine/test/`, `u/` is `ui/e2e/`.
 
@@ -103,5 +103,5 @@ All of these pass against the in-memory GitLab. None has run against a real one.
 | 62 | Logging, OpenTelemetry, health verified | Partly | `e/conformance.test.ts`. No `System.out`, `printStackTrace` or non-SLF4J logging, no secret in log arguments, and the build must include the actuator and OpenTelemetry or micrometer-tracing. Log levels and redaction are not checked, and the health endpoints are not called |
 | 63 | Generated frontend: strict TS, lint, architecture rules | Partly | `e/conformance.test.ts`. Strict TypeScript, exact react and typescript versions, `lint` and `typecheck` scripts, a dependency rule in ESLint or dependency-cruiser, and no colour literals outside token files. The owner's own check commands still run as before. Never run on a real generated frontend |
 | 64 | Generated frontend: gateway client, auth boundaries | Partly | `e/conformance.test.ts`. Network calls only in `src/api/`, no Basic header or encoded user:password, no credential in browser storage, no secret in a `VITE_` variable. Loading, empty, error and validation flows are not checked |
-| 65 | Generated app: E2E, a11y, responsive, with real backend and Oracle | **Not built** | No full-stack app has been generated and tested this way. (Mission Control's own screens pass axe and a 390 px pass: `u/settings.spec.ts`) |
+| 65 | Generated app: E2E, a11y, responsive, with real backend and Oracle | Partly | A frontend iteration (I-0011, real Claude) was verified by the engine with 17 Playwright tests, desktop and phone, axe at WCAG 2 A and AA, against the delivered backend running on Oracle Free ([run](evidence/real-gitlab.md#a-frontend-iteration-verified-against-the-real-backend-and-oracle-21-december-2026), [output](evidence/fullstack-run.txt)). The scaffold and the check script were made by a person; there is no comparison with the approved design beyond the engine's token rules. (Mission Control's own screens pass axe and a 390 px pass: `u/settings.spec.ts`) |
 | 66 | Text reviewed for clear, humane wording | Partly | Written that way and guided that way. No review was recorded |

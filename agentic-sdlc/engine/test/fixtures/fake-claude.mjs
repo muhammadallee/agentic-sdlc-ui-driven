@@ -1,5 +1,5 @@
 // Stands in for the `claude` executable in tests. Behaviour comes from FAKE_CLAUDE (JSON):
-//   { structured, subtype, cost, hangMs, exitCode, files: {path: content}, dump: path }
+//   { structured, subtype, cost, hangMs, exitCode, isError, resultText, files: {path: content}, dump: path }
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -17,7 +17,8 @@ say({ type: 'system', subtype: 'init', claude_code_version: '2.1.351' });
 if (config.hangMs) await new Promise((r) => setTimeout(r, config.hangMs));
 if (config.subtype !== 'none') {
   say({
-    type: 'result', subtype: config.subtype ?? 'success', is_error: (config.subtype ?? 'success') !== 'success',
+    type: 'result', subtype: config.subtype ?? 'success', is_error: config.isError ?? (config.subtype ?? 'success') !== 'success',
+    ...(config.resultText === undefined ? {} : { result: config.resultText }),
     total_cost_usd: config.cost ?? 0.01, duration_ms: 5,
     ...(config.structured === undefined ? {} : { structured_output: config.structured }),
   });

@@ -56,6 +56,7 @@ const Event = z.object({
   is_error: z.boolean().optional(),
   total_cost_usd: z.number().optional(),
   structured_output: z.unknown().optional(),
+  result: z.unknown().optional(),
   claude_code_version: z.string().optional(),
 });
 type Event = z.infer<typeof Event>;
@@ -163,17 +164,23 @@ export function runClaude<T = undefined>(request: ClaudeRequest<T>): Promise<Cla
       finish();
       reject(new ClaudeError('unavailable', 'Claude Code could not be started. Check that `claude` is installed and on the PATH.'));
     });
-    child.once('close', () => {
+    child.once('close', (code, signal) => {
       finish();
       if (stopped) return reject(stopped);
       const end = result as Event | null;
       if (!end) return reject(new ClaudeError('failed', ['the agent process ended without reporting a result', complaint.trim().split(/\r?\n/)[0]?.slice(0, 300)].filter(Boolean).join(': ')));
       if (end.subtype === 'error_max_budget_usd') return reject(new ClaudeError('budget', `the agent reached its spending limit of $${request.budgetUsd}`, end.total_cost_usd ?? 0));
-      if (end.subtype !== 'success' || end.is_error) return reject(new ClaudeError('failed', `the agent reported ${end.subtype ?? 'an error'}`, end.total_cost_usd ?? 0));
+      if (end.subtype !== 'success' || end.is_error) {
+        // An error under a "success" record (an overloaded service, a usage limit) says what it was in its result text.
+        const said = typeof end.result === 'string' ? end.result.trim().split(/\r?\n/)[0]?.slice(0, 300) : undefined;
+        const what = end.subtype === 'success' ? `the agent reported success but flagged an error${said ? `: ${said}` : ''}` : `the agent reported ${end.subtype ?? 'an error'}`;
+        return reject(new ClaudeError('failed', what, end.total_cost_usd ?? 0));
+      }
+      if (code !== 0 || signal) return reject(new ClaudeError('failed', `the agent reported success but ended with ${signal ?? 'exit code ' + code}`, end.total_cost_usd ?? 0));
       let output: T | undefined;
       if (request.schema) {
         const parsed = request.schema.safeParse(end.structured_output);
-        if (!parsed.success) return reject(new ClaudeError('invalid_output', `the agent's answer did not match the required format: ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`));
+        if (!parsed.success) return reject(new ClaudeError('invalid_output', `the agent's answer did not match the required format: ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`, end.total_cost_usd ?? 0));
         output = parsed.data;
       }
       resolve({ output, costUsd: end.total_cost_usd ?? 0, durationMs: Date.now() - started, version });

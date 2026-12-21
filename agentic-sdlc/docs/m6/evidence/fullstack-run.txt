@@ -1,0 +1,42 @@
+backend up after 14x2s
+backend at http://172.30.26.109:8080
+$ npm ci
+
+added 123 packages, and audited 124 packages in 6s
+
+36 packages are looking for funding
+  run `npm fund` for details
+
+found 0 vulnerabilities
+$ npm run lint
+
+> sandbox-web@0.1.0 lint
+> eslint .
+
+$ npm exec -- tsc -p .
+$ npm exec -- playwright install chromium
+$ npm exec -- playwright test
+
+Running 18 tests using 1 worker
+
+  ok  1 [desktop] › e2e\bookmarks.spec.ts:20:1 › add a bookmark (3.3s)
+  ok  2 [desktop] › e2e\bookmarks.spec.ts:33:1 › add a bookmark with an empty title shows the URL (1.6s)
+  -   3 [desktop] › e2e\bookmarks.spec.ts:43:1 › a 2000-character URL does not scroll sideways on the phone
+  ok  4 [desktop] › e2e\bookmarks.spec.ts:56:1 › empty URL shows an error and stores nothing (1.2s)
+  ok  5 [desktop] › e2e\bookmarks.spec.ts:77:1 › axe on the empty form (1.1s)
+  ok  6 [desktop] › e2e\bookmarks.spec.ts:83:1 › axe with a list (1.4s)
+  ok  7 [desktop] › e2e\smoke.spec.ts:4:1 › the page loads and has no accessibility violations (710ms)
+  ok  8 [desktop] › e2e\smoke.spec.ts:11:1 › the page does not scroll sideways (284ms)
+  ok  9 [desktop] › e2e\smoke.spec.ts:17:1 › the backend answers through the gateway, with Oracle behind it (125ms)
+  ok 10 [phone] › e2e\bookmarks.spec.ts:20:1 › add a bookmark (1.0s)
+  ok 11 [phone] › e2e\bookmarks.spec.ts:33:1 › add a bookmark with an empty title shows the URL (922ms)
+  ok 12 [phone] › e2e\bookmarks.spec.ts:43:1 › a 2000-character URL does not scroll sideways on the phone (838ms)
+  ok 13 [phone] › e2e\bookmarks.spec.ts:56:1 › empty URL shows an error and stores nothing (1.0s)
+  ok 14 [phone] › e2e\bookmarks.spec.ts:77:1 › axe on the empty form (1.1s)
+  ok 15 [phone] › e2e\bookmarks.spec.ts:83:1 › axe with a list (1.3s)
+  ok 16 [phone] › e2e\smoke.spec.ts:4:1 › the page loads and has no accessibility violations (738ms)
+  ok 17 [phone] › e2e\smoke.spec.ts:11:1 › the page does not scroll sideways (265ms)
+  ok 18 [phone] › e2e\smoke.spec.ts:17:1 › the backend answers through the gateway, with Oracle behind it (124ms)
+
+  1 skipped
+  17 passed (22.9s)

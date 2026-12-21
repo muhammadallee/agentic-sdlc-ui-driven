@@ -162,3 +162,21 @@ Same PC, same temporary WSL distro (rebuilt, Oracle Free again pinned by digest)
 | Recovery | The project was un-archived and the release resumed: tags created in the backend and orchestration, assets published, **PUBLISHED**. Three tags on gitlab.com |
 
 **Not shown.** The partial tag came from a refused request, not from a lost reply (the read-back after a failed call is the same code, the lost reply itself is still only tested in memory). The frontend repository had no commit in I-0009, so a manual fix across both repositories is still not shown. The person in every step was a script.
+
+
+## A frontend iteration verified against the real backend and Oracle (21 December 2026)
+
+**The check.** The frontend's owner check (`fullstack-check.mjs`, a throwaway script of the probe) starts the delivered backend inside the temporary WSL distro against Oracle Free, then runs `npm ci`, `npm run lint`, `tsc` and `playwright test` in the frontend checkout, for a desktop (1280 px) and a phone (375 px) project, through a proxy that plays the gateway and adds the Basic credentials. The engine ran it as the repository's check, with its 40 minute limit. The backend needed one fix first: the seeded `SpikeApplication` had no `main` method (a reference class for tests), so a person added it through a merge request.
+
+**I-0011 ("Bookmarks page", brownfield, real Claude Sonnet).** The frontend repository had been given a scaffold by a person (AUTO-ADR-075). Requirements: list and add bookmarks through the real API, loading, empty and error states, accessibility, 375 px, Playwright tests without mocks, axe.
+
+| What happened | Result |
+|---|---|
+| I-0010, first attempt | Planning stopped on "the agent reported success": an error flagged under a success record, with no text. The runner now says what it was. The second run of the same phase worked, so it was transient |
+| I-0010, implementation | Three passes ended in manual fix on the engine's own rules: no lint script, no dependency architecture rule, a direct network call. The scaffold lacked them. Cancelled |
+| I-0011, three passes | The lint, type check and the Playwright tests against the real backend passed. Convergence kept asking for `quickstart.md` and `research.md`, which the engine keeps itself (AUTO-ADR-075) |
+| After the prompt fix, one more pass | Verification passed, G5 approved, merge request merged, pipeline succeeded, **COMPLETED** |
+
+Re-run on the delivered branch ([output](fullstack-run.txt)): **17 tests passed** (desktop and phone): adding a bookmark, an empty title showing the URL, an empty URL showing an error and storing nothing, a 2000-character URL not scrolling sideways on the phone, axe (WCAG 2 A and AA) on the empty form and on a list, and the smoke tests including one that the backend answers with Oracle behind it. Claude: 30 calls, 7.84 dollars over both iterations.
+
+**Not shown.** The check was written by a person, not generated or reviewed by the iteration. The frontend repository was scaffolded by a person. "Approved design" is checked only as far as the engine's token and gateway rules; no screenshot comparison exists. Everything ran on one PC with a script as the person.

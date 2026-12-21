@@ -93,6 +93,11 @@ describe('results', () => {
   it('when the CLI refuses to start, its own message is in the error', async () => {
     await expect(run({ subtype: 'none', stderr: 'Error: --frobnicate is not a known option\nsecond line', exitCode: 1 })).rejects.toThrow('Error: --frobnicate is not a known option');
   });
+  it('an error the service reports under a success record says what it was, so a person can act on it', async () => {
+    const error = await run({ isError: true, resultText: 'API Error: 529 overloaded_error\nsecond line', cost: 0.01 }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ kind: 'failed', costUsd: 0.01 });
+    expect((error as Error).message).toBe('the agent reported success but flagged an error: API Error: 529 overloaded_error');
+  });
   it('running out of budget is reported as such', async () => {
     await expect(run({ subtype: 'error_max_budget_usd', exitCode: 1 })).rejects.toMatchObject({ kind: 'budget' });
   });

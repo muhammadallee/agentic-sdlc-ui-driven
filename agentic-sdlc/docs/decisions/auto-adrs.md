@@ -851,3 +851,17 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Refusing until a person edits the manifest by hand: nothing in the product writes manifests by hand. Guessing the baseline from the newest tag: the backend has none.
 - Impact: Releasing after adding a repository works and shows its whole history for acceptance, which is long for a repository that existed for a while.
 - Revisit when: A person wants to say "this repository started at this commit" instead of accepting each commit.
+
+## AUTO-ADR-075: A frontend that agents extend needs an owner-made scaffold; the convergence check ignores the engine's own Spec Kit documents
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-21 · Milestone: after M6
+- Question: The first two attempts at a frontend iteration (I-0010, I-0011 before the fixes) ended in manual fix. Why, and what changes?
+- Context: Agents have no shell, so they cannot run `npm install` and cannot make a lockfile. The engine's conformance rules require a lint script, a dependency architecture rule, a typed gateway client in `src/api/` and design tokens. A frontend repository with none of that cannot pass, whatever the agent writes. Separately, the plan told implementers to write `research.md` and `quickstart.md` into a repository, but the engine keeps those documents with the iteration, so convergence reported them missing three times.
+- Decision: The owner (a person, in practice) gives a brownfield frontend its scaffold through a merge request: pinned dependencies and lockfile, strict TypeScript, ESLint with a `no-restricted-imports` rule, the gateway client, design tokens, Playwright with a desktop and a phone project, and axe. Iterations then add features to it. The convergence prompt now says the Spec Kit documents are kept by the engine and their absence is never missing work, and the planning guideline says never to assign a task that writes one into a repository.
+- Alternatives considered:
+  - Let the agent scaffold the project: it cannot produce a lockfile, and a pinned lockfile is a mandatory control.
+  - Give agents a shell: the plan forbids it.
+  - Relax the conformance rules for the first iteration: they are mandatory controls.
+- Impact: A greenfield frontend still starts with a person's scaffold. No automatic scaffolding step exists. The scaffold had to use TypeScript 6.0 because the lint plugin does not support 7 yet (decision C10 of M0 still holds).
+- Revisit when: A scaffolding step run by the engine, with a reviewed template, is wanted.

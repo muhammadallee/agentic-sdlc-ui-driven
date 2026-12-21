@@ -286,6 +286,12 @@ describe('convergence', () => {
     await run();
     expect(requests[0]?.prompt ?? '').toMatch(/require some dependencies of every backend.*spring-boot-starter-actuator.*micrometer-tracing.*never report them/s);
   });
+  it('is told that the Spec Kit documents are kept by the engine, so their absence is not missing work', async () => {
+    implemented('frontend', { 'src/app.js': 'export {}\n' });
+    configure([node('process.exit(0)')]);
+    await run();
+    expect(requests[0]?.prompt ?? '').toMatch(/research\.md.*quickstart\.md.*kept by the engine.*never report their absence/s);
+  });
   it('is told which files this iteration changed, so files that were already there are not blamed on it', async () => {
     implemented('frontend', { 'src/app.js': 'export {}\n', '.gitlab-ci.yml': 'test:\n  script: [true]\n' });
     configure([node('process.exit(0)')]);
