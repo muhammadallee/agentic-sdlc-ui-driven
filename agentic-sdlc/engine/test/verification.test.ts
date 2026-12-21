@@ -10,6 +10,7 @@ import { PhaseBlockedError, type PhaseContext } from '../src/engine/phase-runner
 import type { IterationDoc } from '../src/engine/types.ts';
 import type { WorkspaceLiveConfig } from '../src/live/repositories.ts';
 import type { Agent, AgentRequest } from '../src/live/runner.ts';
+import { renderPlanBlock } from '../src/live/work-packages.ts';
 import { verificationRunner } from '../src/live/verification.ts';
 
 const guidelinesDir = fileURLToPath(new URL('../../guidelines', import.meta.url));
@@ -33,7 +34,7 @@ const ctx = (): PhaseContext => ({
   doc: { id: 'I-0001', workspace_id: 'ws-1', title: 'Bookmarks', flow: 'feature', mode: 'live', passes: { used: passes, max: 3, current_counted: true } } as IterationDoc,
   phase: 'verification', generation: 1, inputs: {}, findings: null, signal: new AbortController().signal,
 });
-const run = () => verificationRunner({
+const run = (context = ctx()) => verificationRunner({
   dataDir, guidelinesDir, agent,
   configFor: () => config,
   oracleFor: () => oracle,
@@ -41,7 +42,7 @@ const run = () => verificationRunner({
     mkdirSync(join(dir, '.specify'), { recursive: true });
     return Promise.resolve();
   },
-}).run(ctx());
+}).run(context);
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -253,12 +254,60 @@ describe('conformance rules (AC-58 to AC-64)', () => {
 });
 
 describe('Oracle (AC-57)', () => {
+  it.each([
+    ['create table if /* note */ not exists t (id number);', 'IF NOT EXISTS'],
+    ['CREATE TABLE t (id NUMBER, "enabled" BOOLEAN NOT NULL);', 'BOOLEAN'],
+    ['ALTER TABLE t ADD enabled boolean;', 'BOOLEAN'],
+    ['alter table t modify (enabled boolean default true);', 'BOOLEAN'],
+    ['CREATE OR REPLACE JSON RELATIONAL DUALITY VIEW entries AS SELECT 1 FROM dual;', 'DUALITY'],
+  ])('rejects %s for the Oracle 19c target even with passing commands', async (sql, feature) => {
+    const path = 'src/main/resources/db/migration/V2__bookmarks.sql';
+    implemented('backend', { [path]: sql });
+    configure([node('process.exit(0)')], 'backend');
+    const output = await run();
+    expect(output.verification?.passed).toBe(false);
+    expect(output.verification?.findings).toContain(path);
+    expect(output.verification?.findings).toContain('Oracle 19c');
+    expect(output.verification?.findings).toContain(feature);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('allows PL/SQL booleans, comments, quoted text and a numeric flag on 19c', async () => {
+    implemented('backend', { 'db/migration/V1__flags.sql': `
+      -- create table if not exists t (flag boolean);
+      /* CREATE JSON RELATIONAL DUALITY VIEW x */
+      CREATE TABLE t ("BOOLEAN" number(1) check ("BOOLEAN" in (0, 1)));
+      INSERT INTO messages VALUES ('CREATE TABLE t (flag BOOLEAN)');
+      DECLARE flag BOOLEAN := FALSE; BEGIN NULL; END;
+    ` });
+    configure([node('process.exit(0)')], 'backend');
+    expect((await run()).verification?.passed).toBe(true);
+  });
+
   it('backend work cannot be verified without a ready Oracle environment', async () => {
     implemented('backend', { 'src/App.java': 'class App {}\n' });
     configure([node('process.exit(0)')], 'backend');
     oracle = { ready: false, reason: 'No Oracle profile is linked to this workspace.' };
     await expect(run()).rejects.toThrow(PhaseBlockedError);
     await expect(run()).rejects.toThrow(/No Oracle profile is linked/);
+  });
+  it('blocks a missing planned repository before running checks', async () => {
+    implemented('frontend', {});
+    configure([node('process.exit(0)')]);
+    const context = ctx();
+    context.inputs.planning = renderPlanBlock([{ id: 'WP-001', title: 'API', instructions: 'Build API', repository: 'backend', allowed_paths: ['src/**'], depends_on: [] }]);
+    await expect(run(context)).rejects.toThrow(/planned backend repository is missing/);
+  });
+  it('does not require Oracle just because planning read the unchanged backend', async () => {
+    implemented('frontend', { 'src/app.js': 'export const n = 1;' });
+    implemented('backend', {});
+    git(join(dataDir, 'repositories/ws-1/I-0001/backend.git'), 'update-ref', 'refs/heads/feature-agentic/i-0001', 'main');
+    configure([node('process.exit(0)')]);
+    config.repositories.backend = { remote: 'unused', base: 'main', checks: [] };
+    oracle = { ready: false, reason: 'not configured' };
+    const output = await run();
+    expect(output.verification?.passed).toBe(true);
+    expect(output.content).not.toContain('- backend:');
   });
   it('frontend-only work does not need it', async () => {
     implemented('frontend', {});
@@ -399,6 +448,18 @@ describe('the manual-fix report (AC-13)', () => {
     configure([node('process.exit(1)')]);
     await run();
     expect(existsSync(report())).toBe(false);
+  });
+  it('keeps command arguments and credential-shaped output out of retries and reports', async () => {
+    implemented('frontend', {});
+    const marker = 'glpat-' + 'x'.repeat(24);
+    configure([node(`console.error("diagnostic ${marker}"); process.exit(1); // private-argument`)]);
+    passes = 3;
+    const output = await run();
+    for (const text of [JSON.stringify(output), readFileSync(report(), 'utf8')]) {
+      expect(text).toContain('diagnostic [removed]');
+      expect(text).not.toContain(marker);
+      expect(text).not.toContain('private-argument');
+    }
   });
   it('is written when the last pass fails, with what failed, the branch and where to push', async () => {
     implemented('frontend', {});

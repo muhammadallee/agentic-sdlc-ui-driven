@@ -102,7 +102,7 @@ export interface GateViews {
   documents: { path: string; viewed: boolean }[];
 }
 export interface IterationWork {
-  budget: { limit_usd: number; spent_usd: number };
+  budget: { limit_usd: number; spent_usd: number; reserved_usd?: number };
   runs: { id: string; phase: PhaseName; label: string; status: 'running' | 'succeeded' | 'failed' | 'interrupted'; cost_usd: number; error: string | null }[];
   attempts: { id: string; phase: PhaseName; status: 'succeeded' | 'failed' | 'interrupted'; error: string | null; started_at: string }[];
 }

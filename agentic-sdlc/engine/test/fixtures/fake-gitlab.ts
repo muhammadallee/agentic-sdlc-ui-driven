@@ -199,7 +199,10 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
         const to = commits.findIndex((x) => x.sha === url.searchParams.get('to'));
         if (from < 0 || to < 0) return [404, {}];
         const changed = commits[from]?.tree !== commits[to]?.tree;
-        return [200, { commits: commits.slice(from + 1, to + 1).map((x) => ({ id: x.sha })), diffs: changed ? [{ new_path: 'changed' }] : [], compare_timeout: false }];
+        const prefix = `${project.id}/${url.searchParams.get('to')}/`;
+        const paths = [...fake.files.keys()].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
+        const diffs = (paths.length ? paths : ['changed']).map((path) => ({ old_path: path, new_path: path }));
+        return [200, { commits: commits.slice(from + 1, to + 1).map((x) => ({ id: x.sha })), diffs: changed ? diffs : [], compare_timeout: false }];
       }
       if (a === 'repository' && b === 'commits' && method === 'POST') {
         const branch = String(body.branch);

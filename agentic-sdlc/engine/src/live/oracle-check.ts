@@ -4,7 +4,8 @@
  * never sees them. Exit code 0 is a pass.
  */
 import { execFile } from 'node:child_process';
-import { checkEnvironment, redactSecrets } from './check-environment.ts';
+import { checkEnvironment } from './check-environment.ts';
+import { redactSecrets } from '../platform/redaction.ts';
 
 export interface OracleCheckOutcome {
   passed: boolean;

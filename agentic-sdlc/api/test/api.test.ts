@@ -324,6 +324,16 @@ describe('event stream', () => {
   it('replays persisted events from the start', async () => {
     expect(await read({}, '', 3)).toEqual([1, 2, 3]);
   });
+  it('drains more than one page on an idle connection', async () => {
+    const owner = { id: 'owner', role: 'owner' as const };
+    const ws = engine.listWorkspaces()[0]!;
+    for (let i = 0; i < 501; i++) {
+      engine.createIteration(owner, { workspace_id: ws.id, title: 'Replay ' + i, flow: 'feature', requirements: 'r' }, { idempotency_key: randomUUID() });
+    }
+    const ids = engine.events(0, 2000).map((event) => event.id);
+    expect(ids.length).toBeGreaterThan(1000);
+    expect(await read({}, '', ids.length)).toEqual(ids);
+  }, 30_000);
   it('resumes after the cursor in Last-Event-ID, with no gaps or duplicates', async () => {
     expect(await read({ 'last-event-id': '2' }, '', 1)).toEqual([3]);
   });

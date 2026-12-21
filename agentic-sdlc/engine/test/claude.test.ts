@@ -98,6 +98,11 @@ describe('results', () => {
     expect(error).toMatchObject({ kind: 'failed', costUsd: 0.01 });
     expect((error as Error).message).toBe('the agent reported success but flagged an error: API Error: 529 overloaded_error');
   });
+  it('redacts provider diagnostics while preserving the failure reason', async () => {
+    const token = 'glpat-' + 'a'.repeat(24);
+    await expect(run({ isError: true, resultText: 'Overloaded ' + token })).rejects.toThrow('Overloaded [removed]');
+    await expect(run({ subtype: 'none', stderr: 'Startup failed ' + token })).rejects.toThrow('Startup failed [removed]');
+  });
   it('running out of budget is reported as such', async () => {
     await expect(run({ subtype: 'error_max_budget_usd', exitCode: 1 })).rejects.toMatchObject({ kind: 'budget' });
   });
@@ -107,6 +112,12 @@ describe('results', () => {
 });
 
 describe('stopping', () => {
+  it('rejects a success record from a process that exited unsuccessfully', async () => {
+    await expect(run({ exitCode: 7, cost: 0.12 })).rejects.toMatchObject({ kind: 'failed', costUsd: 0.12 });
+  });
+  it('accounts for billed malformed output', async () => {
+    await expect(run({ structured: 4, cost: 0.12 }, { schema: z.string() })).rejects.toMatchObject({ kind: 'invalid_output', costUsd: 0.12 });
+  });
   it('kills a run that exceeds its time limit', async () => {
     const started = Date.now();
     await expect(run({ hangMs: 60_000 }, { timeoutMs: 1500 })).rejects.toMatchObject({ kind: 'timeout' });

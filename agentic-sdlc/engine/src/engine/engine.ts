@@ -89,7 +89,7 @@ export interface AgentRunRecord {
 }
 
 export interface IterationWork {
-  budget: { limit_usd: number; spent_usd: number };
+  budget: { limit_usd: number; spent_usd: number; reserved_usd?: number };
   runs: AgentRunRecord[];
   /** Finished attempts at phases, including the ones that failed or were interrupted. */
   attempts: JournalRows['jobs'];
@@ -237,7 +237,7 @@ export function openEngine(options: EngineOptions): Engine {
     addJob: db.prepare<[string, string, string, number, string]>("INSERT INTO jobs (id, iteration_id, phase, generation, status, started_at) VALUES (?, ?, ?, ?, 'running', ?)"),
     endJob: db.prepare<[string, string | null, string, string]>('UPDATE jobs SET status = ?, error = ?, ended_at = ? WHERE id = ?'),
     interruptJobs: db.prepare<[string]>("UPDATE jobs SET status = 'interrupted', error = 'engine stopped while the job was running', ended_at = ? WHERE status = 'running'"),
-    addRun: db.prepare<[string, string, string, string, string]>("INSERT INTO agent_runs (id, iteration_id, phase, label, status, started_at) VALUES (?, ?, ?, ?, 'running', ?)"),
+    addRun: db.prepare<[string, string, string, string, string, number]>("INSERT INTO agent_runs (id, iteration_id, phase, label, status, started_at, cost_usd) VALUES (?, ?, ?, ?, 'running', ?, ?)"),
     endRun: db.prepare<[string, string | null, number, string, string]>('UPDATE agent_runs SET status = ?, error = ?, cost_usd = ?, ended_at = ? WHERE id = ?'),
     interruptRuns: db.prepare<[string]>("UPDATE agent_runs SET status = 'interrupted', ended_at = ? WHERE status = 'running'"),
     runs: db.prepare<[string], AgentRunRecord>('SELECT id, phase, label, status, cost_usd, error, started_at, ended_at FROM agent_runs WHERE iteration_id = ? ORDER BY rowid'),
@@ -246,23 +246,41 @@ export function openEngine(options: EngineOptions): Engine {
   };
 
   function budgetOf(doc: IterationDoc): IterationWork['budget'] {
-    const spent = sql.runs.all(doc.id).reduce((total, run) => total + run.cost_usd, 0);
-    return { limit_usd: settingsOf(doc).iteration_budget_usd + (doc.budget_extra_usd ?? 0), spent_usd: Math.round(spent * 100) / 100 };
+    let spent = 0;
+    let reserved = 0;
+    for (const run of sql.runs.all(doc.id)) {
+      if (run.status === 'running' || run.status === 'interrupted') reserved += run.cost_usd;
+      else spent += run.cost_usd;
+    }
+    return {
+      limit_usd: settingsOf(doc).iteration_budget_usd + (doc.budget_extra_usd ?? 0),
+      spent_usd: spent,
+      ...(reserved > 0 ? { reserved_usd: reserved } : {}),
+    };
   }
 
   function agentRuns(id: string, phase: PhaseName): AgentRuns {
     return {
       async track(label, run) {
-        const { limit_usd, spent_usd } = budgetOf(load(id));
-        if (spent_usd >= limit_usd) throw new PhaseBlockedError(`This iteration has reached its spending limit of $${limit_usd.toFixed(2)} (spent $${spent_usd.toFixed(2)}). Raise the limit to continue, or cancel the iteration.`);
         const runId = randomUUID();
-        sql.addRun.run(runId, id, phase, label, now());
+        // Reserve before yielding to another worker. Interrupted runs retain their upper
+        // bound across restarts. A settled run replaces the reservation with reported cost.
+        const cap = db.transaction(() => {
+          const doc = load(id);
+          const settings = settingsOf(doc);
+          const { limit_usd: limit, spent_usd, reserved_usd = 0 } = budgetOf(doc);
+          const remaining = Math.floor((limit - spent_usd - reserved_usd) * 1e6) / 1e6;
+          if (remaining <= 0) throw new PhaseBlockedError(`This iteration has reached its spending limit of $${limit.toFixed(2)} including reservations. Check running or interrupted agents before raising the limit.`);
+          const allowance = Math.min(settings.agent_call_budget_usd, remaining);
+          sql.addRun.run(runId, id, phase, label, now(), allowance);
+          return allowance;
+        }).immediate();
         let cost = 0;
         const end = (status: string, error: string | null) => {
           if (!closed) sql.endRun.run(status, error, cost, now(), runId);
         };
         try {
-          const result = await run((usd) => void (cost += usd));
+          const result = await run((usd) => void (cost += usd), cap);
           end('succeeded', null);
           return result;
         } catch (e) {
@@ -550,6 +568,26 @@ export function openEngine(options: EngineOptions): Engine {
     }
   }
 
+  /** Hash the same bytes we pass to the runner. Never adopt edits to a reviewed generation. */
+  function verifiedInputs(doc: IterationDoc): Partial<Record<PhaseName, string>> {
+    const inputs: Partial<Record<PhaseName, string>> = {};
+    for (const phase of phasesOf(doc.flow)) {
+      const artifact = doc.artifacts[phase];
+      if (!artifact) continue;
+      let bytes: Buffer;
+      try {
+        bytes = readFileSync(resolveInside(options.dataDir, artifact.path));
+      } catch {
+        throw new PhaseBlockedError(`Cannot read ${artifact.path}. Restore the recorded file before unblocking.`);
+      }
+      if (sha256(bytes) !== artifact.sha256) {
+        throw new PhaseBlockedError(`${artifact.path} changed outside the engine. Restore the recorded file before unblocking. Use Fix at a gate to request changes.`);
+      }
+      inputs[phase] = bytes.toString('utf8');
+    }
+    return inputs;
+  }
+
   async function runLivePhase(doc: IterationDoc, phase: PhaseName, generation: number, signal: AbortSignal): Promise<Outcome> {
     const runner = options.liveRunner;
     if (!runner) throw new PhaseBlockedError(NO_LIVE_RUNNER);
@@ -557,13 +595,10 @@ export function openEngine(options: EngineOptions): Engine {
     const base = `artifacts/${doc.id}/${phase}.g${generation}`;
     const path = `${base}.md`;
     const sidecar = `${base}.result.json`;
+    const inputs = verifiedInputs(doc);
     let output = savedOutput(phase, path, sidecar);
     const sideEffect = output ? 'reconciled' : 'written';
     if (!output) {
-      const inputs: Partial<Record<PhaseName, string>> = {};
-      for (const [name, artifact] of Object.entries(doc.artifacts) as [PhaseName, { path: string; sha256: string }][]) {
-        inputs[name] = readFileSync(resolveInside(options.dataDir, artifact.path), 'utf8');
-      }
       output = parsePhaseOutput(phase, await runner.run({ doc, phase, generation, inputs, findings: doc.findings ?? null, signal, agents: agentRuns(doc.id, phase) }));
       if (closed) throw new Error('the engine closed while this phase was running');
       const absolute = resolveInside(options.dataDir, path);

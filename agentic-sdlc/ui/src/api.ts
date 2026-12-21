@@ -11,12 +11,25 @@ export class ApiError extends Error {
 
 let csrfToken = '';
 
-async function request<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
+/** One wizard owns these keys until it closes, including retries after a lost reply. */
+export function createSubmissionKeys() {
+  const actions = new Map<string, string>();
+  return (body: unknown) => {
+    const fingerprint = JSON.stringify(body);
+    const existing = actions.get(fingerprint);
+    if (existing) return existing;
+    const key = crypto.randomUUID();
+    actions.set(fingerprint, key);
+    return key;
+  };
+}
+
+async function request<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown, actionKey?: string): Promise<T> {
   const headers: Record<string, string> = {};
   if (method !== 'GET') {
     headers['content-type'] = 'application/json';
     headers['x-csrf-token'] = csrfToken;
-    headers['idempotency-key'] = crypto.randomUUID();
+    headers['idempotency-key'] = actionKey ?? crypto.randomUUID();
   }
   const res = await fetch(`/api/v1${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const json: unknown = await res.json();
@@ -59,8 +72,8 @@ export const api = {
   readiness: (workspaceId: string) => request<OracleReadiness>('GET', `/workspaces/${encodeURIComponent(workspaceId)}/database/readiness`),
   runOracleCheck: (workspaceId: string) => request<OracleReadiness>('POST', `/workspaces/${encodeURIComponent(workspaceId)}/database/check`, {}),
   preview: (name: string) => request<{ simulated: boolean; projects: string[] }>('POST', '/workspaces/preview', { name }),
-  createWorkspace: (name: string) => request<Workspace>('POST', '/workspaces', { name }),
-  createIteration: (input: { workspace_id: string; title: string; flow: string; requirements: string; mode?: 'simulated' | 'live'; limits?: Partial<Preferences>; defect?: { id: string; reproduction: string; expected: string } }) => request<Accepted>('POST', '/iterations', input),
+  createWorkspace: (name: string, key?: string) => request<Workspace>('POST', '/workspaces', { name }, key),
+  createIteration: (input: { workspace_id: string; title: string; flow: string; requirements: string; mode?: 'simulated' | 'live'; limits?: Partial<Preferences>; defect?: { id: string; reproduction: string; expected: string } }, key?: string) => request<Accepted>('POST', '/iterations', input, key),
   manualFixStatus: (id: string) => request<ManualFixRepository[]>('GET', `${iterationPath(id)}/manual-fix`),
   publishManualFix: (id: string) => request<ManualFixRepository[]>('POST', `${iterationPath(id)}/manual-fix/publish`, {}),
   importManualFix: (id: string) => request<ManualFixImport[]>('POST', `${iterationPath(id)}/manual-fix/import`, {}),

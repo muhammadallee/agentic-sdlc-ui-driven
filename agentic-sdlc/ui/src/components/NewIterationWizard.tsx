@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api.ts';
+import { api, createSubmissionKeys } from '../api.ts';
 import type { Preferences, SettingBounds, Workspace } from '../types.ts';
 import { LimitsFields, differences, parseDraft, toDraft, type Draft } from './LimitsFields.tsx';
 import { Modal } from './Modal.tsx';
@@ -31,6 +31,7 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
   const [mode, setMode] = useState<'simulated' | 'live'>('simulated');
   const [defaults, setDefaults] = useState<{ values: Preferences; bounds: SettingBounds } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [keyFor] = useState(createSubmissionKeys);
   const creating = workspaceId === '';
 
   useEffect(() => {
@@ -78,11 +79,12 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
     void run(async () => {
       let id = workspaceId;
       if (creating) {
-        id = (await api.createWorkspace(newName.trim())).id;
+        id = (await api.createWorkspace(newName.trim(), keyFor({ name: newName.trim() }))).id;
         // If the next call fails, a retry must not create a second workspace.
         setWorkspaceId(id);
       }
-      onCreated((await api.createIteration({ workspace_id: id, title: title.trim(), flow, requirements: requirements.trim(), ...(mode === 'live' ? { mode } : {}), ...(isDefect ? { defect } : {}), ...(limits ? { limits } : {}) })).iteration_id);
+      const input = { workspace_id: id, title: title.trim(), flow, requirements: requirements.trim(), ...(mode === 'live' ? { mode } : {}), ...(isDefect ? { defect } : {}), ...(limits ? { limits } : {}) };
+      onCreated((await api.createIteration(input, keyFor(input))).iteration_id);
     });
   }
 

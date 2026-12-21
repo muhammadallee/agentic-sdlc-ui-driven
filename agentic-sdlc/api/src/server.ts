@@ -236,14 +236,26 @@ export function buildServer(options: ServerOptions) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
     res.write(': connected\n\n');
     // Always read from the journal, so replay and live delivery are the same code path.
+    let paused = false;
     const pump = () => {
-      for (const event of engine.events(cursor)) {
-        res.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`);
+      if (paused || res.destroyed) return;
+      const page = engine.events(cursor, 1000);
+      for (const event of page) {
         cursor = event.id;
+        if (!res.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`)) {
+          paused = true;
+          res.once('drain', () => {
+            paused = false;
+            pump();
+          });
+          return;
+        }
       }
+      // Yield between pages even if there are no further live notifications.
+      if (page.length === 1000) setImmediate(pump);
     };
     const off = engine.onEvent(pump);
-    const heartbeat = setInterval(() => res.write(': keep-alive\n\n'), 15_000);
+    const heartbeat = setInterval(() => !paused && res.write(': keep-alive\n\n'), 15_000);
     streams.add(res);
     res.on('close', () => {
       off();

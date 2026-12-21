@@ -10,7 +10,7 @@ import type { IterationDoc, PhaseName } from './types.ts';
 
 /** Records the agent runs of a phase and refuses to start one once the iteration's spending limit is reached. */
 export interface AgentRuns {
-  track<T>(label: string, run: (onCost: (usd: number) => void) => Promise<T>): Promise<T>;
+  track<T>(label: string, run: (onCost: (usd: number) => void, budgetUsd: number) => Promise<T>): Promise<T>;
 }
 
 export interface PhaseContext {

@@ -52,7 +52,7 @@ async function protectReleaseTags(client: ReleaseClient, projectId: number): Pro
   await client.protectTags(projectId, TAG_PATTERN, MAINTAINER);
 }
 
-export async function tagRelease(client: ReleaseClient, intent: ReleaseIntent): Promise<TagResult> {
+export async function tagRelease(client: ReleaseClient, intent: ReleaseIntent, beforeCreate?: () => Promise<string | null>): Promise<TagResult> {
   const missing: Component[] = [];
   const done: Role[] = [];
   try {
@@ -71,6 +71,11 @@ export async function tagRelease(client: ReleaseClient, intent: ReleaseIntent): 
     let failure: string | null = null;
     try {
       await protectReleaseTags(client, component.project_id);
+      // Tag protection and earlier repositories may have taken time. Check again before each write.
+      const blocked = await beforeCreate?.();
+      if (blocked) return done.length === 0
+        ? { status: 'failed', reason: blocked }
+        : { status: 'partial', reason: blocked, done, missing: missing.slice(index).map((c) => c.role) };
       await client.createTag(component.project_id, tagName(intent), component.sha, tagMessage(intent));
     } catch (error) {
       failure = messageOf(error);

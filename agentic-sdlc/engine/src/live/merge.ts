@@ -64,19 +64,22 @@ export function mergeRunner(options: MergeOptions): PhaseRunner {
     for (const role of ROLES) {
       const gitDir = repositoryPath(options.dataDir, ctx.doc.workspace_id, ctx.doc.id, role);
       const repository = config.repositories[role];
-      if (!existsSync(gitDir) || !repository) continue;
+      const recorded = new RegExp(`^- ${role}: \`([0-9a-f]{40,64})\`$`, 'm').exec(ctx.inputs.verification ?? '')?.[1];
+      if (!existsSync(gitDir) || !repository) {
+        if (recorded) {
+          throw new PhaseBlockedError(`The ${role} was verified but its repository or configuration is missing. Restore it before merging.`);
+        }
+        continue;
+      }
       const branch = `refs/heads/${iterationBranch(ctx.doc.id)}`;
-      const files = (await git(['diff', '--name-only', `refs/heads/${repository.base}...${branch}`], { gitDir })).trim();
+      const head = (await git(['rev-parse', branch], { gitDir })).trim();
+      if (recorded && recorded !== head) throw new PhaseBlockedError(`The ${role} branch changed after it was verified and approved (verified ${recorded}, now ${head}). Nothing was pushed.`);
+      const files = (await git(['diff', '--name-only', `refs/heads/${repository.base}...${head}`], { gitDir })).trim();
       if (!files) continue;
-      found.push({ role, gitDir, head: (await git(['rev-parse', branch], { gitDir })).trim(), base: repository.base, remote: repository.remote });
+      if (!recorded) throw new PhaseBlockedError(`There is no verification record for the ${role}, so its branch was not pushed.`);
+      found.push({ role, gitDir, head, base: repository.base, remote: repository.remote });
     }
     return found;
-  }
-
-  function assertVerified(ctx: PhaseContext, change: Change): void {
-    const recorded = new RegExp(`^- ${change.role}: \`([0-9a-f]{40,64})\`$`, 'm').exec(ctx.inputs.verification ?? '')?.[1];
-    if (!recorded) throw new PhaseBlockedError(`There is no verification record for the ${change.role}, so its branch was not pushed.`);
-    if (recorded !== change.head) throw new PhaseBlockedError(`The ${change.role} branch changed after it was verified and approved (verified ${recorded}, now ${change.head}). Nothing was pushed.`);
   }
 
   /** What still stands between this repository and being done, or null when it is done. */
@@ -123,8 +126,6 @@ export function mergeRunner(options: MergeOptions): PhaseRunner {
     async run(ctx) {
       const all = await changes(ctx);
       if (all.length === 0) return { content: '# Merge\n\nNo repository was changed by this iteration, so there is nothing to merge.\n' };
-      // Every repository is checked before the first push, so a problem in one leaves all of them unpublished.
-      for (const change of all) assertVerified(ctx, change);
       const target = await options.gitlabFor(ctx.doc.workspace_id);
       if (!target) throw new PhaseBlockedError('GitLab is not set up for this workspace, or no token is stored for it. Set it up, then unblock.');
       const ids = new Map<RepositoryRole, number>();

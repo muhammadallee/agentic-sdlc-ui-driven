@@ -18,7 +18,9 @@ import { runSpecKitStep } from '../speckit/adapter.ts';
 import { data, preamble } from './prompt.ts';
 import { git, iterationBranch, repositoryPath, type CheckContainer, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
 import { hideAgentFiles } from './agent-files.ts';
-import { checkEnvironment, SECRETS } from './check-environment.ts';
+import { checkEnvironment } from './check-environment.ts';
+import { redactSecrets, SECRETS } from '../platform/redaction.ts';
+import { parsePlanBlock } from './work-packages.ts';
 import { conformanceFindings, type Repo } from './conformance.ts';
 import { agentFor, type Agent } from './runner.ts';
 
@@ -58,12 +60,34 @@ function declaredIn(content: string): string {
   return content.replace(/<!--[\s\S]*?-->/g, '').replace(/<bannedDependencies>[\s\S]*?<\/bannedDependencies>/g, '');
 }
 
+/** AUTO-ADR-076. Screen changed migration DDL before relying on a newer test database.
+ * This covers the documented examples, not arbitrary dynamic SQL or PL/SQL. */
+function oracle19cFindings(path: string, sql: string): string[] {
+  // Mask literals, quoted identifiers and comments without joining neighboring tokens.
+  const statements = sql.replace(/--[^\r\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"/g,
+    (token) => token.startsWith('"') ? ' quoted_identifier ' : ' ').split(';');
+  const findings = new Set<string>();
+  for (const statement of statements) {
+    if (!/\b(?:CREATE|ALTER)\b/i.test(statement)) continue;
+    if (/\b(?:TABLE|INDEX|SEQUENCE|VIEW|SYNONYM|TRIGGER|TYPE|FUNCTION|PROCEDURE|PACKAGE|USER)\s+IF\s+NOT\s+EXISTS\b/i.test(statement)) {
+      findings.add('IF NOT EXISTS in DDL');
+    }
+    if (/\bJSON\s+RELATIONAL\s+DUALITY\s+VIEW\b/i.test(statement)) findings.add('JSON RELATIONAL DUALITY VIEW');
+    if (/\b(?:CREATE\s+(?:(?:GLOBAL|PRIVATE)\s+TEMPORARY\s+)?TABLE|ALTER\s+TABLE)\b/i.test(statement)
+      && /(?:[(,]|\bADD\b|\bMODIFY\b)\s*[A-Z_][\w$#]*\s+BOOLEAN\b/i.test(statement)) {
+      findings.add('a native BOOLEAN column. Use NUMBER(1) with a check constraint');
+    }
+  }
+  return [...findings].map((issue) => 'backend: ' + path + ' targets Oracle 19c. Remove ' + issue + '.');
+}
+
 async function staticFindings(target: Target): Promise<string[]> {
   const gitDir = target.gitDir;
   const changed = (await git(['diff', '--name-only', '--no-renames', '--diff-filter=AM', '-z', `refs/heads/${target.base}...${target.head}`], { gitDir })).split('\0').filter(Boolean);
   const findings: string[] = [];
   for (const path of changed) {
     const content = await git(['cat-file', 'blob', `${target.head}:${path}`], { gitDir });
+    if (target.role === 'backend' && /\.sql$/i.test(path)) findings.push(...oracle19cFindings(path, content));
     for (const [what, pattern] of SECRETS) {
       if (pattern.test(content)) findings.push(`${target.role}: ${path} contains what looks like ${what}. Remove it and read the value from configuration.`);
     }
@@ -143,7 +167,7 @@ export function runCheck(command: string[], cwd: string, timeoutMs: number, sign
   return new Promise((resolve, reject) => {
     execFile(program, args, { cwd, env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 32 * 1024 * 1024, signal, windowsHide: true }, (error, stdout, stderr) => {
       if (!error) return resolve(null);
-      const tail = `${stdout}\n${stderr}`.trim().slice(-4000);
+      const tail = redactSecrets(`${stdout}\n${stderr}`).trim().slice(-4000);
       if (contained && !signal.aborted && !error.killed && (error.code === RUNTIME_FAILED || typeof error.code === 'string')) {
         const detail = tail || (error.code ?? error.message);
         return reject(new PhaseBlockedError(`The checks are set to run in a container, but ${contained.container.runtime} could not be started. Nothing was run on this computer instead. Fix the container runtime or the image, then unblock.\n\n${String(detail)}`));
@@ -166,13 +190,22 @@ async function checkout(target: Target, into: string, indexFile: string): Promis
 export function verificationRunner(options: VerificationOptions): PhaseRunner {
   async function targets(ctx: PhaseContext): Promise<Target[]> {
     const config = options.configFor(ctx.doc.workspace_id);
+    const planned = new Set(ctx.inputs.planning ? parsePlanBlock(ctx.inputs.planning).map((pkg) => pkg.repository) : []);
     const found: Target[] = [];
     for (const role of ROLES) {
       const gitDir = repositoryPath(options.dataDir, ctx.doc.workspace_id, ctx.doc.id, role);
-      if (!existsSync(gitDir)) continue;
-      const repository = config.repositories[role];
-      if (!repository || repository.checks.length === 0) throw new PhaseBlockedError(`This iteration changed the ${role}, but no checks are configured for the ${role}. Add the commands that build and test it to the workspace's live configuration, then unblock.`);
+      if (!existsSync(gitDir)) {
+        if (planned.has(role)) throw new PhaseBlockedError(`The planned ${role} repository is missing. Restore it before verification.`);
+        continue;
+      }
       const head = (await git(['rev-parse', `refs/heads/${iterationBranch(ctx.doc.id)}`], { gitDir })).trim();
+      const repository = config.repositories[role];
+      // Reading code for planning also creates a local branch at the base commit.
+      if (repository && !planned.has(role)) {
+        const base = (await git(['rev-parse', `refs/heads/${repository.base}`], { gitDir })).trim();
+        if (base === head) continue;
+      }
+      if (!repository || repository.checks.length === 0) throw new PhaseBlockedError(`This iteration changed the ${role}, but no checks are configured for the ${role}. Add the commands that build and test it to the workspace's live configuration, then unblock.`);
       found.push({ role, gitDir, head, base: repository.base, checks: repository.checks, container: repository.container, timeoutMs: repository.timeout_minutes === undefined ? undefined : Math.round(repository.timeout_minutes * 60_000) });
     }
     if (found.length === 0) throw new PhaseBlockedError('There is no implemented code to verify for this iteration.');
@@ -272,14 +305,14 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
         for (const target of all) {
           const dir = join(scratch, target.role);
           await checkout(target, dir, join(scratch, `index-${target.role}`));
-          for (const command of target.checks) {
+          for (const [index, command] of target.checks.entries()) {
             const container = target.container;
             const contained = container && { container, runtime: options.containerProgram?.(container.runtime) ?? [container.runtime] };
             const failure = await runCheck(command, dir, target.timeoutMs ?? options.checkTimeoutMs ?? 15 * 60_000, ctx.signal, contained);
             ctx.signal.throwIfAborted();
-            const shown = command.join(' ');
+            const shown = `check ${index + 1}`;
             const where = container ? ` (in ${container.image}, ${container.network === 'none' ? 'no network' : 'with network'})` : '';
-            lines.push(`- ${failure ? 'FAILED' : 'passed'}: ${target.role} \`${shown.replaceAll('`', "'")}\`${where}`);
+            lines.push(`- ${failure ? 'FAILED' : 'passed'}: ${target.role} \`${shown}\`${where}`);
             if (failure) findings.push(`${target.role}: \`${shown}\` ${failure}`);
           }
         }

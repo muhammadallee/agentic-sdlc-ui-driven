@@ -105,6 +105,14 @@ describe('opening merge requests (AC-06)', () => {
     expect(git(remotes.backend ?? '', 'rev-parse', BRANCH)).toBe(heads.backend);
     expect(requests('backend')).toMatchObject([{ source_branch: BRANCH, target_branch: 'main', state: 'opened', title: 'I-0001: Saved bookmarks' }]);
   });
+  it('refuses to drop a verified participant when its configuration disappears', async () => {
+    implemented('backend', { changed: true });
+    implemented('frontend', { changed: true });
+    delete config.repositories.backend;
+    await blockedWith(/backend.*verified/i);
+    expect(gl.mergeRequests).toEqual([]);
+    expect(() => git(remotes.frontend ?? '', 'rev-parse', '--verify', BRANCH)).toThrow();
+  });
   it('a repository the iteration did not change gets no branch and no merge request', async () => {
     implemented('backend', { changed: true });
     implemented('frontend', { changed: false });

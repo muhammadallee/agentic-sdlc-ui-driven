@@ -8,7 +8,8 @@ import { GitLabError, parseBaseUrl } from './client.ts';
 
 const sha = z.string().regex(/^[0-9a-f]{40,64}$/);
 const Commits = z.array(z.object({ id: sha }));
-const Comparison = z.object({ commits: Commits, diffs: z.array(z.unknown()), compare_timeout: z.boolean().default(false) });
+const FileChange = z.object({ old_path: z.string().min(1), new_path: z.string().min(1) });
+const Comparison = z.object({ commits: Commits, diffs: z.array(FileChange), compare_timeout: z.boolean().default(false) });
 const Pipelines = z.array(z.object({ id: z.int(), sha, ref: z.string(), source: z.string(), status: z.string() }));
 const Jobs = z.array(z.object({ id: z.int(), name: z.string(), status: z.string(), allow_failure: z.boolean() }));
 const TagProtection = z.object({ create_access_levels: z.array(z.object({ access_level: z.int().nullable() })) });
@@ -24,7 +25,7 @@ export interface ReleaseLink {
 
 export interface ReleaseClient {
   /** What `candidate` adds on top of `baseline`, and whether the files differ between the two. */
-  compare(projectId: number, baseline: string, candidate: string): Promise<{ treeChanged: boolean; commits: string[] }>;
+  compare(projectId: number, baseline: string, candidate: string): Promise<{ treeChanged: boolean; commits: string[]; paths: string[] }>;
   pipelines(projectId: number, commit: string): Promise<PipelineFact[]>;
   jobs(projectId: number, pipelineId: number): Promise<JobFact[]>;
   /** The commits a merged request from `source` brought into `target`, or null if none was merged. */
@@ -100,7 +101,9 @@ export function createReleaseClient(options: { baseUrl: string; token: string; t
       const [trees, history] = [await get(Comparison, query(true)), await get(Comparison, query(false))];
       if (!trees || !history) throw new GitLabError('unexpected', `GitLab could not compare ${baseline.slice(0, 12)} with ${candidate.slice(0, 12)} in project ${projectId}`);
       if (trees.compare_timeout || history.compare_timeout) throw new GitLabError('unexpected', `GitLab timed out comparing ${baseline.slice(0, 12)} with ${candidate.slice(0, 12)}, so the difference is unknown`);
-      return { treeChanged: trees.diffs.length > 0, commits: history.commits.map((c) => c.id) };
+      // Both sides of a rename must be in scope.
+      const paths = [...new Set(trees.diffs.flatMap((diff) => [diff.old_path, diff.new_path]))];
+      return { treeChanged: paths.length > 0, commits: history.commits.map((c) => c.id), paths };
     },
     pipelines: (projectId, commit) => all(Pipelines, `/projects/${projectId}/pipelines?sha=${enc(commit)}`),
     jobs: (projectId, pipelineId) => all(Jobs, `/projects/${projectId}/pipelines/${pipelineId}/jobs?include_retried=true`),

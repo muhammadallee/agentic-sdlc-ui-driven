@@ -73,7 +73,8 @@ function mergeDocs(head = sha('7'), version = '1.0.0.0') {
   const mr = [...gl.mergeRequests].reverse().find((m) => m.state === 'opened' && m.source_branch.startsWith(`feature-agentic/release-${version}`));
   if (!mr) throw new Error('no documentation merge request was opened');
   mr.commits = [gl.projects.get('acme/agentic-sdlc')?.branches.get(mr.source_branch) ?? ''];
-  gl.mergeInto(ops, mr.iid, head, `docs-${version}`);
+  // A reauthorization reuses the version but the generated notes contain a new release ID.
+  gl.mergeInto(ops, mr.iid, head, `docs-${mr.source_branch}`);
 }
 async function untilPipelines() {
   await authorize();
@@ -200,6 +201,25 @@ describe('documents first (AC-37)', () => {
     await settle();
     expect(gl.mergeRequests.filter((m) => m.project_id === ops)).toHaveLength(1);
   });
+  it('rejects an unrelated file inside the documents MR and never trusts it after cancellation', async () => {
+    await authorize();
+    await settle();
+    const mr = gl.mergeRequests.find((m) => m.project_id === ops && m.state === 'opened')!;
+    gl.files.set(`${ops}/${mr.source_branch}/src/unrelated.ts`, new Uint8Array([42]));
+    mergeDocs();
+    const blocked = await settle();
+    expect(blocked).toMatchObject({ state: 'BLOCKED', status: expect.stringContaining('src/unrelated.ts') });
+    expect(tags()).toEqual([]);
+    service.command(owner, blocked.id, { type: 'cancel', expected_revision: blocked.revision });
+    expect((await service.preview(ws)).unapproved).toContainEqual({ role: 'orchestration', sha: sha('7') });
+  });
+  it('does not auto-approve a documents branch merged after cancellation', async () => {
+    await authorize();
+    const waiting = await settle();
+    service.command(owner, waiting.id, { type: 'cancel', expected_revision: waiting.revision });
+    mergeDocs();
+    expect((await service.preview(ws)).unapproved).toContainEqual({ role: 'orchestration', sha: sha('7') });
+  });
   it('once it is merged, the orchestration repository is a changed participant', async () => {
     const doc = await untilPipelines();
     expect(doc.state).toBe('WAITING_PIPELINES');
@@ -287,6 +307,31 @@ describe('tagging and publishing', () => {
     pipeline(web);
     pipeline(ops);
   }
+  it('checks main again after the tag intent is saved (AC-38)', async () => {
+    await green();
+    await service.tick();
+    await service.tick();
+    expect(service.get('R-0001').state).toBe('TAGGING');
+    gl.commit(web, sha('e'), 'late');
+    expect(await settle()).toMatchObject({ state: 'BLOCKED', status: expect.stringContaining('frontend') });
+    expect(tags()).toEqual([]);
+  });
+  it('records the green pipeline that actually allowed tagging', async () => {
+    await green();
+    await service.tick();
+    await service.tick();
+    pipeline(web);
+    expect((await settle()).evidence.frontend?.pipeline_id).toBe(pipelineId);
+  });
+  it('preserves partial tags when even an unchanged participant drifts on resume', async () => {
+    await green();
+    gl.failOn('POST', new RegExp(`/projects/${ops}/repository/tags`));
+    const partial = await settle();
+    gl.commit(api, sha('e'), 'late');
+    service.command(owner, partial.id, { type: 'resume', expected_revision: partial.revision });
+    expect(await settle()).toMatchObject({ state: 'PARTIAL_TAG', status: expect.stringContaining('backend') });
+    expect(tags()).toEqual([`${web}/v1.0.0.0`]);
+  });
   it('the last green pipeline is enough: changed repositories are tagged and published with no further click (AC-33, AC-36)', async () => {
     await green();
     const doc = await settle();

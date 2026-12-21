@@ -30,10 +30,11 @@ function save(name: string, content: unknown): void {
 
 function Spending({ iteration, work, role, act }: { iteration: Iteration; work: IterationWork; role: Role; act: (fn: () => Promise<unknown>) => void }) {
   const [amount, setAmount] = useState('');
-  const { limit_usd, spent_usd } = work.budget;
+  const { limit_usd, spent_usd, reserved_usd = 0 } = work.budget;
+  const committed = spent_usd + reserved_usd;
   const value = Number(amount);
   const allowed = role === 'owner' || role === 'approver';
-  const over = spent_usd >= limit_usd;
+  const over = committed >= limit_usd;
   return (
     <section aria-labelledby="spending-heading" className={`${card} flex flex-col gap-md`}>
       <h2 id="spending-heading" className="font-h3 text-h3 text-foreground">Spending</h2>
@@ -41,9 +42,9 @@ function Spending({ iteration, work, role, act }: { iteration: Iteration; work: 
         <span className="font-mono tabular-nums">{usd(spent_usd)} of {usd(limit_usd)}</span> spent on agents for this iteration.
       </p>
       <div className="h-2 rounded-full bg-surface-sunken border border-border overflow-hidden" aria-hidden="true">
-        <div className={`h-full ${over ? 'bg-danger' : 'bg-primary'}`} style={{ width: `${Math.min(100, (spent_usd / limit_usd) * 100)}%` }} />
+        <div className={`h-full ${over ? 'bg-danger' : 'bg-primary'}`} style={{ width: `${Math.min(100, (committed / limit_usd) * 100)}%` }} />
       </div>
-      <p className="font-body text-body-sm text-foreground-muted">No new agent starts once the limit is reached. An agent that is already running finishes its run.</p>
+      <p className="font-body text-body-sm text-foreground-muted">{reserved_usd > 0 ? `${usd(reserved_usd)} reserved for running or interrupted agents. Check interrupted runs before raising the limit.` : 'Each new agent reserves up to its per-run limit from the remaining funds.'}</p>
       <form className="flex flex-wrap items-end gap-sm" onSubmit={(e) => {
         e.preventDefault();
         if (!(value > 0)) return;
@@ -72,7 +73,7 @@ function Runs({ work }: { work: IterationWork }) {
           {work.runs.map((run) => (
             <li key={run.id} className={`${sunken} flex flex-wrap items-baseline justify-between gap-sm`}>
               <span className="font-body text-body-sm text-foreground"><strong>{run.label}</strong> · {phaseLabels[run.phase] ?? run.phase}</span>
-              <span className="font-label text-label text-foreground-muted">{run.status} · <span className="font-mono tabular-nums">{usd(run.cost_usd)}</span></span>
+              <span className="font-label text-label text-foreground-muted">{run.status} · <span className="font-mono tabular-nums">{usd(run.cost_usd)}{run.status === 'running' || run.status === 'interrupted' ? ' reserved' : ''}</span></span>
               {run.error && <span className="basis-full font-body text-body-sm text-on-danger-muted break-words">{run.error}</span>}
             </li>
           ))}

@@ -1,6 +1,6 @@
 /** How the engine drives a live iteration. The phase runner is scripted here; the real one has its own tests. */
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -100,6 +100,32 @@ describe('what the runner is given and what is kept', () => {
     const artifact = doc().artifacts.requirements;
     expect(readFileSync(join(dataDir, artifact?.path ?? ''), 'utf8')).toBe('# requirements by the runner, generation 1\n');
     expect(doc().gate?.artifact_hashes[artifact?.path ?? '']).toBe(artifact?.sha256);
+  });
+  it.each(['requirements', 'planning', 'verification'] as const)('blocks changed %s after approval before dispatch, even after restart', async (phase) => {
+    if (phase === 'requirements') {
+      await toG1();
+      approve('G1');
+    } else {
+      await toG4();
+      approve('G4');
+      if (phase === 'verification') {
+        await idle();
+        approve('G5');
+      }
+    }
+    const path = join(dataDir, doc().artifacts[phase]!.path);
+    const original = readFileSync(path);
+    const before = calls.length;
+    engine.close();
+    writeFileSync(path, 'edited after approval');
+    open();
+    await idle();
+    expect(calls).toHaveLength(before);
+    expect(doc()).toMatchObject({ state: 'BLOCKED', blocker: expect.stringContaining(phase) });
+    writeFileSync(path, original);
+    run({ type: 'unblock' });
+    await idle();
+    expect(calls.length).toBeGreaterThan(before);
   });
   it('later phases receive the current upstream documents', async () => {
     await toG1();

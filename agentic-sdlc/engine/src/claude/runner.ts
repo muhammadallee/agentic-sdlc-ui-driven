@@ -9,6 +9,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
+import { redactSecrets } from '../platform/redaction.ts';
 
 export type ClaudeErrorKind = 'unavailable' | 'unsafe_workspace' | 'timeout' | 'canceled' | 'budget' | 'failed' | 'invalid_output';
 
@@ -17,7 +18,7 @@ export class ClaudeError extends Error {
   /** What the run had cost when it failed, if the CLI reported it. */
   readonly costUsd: number;
   constructor(kind: ClaudeErrorKind, message: string, costUsd = 0) {
-    super(message);
+    super(redactSecrets(message));
     this.name = 'ClaudeError';
     this.kind = kind;
     this.costUsd = costUsd;
@@ -84,9 +85,11 @@ function findAgentConfiguration(dir: string, within = ''): string | null {
   return null;
 }
 
-function killTree(pid: number): void {
+function killTree(pid: number, fallback: () => void): void {
   if (process.platform === 'win32') {
-    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], () => undefined);
+    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { timeout: 5000, windowsHide: true }, (error) => {
+      if (error) fallback();
+    });
     return;
   }
   try {
@@ -137,7 +140,9 @@ export function runClaude<T = undefined>(request: ClaudeRequest<T>): Promise<Cla
     let stopped: ClaudeError | null = null;
     const stop = (error: ClaudeError) => {
       stopped ??= error;
-      if (child.pid !== undefined) killTree(child.pid);
+      if (child.pid !== undefined) killTree(child.pid, () => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      });
     };
     const timer = setTimeout(() => stop(new ClaudeError('timeout', `the agent did not finish within ${Math.round(request.timeoutMs / 1000)}s and was stopped`)), request.timeoutMs);
     const onAbort = () => stop(new ClaudeError('canceled', 'the run was canceled'));

@@ -84,10 +84,27 @@ describe('what agents did is recorded', () => {
     engine.close();
     open();
     expect(engine.work(id).runs).toEqual([expect.objectContaining({ status: 'interrupted' })]);
+    expect(engine.work(id).budget).toMatchObject({ spent_usd: 0, reserved_usd: 1 });
   });
 });
 
 describe('the spending limit', () => {
+  it('reserves concurrent calls and limits a call to the remaining funds', async () => {
+    const caps: number[] = [];
+    work = async (ctx) => {
+      const agent = agentFor((request) => {
+        caps.push(request.budgetUsd!);
+        request.onCost?.(0.6);
+        return Promise.resolve(undefined as never);
+      }, ctx, 'concurrent');
+      await Promise.all([call(agent), call(agent), call(agent)]);
+    };
+    const id = start();
+    await engine.runUntilIdle();
+    expect(caps).toEqual([1]);
+    expect(engine.work(id).budget.spent_usd).toBe(0.6);
+    expect(engine.getIteration(id).state).toBe('BLOCKED');
+  });
   it('stops the next agent from starting once it is reached, and asks a person', async () => {
     price = 0.6;
     work = async (_, agent) => {

@@ -71,6 +71,8 @@ export interface ReleaseDoc {
   /** As they will be tagged. Differs from `authorized` only by the merged release documents. */
   components: ReleaseComponent[];
   accepted_commits: string[];
+  /** Only commits from a checked documentation diff may be reused after cancellation. */
+  verified_docs?: { project_id: number; commits: string[] };
   /** The profile as it was when the release was authorized. Later edits do not apply to it. */
   required_jobs: ReleaseProfile['jobs'] | null;
   evidence: Partial<Record<Role, { pipeline_id: number; job_ids: number[] }>>;
@@ -244,7 +246,8 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
     const orchestrationId = connection.projects.orchestration;
     if (orchestrationId !== undefined) {
       for (const canceled of releases.filter((r) => r.state === 'CANCELED')) {
-        for (const commit of (await connection.release.mergedCommits(orchestrationId, docsBranch(canceled), 'main')) ?? []) {
+        if (canceled.verified_docs?.project_id !== orchestrationId) continue;
+        for (const commit of canceled.verified_docs.commits) {
           leftovers.add(commit);
           approved.add(commit);
         }
@@ -327,7 +330,7 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
   async function drift(connection: ReleaseConnection, components: readonly ReleaseComponent[]): Promise<string | null> {
     for (const component of components) {
       const head = await headOf(connection, component.project_id, 'main');
-      if (head !== component.candidate) return `${component.role}: main is at ${head ? short(head) : 'nothing'}, but this release was prepared for ${short(component.candidate)}. Cancel it and authorize a new one for the current state.`;
+      if (head !== component.candidate) return `${component.role}: main is at ${head ? short(head) : 'nothing'}, but this release was prepared for ${short(component.candidate)}. Reconcile the changed main branch before continuing.`;
     }
     return null;
   }
@@ -393,13 +396,21 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
         const added = await connection.release.compare(project, orchestration.candidate, head);
         const stranger = added.commits.find((commit) => !merged.includes(commit));
         if (stranger) return block(doc, `orchestration: main contains commit ${short(stranger)}, which did not come with the release documents. Cancel this release and authorize a new one that takes it into account.`);
-        for (const file of repositoryFiles(doc)) {
+        const documents = repositoryFiles(doc);
+        const allowed = new Set(documents.map((file) => file.path));
+        if (!added.paths.length || !added.commits.length) return block(doc, 'orchestration: the release documents merge has no verifiable changes.');
+        const unexpected = added.paths.find((path) => !allowed.has(path));
+        if (unexpected) return block(doc, `orchestration: the release documents merge also changed ${unexpected}. Review this change separately before authorizing a new release.`);
+        for (const file of documents) {
           if (!same(await connection.release.file(project, file.path, head), file.content)) return block(doc, `orchestration: ${file.path} on main is not the document that was generated for this release.`);
         }
         const moved = await drift(connection, doc.authorized.filter((c) => c.role !== 'orchestration'));
         if (moved) return block(doc, moved);
         const components = doc.authorized.map((c) => (c.role === 'orchestration' ? { ...c, candidate: head, changed: true, commits: c.commits + added.commits.length } : c));
-        return step(doc, 'await_pipelines', ['docs_merged_via_mr'], 'Waiting for the required pipelines.', (d) => void (d.components = components));
+        return step(doc, 'await_pipelines', ['docs_merged_via_mr'], 'Waiting for the required pipelines.', (d) => {
+          d.components = components;
+          d.verified_docs = { project_id: project, commits: added.commits };
+        });
       }
 
       case 'WAITING_PIPELINES': {
@@ -441,10 +452,20 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
           return existing > 0 ? step(doc, 'partial_tag', ['some_but_not_all_tags_created'], reason) : block(doc, reason);
         };
         // A resume can come long after the evidence was gathered, and a required pipeline can have been re-run since.
-        const { failed, waiting } = await judge(connection, doc);
-        if (failed.length > 0 || waiting.length > 0) return stop([...failed, ...waiting].join('\n'));
-        const result = await tagRelease(connection.release, intent);
-        if (result.status === 'tagged') return step(doc, 'tags_verified', ['all_intended_tags_verified_remotely'], 'All tags are in place.');
+        let evidence = doc.evidence;
+        const revalidate = async () => {
+          const checks = await judge(connection, doc);
+          const reasons = [...checks.failed, ...checks.waiting];
+          if (reasons.length) return reasons.join('\n');
+          const moved = await drift(connection, doc.components);
+          if (moved) return moved;
+          evidence = checks.evidence;
+          return null;
+        };
+        const reason = await revalidate();
+        if (reason) return stop(reason);
+        const result = await tagRelease(connection.release, intent, revalidate);
+        if (result.status === 'tagged') return step(doc, 'tags_verified', ['all_intended_tags_verified_remotely'], 'All tags are in place.', (d) => void (d.evidence = evidence));
         if (result.status === 'partial') return step(doc, 'partial_tag', ['some_but_not_all_tags_created'], `Created for ${result.done.join(', ')}; not yet for ${result.missing.join(', ')}. ${result.reason}`);
         return stop(result.reason);
       }

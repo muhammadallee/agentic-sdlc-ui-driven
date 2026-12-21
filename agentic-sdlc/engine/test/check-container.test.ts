@@ -117,7 +117,8 @@ describe('with a stand-in runtime', () => {
   it('the report says the check ran in a container', async () => {
     configure([['npm', 'test']], { image: 'node:22' });
     const output = await run({ containerProgram: standIn(0) });
-    expect(output.content).toContain('passed: frontend `npm test` (in node:22, no network)');
+    expect(output.content).toContain('passed: frontend `check 1` (in node:22, no network)');
+    expect(output.content).not.toContain('npm test');
   });
   it('a failing command is an ordinary failed check', async () => {
     configure([['npm', 'test']], { image: 'node:22' });

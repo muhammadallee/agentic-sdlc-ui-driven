@@ -20,10 +20,10 @@ afterEach(() => gl.close());
 
 describe('comparing commits', () => {
   it('lists what the candidate adds, oldest first, and says whether the files differ', async () => {
-    expect(await client.compare(id, sha('a'), sha('b'))).toEqual({ treeChanged: true, commits: [sha('b')] });
+    expect(await client.compare(id, sha('a'), sha('b'))).toEqual({ treeChanged: true, commits: [sha('b')], paths: ['changed'] });
   });
   it('commits that end where they started leave the files unchanged', async () => {
-    expect(await client.compare(id, sha('a'), sha('c'))).toEqual({ treeChanged: false, commits: [sha('b'), sha('c')] });
+    expect(await client.compare(id, sha('a'), sha('c'))).toEqual({ treeChanged: false, commits: [sha('b'), sha('c')], paths: [] });
   });
   it('a commit that does not exist is an error, not "no changes"', async () => {
     await expect(client.compare(id, sha('a'), sha('f'))).rejects.toMatchObject({ kind: 'unexpected' });

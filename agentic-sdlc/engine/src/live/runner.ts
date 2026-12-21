@@ -42,7 +42,7 @@ export type Agent = <T = undefined>(request: AgentRequest<T>) => Promise<T>;
 export function agentFor(agent: Agent, ctx: PhaseContext, label: string): Agent {
   const { agents } = ctx;
   if (!agents) return (request) => agent({ ...own(ctx), ...request });
-  return (request) => agents.track(label, (onCost) => agent({ ...own(ctx), ...request, onCost }));
+  return (request) => agents.track(label, (onCost, cap) => agent({ ...own(ctx), ...request, budgetUsd: Math.min(cap, request.budgetUsd ?? cap), onCost }));
 }
 
 /** What the iteration chose for its agents. Missing for an iteration that started before it chose. */
