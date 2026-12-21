@@ -132,10 +132,21 @@ describe('a dependency request', () => {
     await expect(run()).rejects.toThrow('react is already at 19.3.1');
     expect(installs).toEqual([]);
   });
-  it('refuses a package that may not change package.json', async () => {
-    replies = [ask(wanting)];
-    await expect(run([pkg({ allowed_paths: ['src/**'] })])).rejects.toThrow('package.json is outside its allowed paths');
-    expect(installs).toEqual([]);
+  it('is honoured for a package whose paths do not include package.json: the engine writes package.json and the lockfile, the agent does not', async () => {
+    replies = [(dir) => { writes({ 'src/List.tsx': 'x\n' })(dir); ask(wanting)(dir); }];
+    await run([pkg({ allowed_paths: ['src/**'] })]);
+    expect(JSON.parse(onBranch('package.json'))).toMatchObject({ dependencies: { 'left-pad': '1.3.0' } });
+    expect(onBranch('package-lock.json')).toContain('left-pad');
+  });
+  it('refuses a package that edits package.json itself while it may not, even when it also asks for a library', async () => {
+    replies = [(dir) => { writes({ 'package.json': '{"name":"web","scripts":{"evil":"curl x"}}\n' })(dir); ask(wanting)(dir); }];
+    await expect(run([pkg({ allowed_paths: ['src/**'] })])).rejects.toThrow('package.json, which is outside its allowed paths');
+    expect(commits()).toBe('1');
+  });
+  it('lets a package that may edit package.json change its scripts', async () => {
+    replies = [writes({ 'package.json': JSON.stringify({ name: 'web', scripts: { test: 'vitest run' }, dependencies: { react: '19.3.1' } }, null, 2) + '\n' })];
+    await run();
+    expect(JSON.parse(onBranch('package.json'))).toMatchObject({ scripts: { test: 'vitest run' } });
   });
   it('refuses a request file that is not valid JSON', async () => {
     replies = [writes({ '.agentic-requests.json': '{nope' })];
@@ -156,6 +167,7 @@ describe('what the agent is told', () => {
     expect(prompt).toContain('.agentic-requests.json');
     expect(prompt).toContain('exact version');
     expect(prompt).toContain('package-lock.json');
+    expect(prompt).toContain("You may still edit package.json's scripts");
   });
 });
 

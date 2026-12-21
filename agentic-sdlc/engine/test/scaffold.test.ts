@@ -123,19 +123,27 @@ const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user
 describe('the implementation phase', () => {
   let config: WorkspaceLiveConfig;
   let agentCalls: number;
-  const agent: Agent = <T>(): Promise<T> => {
+  let prompts: string[];
+  /** Does what the test says the agent does, in the directory it was given. Without a script it must not be called. */
+  let script: ((dir: string) => void) | null;
+  const agent: Agent = <T>(request: { cwd: string; prompt: string }): Promise<T> => {
     agentCalls += 1;
-    return Promise.reject(new Error('the agent must not run for a scaffold'));
+    prompts.push(request.prompt);
+    if (!script) return Promise.reject(new Error('the agent must not run for a scaffold'));
+    script(request.cwd);
+    return Promise.resolve(undefined as T);
   };
-  const ctx = (packages: PlannedPackage[]): PhaseContext => ({
-    doc: { id: 'I-0001', workspace_id: 'ws-1', title: 'Bookmarks', flow: 'feature', mode: 'live', passes: { used: 1, max: 3, current_counted: true } } as IterationDoc,
-    phase: 'implementation', generation: 1, inputs: { planning: renderPlanBlock(packages) }, findings: null, signal: new AbortController().signal,
+  const ctx = (packages: PlannedPackage[], pass = 1, findings: string | null = null): PhaseContext => ({
+    doc: { id: 'I-0001', workspace_id: 'ws-1', title: 'Bookmarks', flow: 'feature', mode: 'live', passes: { used: pass, max: 3, current_counted: true } } as IterationDoc,
+    phase: 'implementation', generation: 1, inputs: { planning: renderPlanBlock(packages) }, findings, signal: new AbortController().signal,
   } as PhaseContext);
-  const run = (packages: PlannedPackage[], installer: Installer = install) => implementationRunner({ dataDir: join(tmp, 'data'), guidelinesDir, agent, configFor: () => config, install: installer }).run(ctx(packages));
+  const run = (packages: PlannedPackage[], installer: Installer = install, pass = 1, findings: string | null = null) => implementationRunner({ dataDir: join(tmp, 'data'), guidelinesDir, agent, configFor: () => config, install: installer }).run(ctx(packages, pass, findings));
   const clone = () => join(tmp, 'data/repositories/ws-1/I-0001/frontend.git');
 
   beforeEach(() => {
     agentCalls = 0;
+    prompts = [];
+    script = null;
     const seed = join(tmp, 'seed');
     mkdirSync(seed);
     git(seed, 'init', '-q', '-b', 'main');
@@ -161,6 +169,21 @@ describe('the implementation phase', () => {
     await run([scaffoldPackage()]);
     await run([scaffoldPackage()]);
     expect(installed).toHaveLength(1);
+  });
+  it('is not made again in a later pass: the project it started is already on the branch', async () => {
+    await run([scaffoldPackage()], install, 1);
+    await run([scaffoldPackage()], install, 2);
+    expect(installed).toHaveLength(1);
+    expect(git(clone(), 'rev-list', '--count', 'feature-agentic/i-0001')).toBe('2');
+  });
+  it('lets the agent of a scaffold package fix what verification found in a later pass, inside the package paths, without starting the project again', async () => {
+    await run([scaffoldPackage()], install, 1);
+    script = (dir) => writeFileSync(join(dir, 'tsconfig.json'), '{"include":["src","test"]}\n');
+    await run([scaffoldPackage({ allowed_paths: ['package.json', 'tsconfig.json'] })], install, 2, 'tsconfig.json does not include test');
+    expect(installed).toHaveLength(1);
+    expect(agentCalls).toBe(1);
+    expect(prompts[0]).toContain('tsconfig.json does not include test');
+    expect(git(clone(), 'show', 'feature-agentic/i-0001:tsconfig.json')).toContain('"test"');
   });
   it('rejects the work, and commits nothing, when the installer wrote a file the template does not have', async () => {
     const sneaky: Installer = (dir) => {

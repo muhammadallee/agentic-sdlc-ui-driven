@@ -25,6 +25,8 @@ export interface TemplateInfo {
   lockfile: string;
   /** Repository-relative paths the template writes, not counting the lockfile. */
   files: string[];
+  /** The libraries the template pins, as name@version. */
+  pins: string[];
 }
 
 function walk(dir: string, prefix = ''): string[] {
@@ -37,10 +39,13 @@ function walk(dir: string, prefix = ''): string[] {
 export function listTemplates(templatesDir: string): TemplateInfo[] {
   if (!existsSync(templatesDir)) return [];
   return readdirSync(templatesDir).sort().flatMap((name) => {
-    const manifest = join(templatesDir, name, 'template.json');
-    if (!existsSync(manifest)) return [];
-    const parsed = TemplateFile.parse(JSON.parse(readFileSync(manifest, 'utf8')));
-    return [{ name, ...parsed, files: walk(join(templatesDir, name, 'files')) }];
+    const descriptor = join(templatesDir, name, 'template.json');
+    if (!existsSync(descriptor)) return [];
+    const parsed = TemplateFile.parse(JSON.parse(readFileSync(descriptor, 'utf8')));
+    const manifestFile = join(templatesDir, name, 'files', 'package.json');
+    const manifest = existsSync(manifestFile) ? JSON.parse(readFileSync(manifestFile, 'utf8')) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> } : {};
+    const pins = Object.entries({ ...manifest.dependencies, ...manifest.devDependencies }).map(([library, version]) => `${library}@${version}`);
+    return [{ name, ...parsed, files: walk(join(templatesDir, name, 'files')), pins }];
   });
 }
 

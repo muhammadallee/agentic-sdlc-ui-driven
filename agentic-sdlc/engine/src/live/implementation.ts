@@ -147,6 +147,10 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
     const trailer = `Agentic-Work-Package: ${ctx.doc.id}/${pkg.id}/pass-${ctx.doc.passes.used}`;
     // A commit with this trailer means an earlier attempt at this pass already finished the package.
     if ((await git(['log', '--format=%H', '-n', '1', '--fixed-strings', `--grep=${trailer}`, branch], { gitDir })).trim()) return;
+    // A project is started once. A later pass builds on it: starting it again would refuse a repository that already has it,
+    // and the package's agent is the one that has to fix what verification found in the files the template wrote.
+    const started = pkg.scaffold !== undefined && (await git(['log', '--format=%H', '-n', '1', '--fixed-strings', `--grep=Agentic-Work-Package: ${ctx.doc.id}/${pkg.id}/pass-`, branch], { gitDir })).trim() !== '';
+    if (started && !ctx.findings) return;
 
     const head = (await git(['rev-parse', branch], { gitDir })).trim();
     mkdirSync(join(options.dataDir, 'work'), { recursive: true });
@@ -172,16 +176,20 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
         `You may create, change or delete files only under these paths. Anything else causes all of your work to be discarded:\n${pkg.allowed_paths.map((p) => `- ${p}`).join('\n')}`,
         'A person has approved this plan and nothing is waiting for confirmation. If the instructions leave a choice open, make the choice the specification supports and build it.',
         'Write the tests for what you build. You cannot run anything; the engine runs the tests afterwards.',
-        `You cannot run npm, so never edit package-lock.json. If this package needs a library the repository does not have yet, write ${REQUEST_FILE} in the repository root as {"dependencies":[{"name":"...","version":"1.2.3","dev":false,"reason":"why"}]} with one exact version for each (a range is refused), at most 5. The engine adds them to package.json, writes the lockfile and deletes the file. A person sees what was added when the work is reviewed. Ask only for what the requirements need.`,
+        `You cannot run npm, so never edit package-lock.json, and never add or change a dependency in package.json yourself, because the lockfile would no longer match. You may still edit package.json's scripts and other fields when the paths above include it. If this package needs a library the repository does not have yet, write ${REQUEST_FILE} in the repository root as {"dependencies":[{"name":"...","version":"1.2.3","dev":false,"reason":"why"}]} with one exact version for each (a range is refused), at most 5. The engine adds them to package.json, writes the lockfile and deletes the file. A person sees what was added when the work is reviewed. Ask only for what the requirements need.`,
         ...(ctx.findings ? [`The previous attempt failed verification. Fix what belongs to this package:\n${data('verification', ctx.findings)}`] : []),
         ...context,
       ].join('\n\n');
       /** One agent run in the package's checkout. Files that agents load by name are hidden for as long as it runs. */
       const lockfile = join(workTree, LOCKFILE);
       const lockText = () => (existsSync(lockfile) ? readFileSync(lockfile, 'utf8') : null);
+      const manifest = join(workTree, 'package.json');
+      const manifestText = () => (existsSync(manifest) ? readFileSync(manifest, 'utf8') : null);
+      const mayEditManifest = matchesAllowed('package.json', pkg.allowed_paths);
       const asked: DependencyRequest[] = [];
       const work = async (text: string): Promise<void> => {
         const lockBefore = lockText();
+        const manifestBefore = manifestText();
         const restoreAgentFiles = hideAgentFiles(workTree);
         await agentFor(options.agent, ctx, pkg.id)({ cwd: workTree, untrusted: true, access: 'edit', signal: ctx.signal, prompt: text });
         ctx.signal.throwIfAborted();
@@ -190,8 +198,9 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
         const wanted = takeRequests(workTree);
         // A lockfile an agent wrote could point anywhere. Only the installer writes one.
         if (lockText() !== lockBefore) throw new Error(`${pkg.id} changed ${LOCKFILE}. ${LOCKFILE} is written by the engine from a dependency request; its work was rejected`);
+        // The engine writes package.json for a request, so the paths do not have to include it. The agent's own edit still has to.
+        if (!mayEditManifest && manifestText() !== manifestBefore) throw new Error(`${pkg.id} changed package.json, which is outside its allowed paths; its work was rejected`);
         if (wanted.length === 0) return;
-        if (!matchesAllowed('package.json', pkg.allowed_paths)) throw new Error(`${pkg.id} asked for a dependency, but package.json is outside its allowed paths; its work was rejected`);
         await applyDependencies({ workTree, requests: wanted, install: options.install ?? npmLockOnly, signal: ctx.signal });
         asked.push(...wanted);
       };
@@ -201,7 +210,7 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
         return (await git(['write-tree'], at)).trim();
       };
 
-      if (pkg.scaffold) {
+      if (pkg.scaffold && !started) {
         // The engine makes a new project itself: only a program can write its lockfile.
         scaffolded = await applyScaffold({ templatesDir: options.templatesDir ?? join(options.guidelinesDir, '..', 'templates'), scaffold: pkg.scaffold, workTree, install: options.install ?? npmLockOnly, signal: ctx.signal });
       } else {
@@ -225,7 +234,7 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
         if (extra.length > 0) throw new Error(`${pkg.id} changed ${extra.join(', ')}, which is not part of the template; its work was rejected`);
       } else {
         // The lockfile of a dependency the engine added is the engine's own write.
-        const outside = changed.filter((path) => isProtectedPath(path) || !(matchesAllowed(path, pkg.allowed_paths) || (asked.length > 0 && path === LOCKFILE)));
+        const outside = changed.filter((path) => isProtectedPath(path) || !(matchesAllowed(path, pkg.allowed_paths) || (asked.length > 0 && (path === LOCKFILE || path === 'package.json'))));
         if (outside.length > 0) throw new Error(`${pkg.id} changed ${outside.join(', ')}, which is outside its allowed paths; its work was rejected`);
       }
 

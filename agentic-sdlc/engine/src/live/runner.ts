@@ -17,7 +17,7 @@ import { ClaudeError, runClaude, type RunClaude } from '../claude/runner.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { data, preamble } from './prompt.ts';
 import { runSpecKitStep, type StepName } from '../speckit/adapter.ts';
-import { listTemplates, scaffoldProblems } from './scaffold.ts';
+import { applyScaffold, listTemplates, npmLockOnly, scaffoldProblems, type Installer } from './scaffold.ts';
 import { PlannedPackage, planProblems, renderPlanBlock } from './work-packages.ts';
 
 export interface AgentRequest<T> {
@@ -82,6 +82,8 @@ export interface LiveRunnerOptions {
   codeContext?: (ctx: PhaseContext) => Promise<string>;
   /** Runners for the phases that work on source code and GitLab. */
   code?: Partial<Record<'discovery' | 'implementation' | 'verification' | 'merge', PhaseRunner>>;
+  /** Writes a lockfile, to try a scaffold's dependencies while the plan is made. Tests replace it. */
+  install?: Installer;
 }
 
 const text = z.string().trim().min(1);
@@ -147,9 +149,29 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
     if (templates.length === 0) return 'An agent has no shell. It cannot run npm and cannot create package-lock.json, so a package never creates a project manifest or a lockfile.';
     return [
       'An agent has no shell. It cannot run npm and cannot create package-lock.json. A package therefore never creates package.json or package-lock.json by hand.',
-      `When a repository has no project yet (no package.json in the code you were shown), the first package of that repository is a scaffold package: set "scaffold" to {"template", "name", "dependencies"} and the engine makes the project from a reviewed template and writes the lockfile. Put in "dependencies" only libraries the requirements need beyond the template, each with one exact version ("dev": true for a development tool). Every other package of that repository depends on the scaffold package. Templates: ${templates.map((t) => `${t.name} (${t.role}): ${t.description}`).join('; ')}`,
+      `When a repository has no project yet (no package.json in the code you were shown), the first package of that repository is a scaffold package: set "scaffold" to {"template", "name", "dependencies"} and the engine makes the project from a reviewed template and writes the lockfile. Put in "dependencies" only libraries the requirements need beyond the template, each with one exact version ("dev": true for a development tool). Every other package of that repository depends on the scaffold package. Templates: ${templates.map((t) => `${t.name} (${t.role}): ${t.description}. It pins ${t.pins.join(', ')}`).join('; ')}. A library you add must install with those exact versions, so check its peer dependencies against them. Prefer to add nothing the template already covers (lint, type check, Playwright with axe).`,
       'Do not use a scaffold package when the repository already has a package.json.',
     ].join('\n');
+  }
+
+  /** Tries what each scaffold of a plan would install, so a plan that cannot be installed is never put in front of a person. */
+  async function installProblems(ctx: PhaseContext, packages: readonly PlannedPackage[]): Promise<string[]> {
+    const problems: string[] = [];
+    for (const pkg of packages) {
+      if (!pkg.scaffold) continue;
+      const work = join(options.dataDir, 'work');
+      mkdirSync(work, { recursive: true });
+      const dir = mkdtempSync(join(work, `${ctx.doc.id}-install-`));
+      try {
+        await applyScaffold({ templatesDir, scaffold: pkg.scaffold, workTree: dir, install: options.install ?? npmLockOnly, signal: ctx.signal });
+      } catch (e) {
+        ctx.signal.throwIfAborted();
+        problems.push(`${pkg.id}: the dependencies cannot be installed with the template: ${(e instanceof Error ? e.message : String(e)).slice(0, 1800)}`);
+      } finally {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      }
+    }
+    return problems;
   }
 
   async function ask<T>(ctx: PhaseContext, schema: z.ZodType<T>, prompt: string): Promise<T> {
@@ -235,7 +257,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       const answered = (ctx.doc.questions?.items ?? []).filter((q) => q.answer);
       if (answered.length > 0) {
         const answers = answered.map((q) => `Question: ${q.question}\nAccepted answer: ${q.answer?.text ?? ''}`).join('\n\n');
-        await skill(ctx, 'clarify', `APPLY run. A person answered the questions below. Record each answer in the spec as the skill describes, ask nothing further, and finish.\n\n${data('answers', answers)}`);
+        await skill(ctx, 'clarify', `APPLY run. A person answered the questions below. Record each answer in the spec as the skill describes. Record the answers in spec.md. You may change checklists/requirements.md only to tick or untick its checkboxes: do not reword, add or remove any other text there, and do not create other files. Ask nothing further, and finish.\n\n${data('answers', answers)}`);
       }
       return { content: project(ctx).read('SPEC') };
     },
@@ -314,7 +336,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       if (critical.length > 0) throw new PhaseBlockedError(`analysis found problems that must be fixed before planning can be approved: ${critical.map((f) => f.summary).join('; ')}`);
 
       const { read } = project(ctx);
-      const answer = await ask(ctx, Packages, [
+      const question = [
         preamble(options.guidelinesDir, ctx),
         'Split the tasks below into work packages for implementation agents. Each package belongs to one repository (backend or frontend), lists the narrowest paths it needs to write, relative to that repository, and says what to build and which tests to write. Use ids WP-001, WP-002, ... and depends_on for ordering. Never include CI configuration, .git or .claude in the paths.',
         'The packages run as soon as a person approves this plan, and nobody is asked anything in between. Never tell a package to wait for a confirmation, a decision, a review or another gate. Where something is still open, decide it here: follow the requirements, including any file names and languages they state.',
@@ -323,9 +345,18 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         data('requirements', ctx.doc.requirements),
         data('plan', read('PLAN')),
         data('tasks', read('TASKS')),
-      ].join('\n\n'));
-      const problems = [...planProblems(answer.work_packages), ...scaffoldProblems(answer.work_packages, templatesDir)];
+      ].join('\n\n');
+      const structural = (packages: z.output<typeof Packages>['work_packages']) => [...planProblems(packages), ...scaffoldProblems(packages, templatesDir)];
+      let answer = await ask(ctx, Packages, question);
+      const problems = structural(answer.work_packages);
       if (problems.length > 0) throw new Error(problems.join('; '));
+      // The planner cannot see a registry. Dependencies it names that do not install with the template go back to it once.
+      const uninstallable = await installProblems(ctx, answer.work_packages);
+      if (uninstallable.length > 0) {
+        answer = await ask(ctx, Packages, [question, `Your answer was refused because a scaffold's dependencies do not install with the template:\n${data('problems', uninstallable.join('\n\n'))}\nReturn the whole list of work packages again. Change only what the message makes necessary, usually a version or a library to leave out.`].join('\n\n'));
+        const again = [...structural(answer.work_packages), ...await installProblems(ctx, answer.work_packages)];
+        if (again.length > 0) throw new Error(again.join('; '));
+      }
       // Plan and tasks come from a tool; their own fences must not be mistaken for the package block.
       const embedded = (document: string) => document.replaceAll('```json work-packages', '```json');
       const content = [

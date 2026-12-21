@@ -898,3 +898,21 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Recording merge request numbers at the merge phase (the merge phase has them, but a person can also open and merge the request in GitLab by hand, and the commit is what was reviewed). Comparing branch heads (a rebase or squash changes them).
 - Impact: Releases of two-repository iterations are safer. A report that cannot be read, or whose hash differs from the journal, makes the preview fail with the file named. The engine wiring that reads the report has no test of its own yet, only the parser and the service (a gap).
 - Revisit when: A real two-repository iteration is released, or squash merges are used with a GitLab that does not list the original commits of a merge request.
+
+## AUTO-ADR-079: A real run from an empty repository found six faults in the scaffold work; the plan is now tried before anyone approves it
+
+- Status: Accepted (auto-default). It follows AUTO-ADR-077; the owner asked for the real run.
+- Date: 2026-12-22 · Milestone: after M6
+- Question: Does the scaffold, repair and dependency-request work hold up on a real iteration that starts from an empty repository, with real agents?
+- Context: A new sandbox group (`agentic-sandbox-fresh`) with an empty frontend project, a CI file added by merge request, and iteration I-0013 (a small link-list page, no backend). The run needed eleven restarts of the engine's own code, roughly $13 of real agent calls across them, and did not finish: it ended in MANUAL_FIX_REQUIRED at pass 11 after a verification failure in the browser checks.
+- What the run found, and what changed:
+  1. Clarify rejected for editing the requirements checklist beyond ticking boxes. The apply prompt now says what the engine allows.
+  2. The planner chose libraries that cannot be installed beside the template's pinned versions (an ESLint plugin whose peer range stops at ESLint 8). The planning prompt now lists what the template pins, and the engine tries each scaffold's install while it plans. A plan that fails is sent back to the planner once with what npm said; a second failure fails the phase, so the person never approves a plan that cannot be built.
+  3. A scaffold package was started again in every later pass and refused ("repository already has package.json"). A started project is not made again.
+  4. After fix 3, a started scaffold package was skipped altogether, so nobody could fix the files it owns (tsconfig.json, eslint config). It now runs its agent on the findings, inside its own paths.
+  5. A dependency request was rejected when the package's paths did not include package.json. The engine writes package.json and the lockfile for a request itself, so the paths no longer have to include it. The agent's own edit of package.json is still refused when its paths do not include it, and a package that may edit package.json can change scripts.
+  6. Convergence kept adding work that was not asked for (Firefox, WebKit and Edge projects, a test for the lint config, deleting unused scaffold files) and reported the same open items for many passes. This was not changed: it is a finding about the convergence check, not a defect with an obvious fix.
+- Decision: Fixes 1 to 5 are made with a test that failed first. Fix 6 is recorded and left to the owner.
+- Alternatives considered: Letting the planner's dependency choices fail at implementation (found only after approval and a paid agent run); installing at plan time inside the planner's own call (the planner has no shell).
+- Impact: Plan-time install means planning may run npm once or twice per scaffold. The real run never produced an agent dependency request, so that path is verified only by tests and by the earlier manual npm run. The repair loop's real effect was not isolated either. The run did show the engine starting a project from the template with a real lockfile, a pipeline passing on the new project's CI, and the merge request path of the earlier runs.
+- Revisit when: Another real run from an empty repository; or the owner decides what convergence may add.

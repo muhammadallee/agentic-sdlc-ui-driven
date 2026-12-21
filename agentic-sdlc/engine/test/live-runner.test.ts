@@ -194,6 +194,17 @@ describe('clarify_apply', () => {
     expect(requests[0]?.prompt).toContain('Shared');
     expect(output.content).toContain('## Clarifications');
   });
+  it('tells the skill that the checklist may only have its boxes ticked, because the engine rejects any other edit', async () => {
+    await withSpec();
+    replies = [writes('spec.md', '# Spec\n')];
+    await runner().run(ctx('clarify_apply', { questions: { items: [
+      { id: 'Q1', question: 'Private or shared?', context: '', options: [], recommended: 'Private', answer: { text: 'Shared', actor_id: 'ali', timestamp: 't' } },
+    ] } }));
+    const prompt = requests[0]?.prompt ?? '';
+    expect(prompt).toContain('checklists/requirements.md');
+    expect(prompt).toContain('only to tick or untick');
+    expect(prompt).toContain('Record the answers in spec.md');
+  });
 });
 
 describe('architecture', () => {
@@ -300,6 +311,55 @@ describe('planning', () => {
     await withSpec();
     replies = script([{ ...packages[0], repository: 'frontend', scaffold: { template: 'nope', name: 'web', dependencies: [] } }]);
     await expect(runner().run(ctx('planning'))).rejects.toThrow('WP-001 asks for the template nope, which does not exist');
+  });
+  describe('a scaffold is checked by installing it before anyone is asked to approve the plan', () => {
+    const scaffold = (dependencies: object[]) => [{ ...packages[0], repository: 'frontend', scaffold: { template: 'frontend-react', name: 'link-list', dependencies } }];
+    const lint = { name: 'eslint-plugin-jsx-a11y', version: '6.10.2', dev: true };
+    const fixed = { name: 'eslint-plugin-jsx-a11y', version: '6.11.0', dev: true };
+    const withInstall = (install: (dir: string) => Promise<void>) => createLiveRunner({
+      dataDir, guidelinesDir, agent, install,
+      specKitInit: (dir) => {
+        mkdirSync(join(dir, '.specify'), { recursive: true });
+        return Promise.resolve();
+      },
+    });
+    it('lists the versions the template pins, so the planner can pick libraries that fit them', async () => {
+      await withSpec();
+      replies = script(packages);
+      await runner().run(ctx('planning'));
+      expect(requests.at(-1)?.prompt).toContain('eslint@10.17.0');
+      expect(requests.at(-1)?.prompt).toContain('react@19.');
+    });
+    it('is sent back to the planner once with what npm said, and the corrected plan is the one that is kept', async () => {
+      await withSpec();
+      const tried: string[] = [];
+      replies = [...script(scaffold([lint])), says({ work_packages: scaffold([fixed]) })];
+      const { content } = await withInstall((dir) => {
+        const manifest = readFileSync(join(dir, 'package.json'), 'utf8');
+        tried.push(manifest);
+        if (manifest.includes('6.10.2')) return Promise.reject(new Error('ERESOLVE: peer eslint@"^8" conflicts with eslint@10.17.0'));
+        writeFileSync(join(dir, 'package-lock.json'), '{}');
+        return Promise.resolve();
+      }).run(ctx('planning'));
+      expect(tried).toHaveLength(2);
+      expect(tried[0]).toContain('"eslint-plugin-jsx-a11y": "6.10.2"');
+      const retry = requests.at(-1)?.prompt ?? '';
+      expect(retry).toContain('ERESOLVE: peer eslint');
+      expect(retry).toContain('WP-001');
+      expect(parsePlanBlock(content)[0]?.scaffold?.dependencies).toEqual([fixed]);
+    });
+    it('fails the phase when the corrected plan does not install either', async () => {
+      await withSpec();
+      replies = [...script(scaffold([lint])), says({ work_packages: scaffold([lint]) })];
+      await expect(withInstall(() => Promise.reject(new Error('ERESOLVE again'))).run(ctx('planning'))).rejects.toThrow('WP-001: the dependencies cannot be installed with the template: ERESOLVE again');
+    });
+    it('is not tried at all when the plan has no scaffold', async () => {
+      await withSpec();
+      replies = script(packages);
+      let tried = 0;
+      await withInstall(() => { tried += 1; return Promise.resolve(); }).run(ctx('planning'));
+      expect(tried).toBe(0);
+    });
   });
   it('an unsafe work package fails the phase', async () => {
     await withSpec();
