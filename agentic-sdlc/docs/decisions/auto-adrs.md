@@ -865,3 +865,14 @@ A default never changes an immutable control from the implementation plan: Oracl
   - Relax the conformance rules for the first iteration: they are mandatory controls.
 - Impact: A greenfield frontend still starts with a person's scaffold. No automatic scaffolding step exists. The scaffold had to use TypeScript 6.0 because the lint plugin does not support 7 yet (decision C10 of M0 still holds).
 - Revisit when: A scaffolding step run by the engine, with a reviewed template, is wanted.
+
+## AUTO-ADR-076: Owner's answers of 21 December 2026: GitLab 16.8, screens approved for now, Oracle 19c
+
+- Status: Accepted (the owner stated these; nothing was guessed)
+- Date: 2026-12-21 · Milestone: after M6
+- Question: The self-hosted GitLab version, the visual approval of the derived screens and the Oracle version were open.
+- Context: AUTO-ADR-005 assumed GitLab 16.11 as the floor. Everything real so far ran on gitlab.com (a much newer GitLab) and Oracle Database Free 23ai.
+- Decision: The target is GitLab 16.8. The derived screens in the review project are approved for now (AC-25). The target database is Oracle 19c, and the generated code uses only typical features that are the same across Oracle versions.
+- Alternatives considered: None: these are facts about the owner's environment.
+- Impact: (1) The REST calls the engine makes (protected branches and tags, merge requests, pipelines by commit, jobs, tags, releases, generic packages, repository commits with actions, compare) are older than 16.8 as far as the documentation says, but no call has been made against a 16.8 server, so that is expected, not shown. 16.8 no longer receives security fixes. (2) The screens approval is "for now": a later change to a screen is not covered. (3) Oracle 19c has no 23ai-only features (for example the JSON relational duality, the native boolean column, `IF NOT EXISTS` in DDL). The tests so far ran on 23ai Free, so a migration that uses one of them would pass here and fail on 19c. The guideline for migrations should say so.
+- Revisit when: The first run against the real 16.8 server, or the first migration run on a 19c database.

@@ -46,7 +46,7 @@ Paths below are in `agentic-sdlc/`. `e/` is `engine/test/`, `u/` is `ui/e2e/`.
 | 22 | Clarify questions in the UI | Stand-in | `e/live-runner.test.ts`, `u/mission-control.spec.ts`; real Claude in the M3 smoke runs |
 | 23 | Converge cannot falsely converge | Proven | `e/verification.test.ts`: unchanged code cannot pass, failed checks are not shown to an agent |
 | 24 | Import and resume on fresh Windows **and Linux** | Proven | `u/recovery.spec.ts` with the second service on a fresh Ubuntu 24.04 (WSL2 on the same PC): started on Windows, handed off through git, imported and resumed on Linux. [Run and limits](evidence/linux-run.txt) |
-| 25 | UI matches the approved design | Partly | Built from the UI.zip tokens. Screens with no mockup were derived and **have not had your visual approval** |
+| 25 | UI matches the approved design | Partly | Built from the UI.zip tokens. Screens with no mockup were derived. The owner approved the screens in the review project "for now" on 21 December 2026 (AUTO-ADR-076); a later change to a screen is not covered |
 | 26 | Human Fix overrides stage guidance, not policy | Proven | `e/guidelines.test.ts` |
 | 27 | Crash recovery | Proven | `e/crash.test.ts`, `e/crash-parallel.test.ts` (real `SIGKILL`) |
 | 28 | Interrupted GitLab operations reconcile | Stand-in | `e/gitlab.test.ts`, `e/release-execute.test.ts` (dropped replies, 500s) |
