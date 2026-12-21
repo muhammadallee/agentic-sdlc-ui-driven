@@ -21,6 +21,7 @@ import { resolveInside } from '../platform/paths.ts';
 import { parsePolicy, type Policy } from '../policy/policy.ts';
 import type { HandoffBundle, JournalRows, Portability } from '../portable/handoff.ts';
 import { releaseService, type ReleaseService } from '../release/service.ts';
+import { parseReviewedHeads } from '../release/reviewed-heads.ts';
 import { releaseConnector, releaseProfileReader } from '../release/workspace.ts';
 import type { RepositoryChange } from '../live/changes.ts';
 import type { ManualFixImport, ManualFixRepository } from '../live/manual-fix.ts';
@@ -948,6 +949,19 @@ export function openEngine(options: EngineOptions): Engine {
   const releases = releaseService({
     db,
     iterations: () => sql.listIterations.all().map((r) => JSON.parse(r.doc) as IterationDoc),
+    reviewedHeads: (doc) => {
+      // Iterations of an older journal, or a simulated one, may have no artifacts at all.
+      const artifact = (doc.artifacts as IterationDoc['artifacts'] | undefined)?.verification;
+      if (!artifact) return {};
+      let bytes: Buffer;
+      try {
+        bytes = readFileSync(resolveInside(options.dataDir, artifact.path));
+      } catch {
+        throw new EngineError('conflict', `${doc.id}: its verification report ${artifact.path} cannot be read, so the commits that were reviewed are unknown. Restore the file.`);
+      }
+      if (sha256(bytes) !== artifact.sha256) throw new EngineError('conflict', `${doc.id}: its verification report ${artifact.path} changed outside the engine, so the commits that were reviewed cannot be trusted. Restore the file.`);
+      return parseReviewedHeads(bytes.toString('utf8'));
+    },
     profileFor: releaseProfileReader(options.dataDir),
     connect: releaseConnector((id) => gitlab.repositories(id), options.gitlab),
     emit: (type, workspaceId, actor, revision, data) => emit({ id: null, workspace_id: workspaceId, revision }, type, actor, data, false),

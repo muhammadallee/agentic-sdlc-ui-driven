@@ -43,7 +43,10 @@ export interface ReleaseComponent {
   commits: number;
 }
 
-type IterationRef = Pick<IterationDoc, 'id' | 'title' | 'flow'>;
+type IterationRef = Pick<IterationDoc, 'id' | 'title' | 'flow'> & {
+  /** The commit a person reviewed in each repository the iteration changed. Absent for iterations that recorded none. */
+  heads?: Partial<Record<Role, string>>;
+};
 
 export interface ReleasePreview {
   version: string;
@@ -109,6 +112,8 @@ export interface ReleaseService {
 export interface ReleaseServiceOptions {
   db: Db;
   iterations: () => IterationDoc[];
+  /** The commit each repository was verified and approved at, read from what the iteration recorded. */
+  reviewedHeads?: (iteration: IterationDoc) => Partial<Record<Role, string>>;
   profileFor: (workspaceId: string) => ReleaseProfile | null;
   connect: (workspaceId: string) => Promise<ReleaseConnection>;
   /** Called inside the transaction that changes the release. */
@@ -225,6 +230,30 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
     return { versions, baselines, elsewhere: true, problem: null };
   }
 
+  /**
+   * Which repositories of an iteration are still unmerged, and which were merged from other commits than the reviewed ones.
+   * An iteration that recorded no reviewed commits counts as merged as soon as any repository is.
+   */
+  async function mergeFindings(connection: ReleaseConnection, iteration: IterationRef, components: readonly { role: Role; project_id: number }[]): Promise<{ waiting: Role[]; wrong: { role: Role; head: string }[]; unmerged: boolean }> {
+    const branch = iterationBranch(iteration.id);
+    const heads = Object.entries(iteration.heads ?? {}) as [Role, string][];
+    if (heads.length === 0) {
+      for (const component of components) if (await connection.release.mergedCommits(component.project_id, branch, 'main')) return { waiting: [], wrong: [], unmerged: false };
+      return { waiting: [], wrong: [], unmerged: true };
+    }
+    const waiting: Role[] = [];
+    const wrong: { role: Role; head: string }[] = [];
+    for (const [role, head] of heads) {
+      const component = components.find((c) => c.role === role);
+      const merged = component ? await connection.release.mergedCommits(component.project_id, branch, 'main') : null;
+      if (!merged) waiting.push(role);
+      else if (!merged.includes(head)) wrong.push({ role, head });
+    }
+    return { waiting, wrong, unmerged: waiting.length > 0 };
+  }
+  const wrongMerge = (iteration: IterationRef, wrong: { role: Role; head: string }[]) =>
+    wrong.map(({ role, head }) => `${iteration.id}: the ${role} merge request holds other commits than the reviewed commit ${short(head)}. Check what was merged from ${iterationBranch(iteration.id)} in GitLab.`);
+
   async function preview(workspaceId: string, acceptCommits: readonly string[] = []): Promise<ReleasePreview> {
     return (await look(workspaceId, acceptCommits)).seen;
   }
@@ -236,7 +265,10 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
     const taken = new Set(releases.filter((r) => r.state !== 'CANCELED').flatMap((r) => r.iterations.map((i) => i.id)));
     let iterations = options.iterations()
       .filter((i) => i.workspace_id === workspaceId && i.mode === 'live' && i.state === 'COMPLETED' && !taken.has(i.id))
-      .map(({ id, title, flow }) => ({ id, title, flow }));
+      .map((doc): IterationRef => {
+        const heads = options.reviewedHeads?.(doc) ?? {};
+        return { id: doc.id, title: doc.title, flow: doc.flow, ...(Object.keys(heads).length > 0 ? { heads } : {}) };
+      });
 
     const components: ReleaseComponent[] = [];
     const facts: ComponentFacts[] = [];
@@ -278,6 +310,7 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
       for (const commit of merged) approved.add(commit);
     }
     iterations = iterations.filter((i) => !alreadyOut.has(i.id));
+    for (const iteration of iterations) problems.push(...wrongMerge(iteration, (await mergeFindings(connection, iteration, components)).wrong));
     const scope = planScope(facts, approved, new Set(acceptCommits));
     if (!history.problem && (problems.length === 0 || scope.unapproved.length > 0)) problems.push(...scope.problems);
     const ops = facts.find((f) => f.role === 'orchestration');
@@ -366,11 +399,9 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
     switch (doc.state) {
       case 'WAITING_MERGES': {
         for (const iteration of doc.iterations) {
-          let merged = false;
-          for (const component of doc.authorized) {
-            if (await connection.release.mergedCommits(component.project_id, iterationBranch(iteration.id), 'main')) merged = true;
-          }
-          if (!merged) return note(doc, `Waiting for ${iteration.id} to be merged.`);
+          const found = await mergeFindings(connection, iteration, doc.authorized);
+          if (found.wrong.length > 0) return block(doc, wrongMerge(iteration, found.wrong).join('\n'));
+          if (found.unmerged) return note(doc, found.waiting.length > 0 ? `Waiting for ${iteration.id} to be merged in the ${found.waiting.join(' and ')}.` : `Waiting for ${iteration.id} to be merged.`);
         }
         const moved = await drift(connection, doc.authorized.filter((c) => c.role !== 'orchestration'));
         if (moved) return block(doc, moved);

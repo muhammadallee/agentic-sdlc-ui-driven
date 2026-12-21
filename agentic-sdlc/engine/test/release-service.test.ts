@@ -28,11 +28,14 @@ let iterations: IterationDoc[];
 let profile: ReleaseProfile | null;
 let service: ReleaseService;
 let events: string[];
+/** What each iteration's verification recorded as the commit a person reviewed, per repository. */
+let reviewed: Record<string, Partial<Record<'frontend' | 'backend', string>>>;
 
 function open(): ReleaseService {
   return releaseService({
     db,
     iterations: () => iterations,
+    reviewedHeads: (iteration) => reviewed[iteration.id] ?? {},
     profileFor: () => profile,
     connect: () => Promise.resolve({
       projects: { frontend: web, backend: api, orchestration: ops },
@@ -101,6 +104,7 @@ beforeEach(async () => {
   iterations = [completed('I-0001', 'Saved links')];
   profile = { jobs: { frontend: ['test'], backend: ['test'], orchestration: ['integration', 'security'] } };
   events = [];
+  reviewed = {};
   pipelineId = 0;
   service = open();
 });
@@ -108,6 +112,47 @@ afterEach(async () => {
   db.close();
   await gl.close();
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+describe('an iteration is merged when every repository it changed is merged, from the commit that was reviewed', () => {
+  /** A second iteration that changed both repositories. Only the frontend part has been merged by someone. */
+  function twoRepositories() {
+    iterations.push(completed('I-0002', 'Both sides'));
+    reviewed['I-0002'] = { frontend: sha('d'), backend: sha('f') };
+  }
+  it('does not advance while one of its two repositories is not merged', async () => {
+    twoRepositories();
+    merge(web, 'I-0002', sha('d'), sha('c'), 'web-v2');
+    await authorize();
+    const doc = await settle();
+    expect(doc.state).toBe('WAITING_MERGES');
+    expect(doc.status).toContain('I-0002');
+    expect(doc.status).toContain('backend');
+    expect(doc.status).not.toContain('frontend');
+  });
+  it('is recorded with the commits each repository was reviewed at, in what the approver authorizes', async () => {
+    twoRepositories();
+    expect((await service.preview(ws)).iterations.find((i) => i.id === 'I-0002')).toMatchObject({ heads: { frontend: sha('d'), backend: sha('f') } });
+  });
+  it('is refused at authorization when a merge request from its branch holds other commits than the reviewed ones', async () => {
+    twoRepositories();
+    merge(web, 'I-0002', sha('9'), sha('c'), 'web-v2');
+    const preview = await service.preview(ws);
+    expect(preview.problems.join('\n')).toContain('I-0002: the frontend merge request holds other commits than the reviewed commit');
+    await expect(authorize()).rejects.toThrow(/reviewed commit/);
+  });
+  it('blocks when a merge request from its reused branch is merged after authorization, instead of waiting for the right one', async () => {
+    twoRepositories();
+    await authorize();
+    await settle();
+    merge(web, 'I-0002', sha('9'), sha('c'), 'web-v2');
+    const doc = await settle();
+    expect(doc).toMatchObject({ state: 'BLOCKED', status: expect.stringContaining('I-0002: the frontend merge request holds other commits than the reviewed commit') });
+  });
+  it('still relies on any merged repository for an iteration that recorded no reviewed commits', async () => {
+    await authorize();
+    expect((await settle()).state).toBe('PREPARING_DOCS');
+  });
 });
 
 describe('what a release would contain', () => {
