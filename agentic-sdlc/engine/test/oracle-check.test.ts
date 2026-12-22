@@ -97,6 +97,17 @@ describe('linking a profile to a workspace that has none, or another one', () =>
     await engine.runOracleCheck(owner, ws);
     expect(engine.linkOracleProfile(owner, ws, { ...profile, service_name: 'OTHER' })).toMatchObject({ status: 'BLOCKED', checked_at: null });
   });
+  it('also when it was changed back before the check finished', async () => {
+    const ws = engine.createWorkspace(owner, { name: 'Links', oracle_profile: profile }, key()).id;
+    let finish: (result: { passed: boolean; detail: string }) => void = () => {};
+    outcome = new Promise((resolve) => void (finish = resolve));
+    const checking = engine.runOracleCheck(owner, ws);
+    engine.linkOracleProfile(owner, ws, { ...profile, service_name: 'OTHER' });
+    engine.linkOracleProfile(owner, ws, profile);
+    finish({ passed: true, detail: 'ok' });
+    await expect(checking).rejects.toThrow(/changed while the check was running/);
+    expect(engine.readiness(ws).status).toBe('BLOCKED');
+  });
   it('a check that was running while the profile changed counts for nothing', async () => {
     const ws = engine.createWorkspace(owner, { name: 'Links', oracle_profile: profile }, key()).id;
     let finish: (result: { passed: boolean; detail: string }) => void = () => {};

@@ -41,13 +41,15 @@ const ROLES: readonly RepositoryRole[] = ['backend', 'frontend'];
 const Verdict = z.object({ remaining: z.array(z.object({ missing: z.string().trim().min(1), quote: z.string() })) });
 type Missing = z.output<typeof Verdict>['remaining'][number];
 
-/** Text without markdown emphasis, line breaks or letter case, so that a faithful quote is recognised. `user_id` keeps its underscore. */
-const plain = (text: string) => text.replace(/[*`]/g, '').replace(/(?<![\p{L}\p{N}_])_+(?=[^\s_])|(?<=[^\s_])_+(?![\p{L}\p{N}_])/gu, '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
+/** Text without asterisks, backticks, line breaks or letter case, so that a faithful quote is recognised. */
+const plain = (text: string) => text.replace(/[*`]/g, '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
+/** Without underscores that mark emphasis. `user_id` keeps its own, but `_id` can look like a mark, so this is only a second way to read a text. */
+const unmarked = (text: string) => text.replace(/(?<![\p{L}\p{N}_])(__?)(?=[^\s_])(.*?[^\s_])\1(?![\p{L}\p{N}_])/gu, '$2');
 /** Whether the quote is in the document, as whole words. A word or two would match anything. */
 function isQuoted(quote: string, document: string): boolean {
-  const wanted = plain(quote);
-  if (wanted.split(' ').length < 3) return false;
-  return new RegExp(`(?<![\\p{L}\\p{N}_])${wanted.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'u').test(plain(document));
+  if (plain(quote).split(' ').length < 3) return false;
+  const has = (text: string, wanted: string) => new RegExp(`(?<![\\p{L}\\p{N}_])${wanted.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'u').test(text);
+  return has(plain(document), plain(quote)) || has(plain(unmarked(document)), plain(unmarked(quote)));
 }
 /** What converge last found missing, and the code it found it in. */
 const Unconverged = z.object({ code: z.string(), findings: z.string(), suggestions: z.array(z.string()).default([]) });
@@ -227,6 +229,8 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
     const coordinator = openCoordinator(root);
     const id = `TASKS-${ctx.doc.id}`;
     const before = coordinator.read(id);
+    const approved = ctx.inputs.planning;
+    if (approved === undefined) throw new PhaseBlockedError('The approved planning document of this iteration is missing, so nobody can tell which work was asked for. Restore it, then unblock.');
     let missing: Missing[] = [];
     const suggestions: string[] = [];
     // Without this the reviewer sees a whole checkout and blames the iteration for files that were already there.
@@ -253,8 +257,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
         // Read before the agent can append anything.
         const [spec, plan, tasks] = [readFileSync(at('spec.md'), 'utf8'), readFileSync(at('plan.md'), 'utf8'), readFileSync(at('tasks.md'), 'utf8')];
         // Earlier convergence runs appended tasks, and those would justify themselves. The planning document is what a person approved.
-        const approved = ctx.inputs.planning;
-        const required = (quote: string) => isQuoted(quote, spec) || isQuoted(quote, plan) || (isQuoted(quote, tasks) && (approved === undefined || isQuoted(quote, approved)));
+        const required = (quote: string) => isQuoted(quote, spec) || isQuoted(quote, plan) || (isQuoted(quote, tasks) && isQuoted(quote, approved));
         const verdict = await agentFor(options.agent, ctx, 'converge')({
           cwd: dir, access: 'edit', schema: Verdict, signal: ctx.signal,
           prompt: [

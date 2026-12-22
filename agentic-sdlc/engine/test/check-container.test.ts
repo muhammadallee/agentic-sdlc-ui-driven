@@ -16,6 +16,7 @@ import { PhaseBlockedError, type PhaseContext } from '../src/engine/phase-runner
 import type { IterationDoc } from '../src/engine/types.ts';
 import { CheckContainer, type WorkspaceLiveConfig } from '../src/live/repositories.ts';
 import type { Agent, AgentRequest } from '../src/live/runner.ts';
+import { renderPlanBlock } from '../src/live/work-packages.ts';
 import { verificationRunner } from '../src/live/verification.ts';
 
 const guidelinesDir = fileURLToPath(new URL('../../guidelines', import.meta.url));
@@ -55,7 +56,7 @@ afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retry
 const agent: Agent = <T>(request: AgentRequest<T>): Promise<T> => Promise.resolve((request.schema ? request.schema.parse({ remaining: [] }) : undefined) as T);
 const ctx = (): PhaseContext => ({
   doc: { id: 'I-0001', workspace_id: 'ws-1', title: 'x', flow: 'feature', mode: 'live', passes: { used: 1, max: 3, current_counted: true } } as IterationDoc,
-  phase: 'verification', generation: 1, inputs: {}, findings: null, signal: new AbortController().signal,
+  phase: 'verification', generation: 1, inputs: { planning: renderPlanBlock([{ id: 'WP-001', title: 'a', repository: 'frontend', depends_on: [], allowed_paths: ['src/**'], instructions: 'Build.' }]) }, findings: null, signal: new AbortController().signal,
 });
 const run = (options: { containerProgram?: (runtime: string) => string[]; checkTimeoutMs?: number } = {}) => verificationRunner({
   dataDir, guidelinesDir, agent, ...options,

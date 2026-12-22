@@ -59,6 +59,8 @@ async function protection(client: ReleaseClient, component: Component): Promise<
 export async function tagRelease(client: ReleaseClient, intent: ReleaseIntent, beforeWrite?: () => Promise<string | null>): Promise<TagResult> {
   const missing: Component[] = [];
   const done: Role[] = [];
+  /** Repositories that have their tag, but whose protection was taken away since. */
+  const unprotected: Component[] = [];
   try {
     // Every repository is inspected before the first tag, so a conflict in the last one costs nothing.
     for (const component of intent.components) {
@@ -67,15 +69,27 @@ export async function tagRelease(client: ReleaseClient, intent: ReleaseIntent, b
       else if (state === 'missing') missing.push(component);
       else return { status: 'conflict', reason: state.conflict };
     }
-    // Also those that have their tag already: the rule covers every later release of them.
-    for (const component of missing.length > 0 ? intent.components : []) {
+    // Also those that have their tag already: the rule keeps that tag, and covers every later release.
+    for (const component of intent.components) {
       const found = await protection(client, component);
+      if (found === 'none' && !missing.includes(component)) unprotected.push(component);
       if (typeof found === 'object') return done.length === 0
         ? { status: 'failed', reason: found.tooWide }
         : { status: 'partial', reason: found.tooWide, done, missing: missing.map((c) => c.role) };
     }
   } catch (error) {
     return { status: 'failed', reason: messageOf(error) };
+  }
+
+  for (const component of unprotected) {
+    let failure: string | null;
+    try {
+      failure = await beforeWrite?.() ?? null;
+      if (!failure) await client.protectTags(component.project_id, TAG_PATTERN, MAINTAINER);
+    } catch (error) {
+      failure = messageOf(error);
+    }
+    if (failure) return { status: 'partial', reason: failure, done, missing: missing.map((c) => c.role) };
   }
 
   for (const [index, component] of missing.entries()) {

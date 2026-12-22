@@ -103,11 +103,11 @@
 
 083 | useful | high | Recovery | Nothing else in the workspace moves while work is handed over
 = During an export or import, the tool pauses that workspace and refuses changes to it. Work cannot be handed over while a release is unfinished.
-> Work can no longer restart here in the moment it is being sent to another computer. A handoff also waits for a running agent, release step or manual fix.
+> Work can no longer restart here in the moment it is being sent to another computer. A handoff is also refused while an agent, a release step, a manual fix or an Oracle check is running, so try again when it is done.
 
 082 | useful | high | Releases | Existing tag protection is never removed
 = If release tags are already protected at least as strictly as needed, that is left alone. If the protection is too loose, or names a single user, group or key, the release stops and asks you to change it.
-> The tool never opens release tags up, not even for a moment, and never loosens a stricter rule. It looks only at the v* rule.
+> The tool never removes or loosens a v* rule, and it puts back one that has gone missing before it goes on with a release. It does not look at other rules.
 ! If a release stops for this reason, restrict v* tags to Maintainers in GitLab, then unblock or resume it.
 
 049 | useful | high | Recovery | One computer at a time may change a workspace

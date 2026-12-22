@@ -84,6 +84,20 @@ describe('protected tags (plan 7.3 step 6)', () => {
     expect(await tagRelease(client, intent)).toMatchObject({ status: 'partial', reason: expect.stringContaining('frontend'), done: ['frontend'] });
     expect(gl.mutations).toEqual([]);
   });
+  it('a retry protects a tagged repository whose rule has gone, before it tags another one', async () => {
+    gl.failOn('POST', new RegExp(`/projects/${api}/repository/tags`));
+    await tagRelease(client, intent);
+    gl.tagProtections.delete(`${web}/v*`);
+    gl.mutations.length = 0;
+    expect(await tagRelease(client, intent)).toEqual({ status: 'tagged' });
+    expect(gl.mutations[0]).toBe(`POST /api/v4/projects/${web}/protected_tags`);
+    expect(gl.tagProtections.get(`${web}/v*`)).toBe(40);
+  });
+  it('a retry that finds every tag in place still looks at the rules', async () => {
+    await tagRelease(client, intent);
+    gl.tagProtections.set(`${web}/v*`, 30);
+    expect(await tagRelease(client, intent)).toMatchObject({ status: 'partial', reason: expect.stringContaining('frontend'), missing: [] });
+  });
   it('nothing is protected once the release may no longer write', async () => {
     let allowed = 2;
     const result = await tagRelease(client, intent, () => Promise.resolve(allowed-- > 0 ? null : 'another computer has the workspace'));

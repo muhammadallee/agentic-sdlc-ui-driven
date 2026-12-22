@@ -136,7 +136,7 @@ describe('engine.releases', () => {
       const preview = await e.releases.preview(ws);
       const authorizing = e.releases.authorize(owner, ws, { version: preview.version, confirm: preview.hash });
       await claiming;
-      await expect(handover.start(e)).rejects.toThrow(/release or a manual fix/);
+      await expect(handover.start(e)).rejects.toThrow(/release, a manual fix/);
       expect(handover.count()).toBe(0);
       release();
       expect((await authorizing).state).toBe('AUTHORIZED');
@@ -153,6 +153,8 @@ describe('engine.releases', () => {
         expect(await e.releases.tick()).toBe(false);
         expect(() => e.releases.command(owner, doc.id, { type: 'cancel', expected_revision: doc.revision })).toThrow(/being handed over/);
         await expect(e.releases.authorize(owner, ws, input)).rejects.toThrow(/being handed over/);
+        const oracle = { schema_version: 1, profile_id: 'links', oracle_version: '19c', service_name: 'S', environment: 'test', schema_ref: 'APP', credential_ref: 'vault:links' };
+        expect(() => e.linkOracleProfile(owner, ws, oracle)).toThrow(/being handed over/);
         expect(e.releases.get(doc.id)).toEqual(doc);
       } finally {
         handover.finish();

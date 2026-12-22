@@ -37,7 +37,7 @@ let passes = 1;
 let approvedPlan: string | null = null;
 const ctx = (): PhaseContext => ({
   doc: { id: 'I-0001', workspace_id: 'ws-1', title: 'Bookmarks', flow: 'feature', mode: 'live', passes: { used: passes, max: 3, current_counted: true } } as IterationDoc,
-  phase: 'verification', generation: 1, inputs: approvedPlan === null ? {} : { planning: `${approvedPlan}\n\n## Work packages\n\n${renderPlanBlock([{ id: 'WP-001', title: 'UI', instructions: 'Build it', repository: 'frontend', allowed_paths: ['src/**'], depends_on: [] }])}` }, findings: null, signal: new AbortController().signal,
+  phase: 'verification', generation: 1, inputs: approvedPlan === null ? {} : { planning: `${approvedPlan}\n\n## Work packages\n\n${renderPlanBlock([{ id: 'WP-001', title: 'UI', instructions: 'Build it', repository: existsSync(join(dataDir, 'repositories/ws-1/I-0001/frontend.git')) ? 'frontend' : 'backend', allowed_paths: ['src/**'], depends_on: [] }])}` }, findings: null, signal: new AbortController().signal,
 });
 const run = (context = ctx()) => verificationRunner({
   dataDir, guidelinesDir, agent,
@@ -90,7 +90,7 @@ beforeEach(async () => {
   }
   requests = [];
   passes = 1;
-  approvedPlan = null;
+  approvedPlan = `# Plan\n\n${TASKS}`;
   converge = () => undefined;
   remaining = [];
   corrected = null;
@@ -431,7 +431,6 @@ describe('convergence', () => {
     it('cannot be justified with a task an earlier convergence run added', async () => {
       const coordinator = openCoordinator(join(dataDir, 'projects/ws-1'));
       await coordinator.replace('TASKS-I-0001', coordinator.get('TASKS-I-0001').content_hash, `${TASKS}\n## Additional work\n\n- [ ] T002 The page must work in every browser.\n`);
-      approvedPlan = `# Plan\n\n${TASKS}`;
       remaining = [extra];
       expect((await run()).verification?.passed).toBe(true);
     });
@@ -456,6 +455,23 @@ describe('convergence', () => {
       ['starts or ends inside a word', 'erson can delete a bookm'],
     ])('a quote that %s is not one', async (_, quote) => {
       remaining = [{ ...extra, quote }];
+      expect((await run()).verification?.passed).toBe(true);
+    });
+    it('without the approved planning document nothing can be judged, so the work stops', async () => {
+      approvedPlan = null;
+      await expect(run()).rejects.toThrow(/approved planning document/);
+      expect(requests).toEqual([]);
+    });
+    it('an exact quote counts whatever other underscores the document has', async () => {
+      const coordinator = openCoordinator(join(dataDir, 'projects/ws-1'));
+      await coordinator.replace('PLAN-I-0001', coordinator.get('PLAN-I-0001').content_hash, '# Plan\n\nEvery link has an _id column. Preserve the legacy status_ field.\n');
+      remaining = [{ ...extra, quote: 'Every link has an _id column.' }];
+      expect((await run()).verification?.passed).toBe(false);
+    });
+    it('a leading underscore is part of a name', async () => {
+      const coordinator = openCoordinator(join(dataDir, 'projects/ws-1'));
+      await coordinator.replace('PLAN-I-0001', coordinator.get('PLAN-I-0001').content_hash, '# Plan\n\nEvery link has an _id column.\n');
+      remaining = [{ ...extra, quote: 'Every link has an id column.' }];
       expect((await run()).verification?.passed).toBe(true);
     });
     it('a quote that differs only in an underscore names something else', async () => {

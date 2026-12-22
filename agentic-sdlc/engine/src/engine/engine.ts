@@ -219,7 +219,9 @@ export function openEngine(options: EngineOptions): Engine {
   function assertNotHandedOver(workspaceId: string): void {
     if (handingOver.has(workspaceId)) throw beingHandedOver();
   }
-  /** Workspace -> how many release steps and manual fixes are under way in it. A handoff waits for them. */
+  /** Workspace -> how often its Oracle database was changed since this service started. A check in progress compares it. */
+  const oracleChanges = new Map<string, number>();
+  /** Workspace -> how many release steps, manual fixes and Oracle checks are under way in it. A handoff waits for them. */
   const occupied = new Map<string, number>();
   async function whileOccupied<T>(workspaceId: string, work: () => Promise<T>): Promise<T> {
     assertNotHandedOver(workspaceId);
@@ -237,7 +239,7 @@ export function openEngine(options: EngineOptions): Engine {
     // The other iterations of the workspace rely on its writer lease, which a handoff gives up or takes.
     const busy = [...running.keys()].find((id) => load(id).workspace_id === workspaceId);
     if (busy) throw new EngineError('conflict', `${busy} is working in the same workspace right now. Pause it and wait for it to stop, then try again.`);
-    if (occupied.has(workspaceId)) throw new EngineError('conflict', 'A release or a manual fix is changing this workspace right now. Wait for it to finish, then try again.');
+    if (occupied.has(workspaceId)) throw new EngineError('conflict', 'A release, a manual fix or an Oracle check is running in this workspace right now. Wait for it to finish, then try again.');
     handingOver.add(workspaceId);
     try {
       return await work();
@@ -1278,6 +1280,8 @@ export function openEngine(options: EngineOptions): Engine {
       return atomically(() => {
         const row = sql.getWorkspace.get(workspaceId);
         if (!row) throw new EngineError('not_found', `workspace ${workspaceId} does not exist`);
+        assertNotHandedOver(workspaceId);
+        oracleChanges.set(workspaceId, (oracleChanges.get(workspaceId) ?? 0) + 1);
         // The old result goes too: it says nothing about the new details, even if the name stayed the same.
         sql.updateWorkspace.run(JSON.stringify({ ...(JSON.parse(row.doc) as Workspace), oracle_profile: parsed.data, oracle_check: null }), workspaceId);
         emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'oracle.profile_linked', actor, { profile_id: parsed.data.profile_id, environment: parsed.data.environment });
@@ -1291,16 +1295,20 @@ export function openEngine(options: EngineOptions): Engine {
       const profile = (JSON.parse(row.doc) as Workspace).oracle_profile;
       if (!profile) throw new EngineError('invalid', 'This workspace has no Oracle profile linked, so there is nothing to check.');
       if (!options.oracleCheck) throw new EngineError('invalid', 'The Oracle check is not available on this service.');
-      const outcome = await options.oracleCheck(workspaceId);
-      const check = { passed: outcome.passed, checked_at: now(), profile_id: profile.profile_id, detail: outcome.detail };
-      atomically(() => {
-        // Read again: the workspace may have changed while the check ran.
-        const current = JSON.parse((sql.getWorkspace.get(workspaceId) ?? row).doc) as Workspace;
-        if (JSON.stringify(current.oracle_profile) !== JSON.stringify(profile)) throw new EngineError('conflict', 'The Oracle database of this workspace was changed while the check was running. Run the check again.');
-        sql.updateWorkspace.run(JSON.stringify({ ...current, oracle_check: check }), workspaceId);
-        emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'oracle.checked', actor, { passed: check.passed, profile_id: check.profile_id });
+      const { oracleCheck } = options;
+      const changes = oracleChanges.get(workspaceId);
+      return whileOccupied(workspaceId, async () => {
+        const outcome = await oracleCheck(workspaceId);
+        const check = { passed: outcome.passed, checked_at: now(), profile_id: profile.profile_id, detail: outcome.detail };
+        atomically(() => {
+          // Read again: the workspace may have changed while the check ran.
+          const current = JSON.parse((sql.getWorkspace.get(workspaceId) ?? row).doc) as Workspace;
+          if (oracleChanges.get(workspaceId) !== changes) throw new EngineError('conflict', 'The Oracle database of this workspace was changed while the check was running. Run the check again.');
+          sql.updateWorkspace.run(JSON.stringify({ ...current, oracle_check: check }), workspaceId);
+          emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'oracle.checked', actor, { passed: check.passed, profile_id: check.profile_id });
+        });
+        return oracleReadiness(profile, check);
       });
-      return oracleReadiness(profile, check);
     },
     events: (after, limit = 1000) =>
       sql.events.all(after, limit).map((r) => ({

@@ -508,7 +508,7 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
         if (reason) return stop(reason);
         const result = await tagRelease(connection.release, intent, revalidate);
         if (result.status === 'tagged') return step(doc, 'tags_verified', ['all_intended_tags_verified_remotely'], 'All tags are in place.', (d) => void (d.evidence = evidence));
-        if (result.status === 'partial') return step(doc, 'partial_tag', ['some_but_not_all_tags_created'], `Created for ${result.done.join(', ')}; not yet for ${result.missing.join(', ')}. ${result.reason}`);
+        if (result.status === 'partial') return step(doc, 'partial_tag', ['some_but_not_all_tags_created'], `${result.missing.length > 0 ? `Created for ${result.done.join(', ')}; not yet for ${result.missing.join(', ')}.` : 'Every tag was created.'} ${result.reason}`);
         return stop(result.reason);
       }
 
