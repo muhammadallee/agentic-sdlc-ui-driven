@@ -4,21 +4,24 @@ import type { GateDecision, GateViews, Iteration, Policy, Role } from '../types.
 import { GateChanges } from './GateChanges.tsx';
 import { GateDocuments } from './GateDocuments.tsx';
 import { Modal } from './Modal.tsx';
-import { button, field, phaseLabels, sunken } from './ui.ts';
+import { Select } from './Select.tsx';
+import { button, field, note, phaseLabels, sunken } from './ui.ts';
 
 interface Props {
   iteration: Iteration;
   policy: Policy;
   role: Role;
+  /** Where it opens: at the documents, or straight at the fix request beside them. */
+  start?: 'review' | 'fix';
   onDecide: (decision: GateDecision, expectedRevision: number) => void;
   onClose: () => void;
 }
 
-export function GateDialog({ iteration, policy, role, onDecide, onClose }: Props) {
+export function GateDialog({ iteration, policy, role, start = 'review', onDecide, onClose }: Props) {
   // Frozen at open: a decision applies to what the person was looking at, or it is rejected as stale.
   const [seen] = useState(() => ({ revision: iteration.revision, gate: iteration.gate, impact: iteration.impact ?? null }));
   const [omit, setOmit] = useState<('specification' | 'architecture')[]>([]);
-  const [mode, setMode] = useState<'review' | 'fix' | 'skip'>('review');
+  const [mode, setMode] = useState<'review' | 'fix' | 'skip'>(start);
   const [comment, setComment] = useState('');
   const [target, setTarget] = useState('');
   const [rationale, setRationale] = useState('');
@@ -57,13 +60,16 @@ export function GateDialog({ iteration, policy, role, onDecide, onClose }: Props
     }
   }
 
+  const typed = [comment, rationale, risk, control].some((t) => t.trim() !== '') || omit.length > 0;
   const footer = mode === 'review' ? (
     <>
       <div className="flex items-center gap-sm">
         <button type="button" className={button.danger} disabled={!canDecide} onClick={() => open('fix')}>Request fix</button>
         <button type="button" className={button.secondary} disabled={!canDecide || !rules.skippable} onClick={() => open('skip')}>Skip</button>
       </div>
-      <button type="button" className={button.primary} disabled={!canDecide || unread.length > 0} aria-describedby={unread.length > 0 ? 'read-first' : undefined} onClick={submit}>Approve</button>
+      <button type="button" className={button.primary} disabled={!canDecide || unread.length > 0} aria-describedby={unread.length > 0 ? 'read-first' : undefined} onClick={submit}>
+        <span className="material-symbols-outlined text-[16px]" aria-hidden="true">check</span>Approve
+      </button>
     </>
   ) : (
     <>
@@ -71,80 +77,73 @@ export function GateDialog({ iteration, policy, role, onDecide, onClose }: Props
       <button type="button" className={mode === 'fix' ? button.danger : button.primary} onClick={submit}>{mode === 'fix' ? 'Send fix request' : 'Confirm skip'}</button>
     </>
   );
+  const area = (label: string, value: string, set: (v: string) => void, rows = 3) => (
+    <label className="flex flex-col gap-xs font-label text-label text-foreground">{label}
+      <textarea className={field} rows={rows} value={value} onChange={(e) => set(e.target.value)} />
+    </label>
+  );
 
   return (
-    <Modal eyebrow={`${seen.gate.id} · ${iteration.id}`} title={`${rules.title} gate`} onClose={onClose} footer={footer}>
-      {mode === 'review' && (
-        <>
+    <Modal size="wide" dirty={typed} eyebrow={`${seen.gate.id} · ${iteration.id}`} title={`${rules.title} gate`} onClose={onClose} footer={footer}>
+      <div className="h-full overflow-y-auto lg:overflow-hidden lg:grid lg:grid-cols-[minmax(0,1fr)_360px] min-[1700px]:grid-cols-[minmax(0,1fr)_440px]">
+        <div className="lg:overflow-y-auto px-lg sm:px-xl py-lg flex flex-col gap-lg min-w-0" tabIndex={0} role="group" aria-label="What you are deciding on">
           <GateDocuments iteration={iteration} paths={Object.keys(seen.gate.artifact_hashes)} onViews={setViews} />
           {seen.gate.id === 'G5' && iteration.mode === 'live' && <GateChanges iteration={iteration} />}
-          <details className={`${sunken} flex flex-col gap-xs`}>
-            <summary className="font-label text-label text-foreground-muted cursor-pointer">You are approving these files{iteration.mode === 'live' ? '' : ' (simulated)'}: fingerprints</summary>
-            <ul className="flex flex-col gap-xs mt-xs">
-              {Object.entries(seen.gate.artifact_hashes).map(([path, hash]) => (
-                <li key={path} className="font-mono text-mono text-foreground break-all">{path} <span className="text-foreground-muted">{hash.slice(0, 12)}</span></li>
-              ))}
-            </ul>
-          </details>
-          {assessment && (
-            <fieldset className={`${sunken} flex flex-col gap-md`} disabled={!canDecide}>
-              <legend className="font-label text-label text-foreground">Which stages does this fix need?</legend>
-              {(['specification', 'architecture'] as const).map((stage) => (
-                <label key={stage} className="flex items-start gap-sm">
-                  <input type="checkbox" className="mt-xs" disabled={assessment[stage].affected} checked={omit.includes(stage)}
-                    onChange={(e) => setOmit(e.target.checked ? [...omit, stage] : omit.filter((s) => s !== stage))} />
-                  <span className="flex flex-col">
-                    <span className="font-label text-label text-foreground">Leave out the {stage} stage{stage === 'architecture' ? ' and keep the approved architecture' : ''}</span>
-                    <span className="font-body text-body-sm text-foreground-muted">{assessment[stage].affected ? 'Assessed as affected: ' : 'Assessed as not affected: '}{assessment[stage].rationale}</span>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
+        </div>
+        <div className="lg:overflow-y-auto border-t lg:border-t-0 lg:border-l border-border bg-surface-sunken/40 px-lg sm:px-xl py-lg flex flex-col gap-md min-w-0">
+          {mode === 'review' && (
+            <>
+              <h3 className="font-h3 text-h3 text-foreground">Your decision</h3>
+              <p className={note}>Approve to let the work continue. Request a fix to send it back with your comment.</p>
+              {assessment && (
+                <fieldset className={`${sunken} flex flex-col gap-md`} disabled={!canDecide}>
+                  <legend className="font-label text-label text-foreground">Which stages does this fix need?</legend>
+                  {(['specification', 'architecture'] as const).map((stage) => (
+                    <label key={stage} className="flex items-start gap-sm">
+                      <input type="checkbox" className="mt-xs" disabled={assessment[stage].affected} checked={omit.includes(stage)}
+                        onChange={(e) => setOmit(e.target.checked ? [...omit, stage] : omit.filter((s) => s !== stage))} />
+                      <span className="flex flex-col">
+                        <span className="font-label text-label text-foreground">Leave out the {stage} stage{stage === 'architecture' ? ' and keep the approved architecture' : ''}</span>
+                        <span className={note}>{assessment[stage].affected ? 'Assessed as affected: ' : 'Assessed as not affected: '}{assessment[stage].rationale}</span>
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+              {needsPlan && area('This application does not use Oracle. Which approved migration or compatibility plan applies?', comment, setComment, 2)}
+              {unread.length > 0 && <p id="read-first" className={note}>This service asks for the documents to be read before approving. Read {unread.map((d) => d.path).join(', ')} before approving; opening its tab is enough.</p>}
+              {!rules.skippable && <p className={note}>{rules.skip_forbidden_reason}</p>}
+              {!canDecide && <p className={note}>Your role ({role}) can view this gate but not decide it.</p>}
+              <details className={sunken}>
+                <summary className="font-label text-label text-foreground-muted cursor-pointer">You are approving these files{iteration.mode === 'live' ? '' : ' (simulated)'}: fingerprints</summary>
+                <ul className="flex flex-col gap-xs mt-sm">
+                  {Object.entries(seen.gate.artifact_hashes).map(([path, hash]) => <li key={path} className="font-mono text-mono text-foreground break-all">{path} <span className="text-foreground-muted">{hash.slice(0, 12)}</span></li>)}
+                </ul>
+              </details>
+            </>
           )}
-          {needsPlan && (
-            <label className="flex flex-col gap-xs font-label text-label text-foreground">
-              This application does not use Oracle. Which approved migration or compatibility plan applies?
-              <textarea className={field} rows={2} value={comment} onChange={(e) => setComment(e.target.value)} />
-            </label>
+          {mode === 'fix' && (
+            <>
+              <h3 className="font-h3 text-h3 text-foreground">Request a fix</h3>
+              {area('What needs to change', comment, setComment, 8)}
+              <div className="flex flex-col gap-xs">
+                <label htmlFor="fix-target" className="font-label text-label text-foreground">Send back to</label>
+                <Select id="fix-target" value={targetPhase} onChange={setTarget} options={rules.fix_targets.map((p) => ({ value: p, label: phaseLabels[p] ?? p }))} />
+              </div>
+              <p className={note}>Everything from that phase onward runs again, and its approvals are withdrawn.</p>
+            </>
           )}
-          {unread.length > 0 && (
-            <p id="read-first" className="font-body text-body-sm text-foreground-muted">
-              This service asks for the documents to be read before approving. Read {unread.map((d) => d.path).join(', ')} before approving; opening the tab above is enough.
-            </p>
+          {mode === 'skip' && (
+            <>
+              <h3 className="font-h3 text-h3 text-foreground">Skip this gate</h3>
+              {area('Rationale', rationale, setRationale)}
+              {area('Risk', risk, setRisk)}
+              {area('Compensating control', control, setControl)}
+            </>
           )}
-          {!rules.skippable && <p className="font-body text-body-sm text-foreground-muted">{rules.skip_forbidden_reason}</p>}
-          {!canDecide && <p className="font-body text-body-sm text-foreground-muted">Your role ({role}) can view this gate but not decide it.</p>}
-        </>
-      )}
-      {mode === 'fix' && (
-        <>
-          <label className="flex flex-col gap-xs font-label text-label text-foreground">
-            What needs to change
-            <textarea className={field} rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
-          </label>
-          <label className="flex flex-col gap-xs font-label text-label text-foreground">
-            Send back to
-            <select className={field} value={targetPhase} onChange={(e) => setTarget(e.target.value)}>
-              {rules.fix_targets.map((p) => <option key={p} value={p}>{phaseLabels[p] ?? p}</option>)}
-            </select>
-          </label>
-          <p className="font-body text-body-sm text-foreground-muted">Everything from that phase onward runs again, and its approvals are withdrawn.</p>
-        </>
-      )}
-      {mode === 'skip' && (
-        <>
-          <label className="flex flex-col gap-xs font-label text-label text-foreground">Rationale
-            <textarea className={field} rows={2} value={rationale} onChange={(e) => setRationale(e.target.value)} />
-          </label>
-          <label className="flex flex-col gap-xs font-label text-label text-foreground">Risk
-            <textarea className={field} rows={2} value={risk} onChange={(e) => setRisk(e.target.value)} />
-          </label>
-          <label className="flex flex-col gap-xs font-label text-label text-foreground">Compensating control
-            <textarea className={field} rows={2} value={control} onChange={(e) => setControl(e.target.value)} />
-          </label>
-        </>
-      )}
-      {error && <p role="alert" className="font-label text-label text-on-danger-muted">{error}</p>}
+          {error && <p role="alert" className="font-label text-label text-on-danger-muted">{error}</p>}
+        </div>
+      </div>
     </Modal>
   );
 }

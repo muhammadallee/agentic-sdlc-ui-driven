@@ -154,6 +154,12 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
         const group = fake.groups.get(ref);
         return group ? [200, { id: group.id, full_path: ref, description: group.description }] : [404, {}];
       }
+      if (method === 'PUT') {
+        const group = [...fake.groups.values()].find((g) => g.id === Number(ref));
+        if (!group) return [404, {}];
+        group.description = String(body.description ?? '');
+        return [200, {}];
+      }
       if (method === 'POST') {
         const parent = [...fake.groups].find(([, g]) => g.id === body.parent_id);
         if (!parent) return [404, {}];
@@ -176,7 +182,8 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
       if (!a) {
         if (method === 'GET') return [200, projectJson(project)];
         if (method === 'PUT') {
-          project.default_branch = String(body.default_branch);
+          if (body.default_branch !== undefined) project.default_branch = String(body.default_branch);
+          if (body.description !== undefined) project.description = String(body.description);
           return [200, projectJson(project)];
         }
       }

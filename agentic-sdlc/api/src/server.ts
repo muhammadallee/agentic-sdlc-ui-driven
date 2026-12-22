@@ -124,6 +124,19 @@ export function buildServer(options: ServerOptions) {
   app.get('/api/v1/capabilities', () => ({ live: engine.live }));
   app.get('/api/v1/settings', () => ({ ...engine.settings(), live: engine.live, toolchain: options.toolchain ?? {} }));
 
+  // What every workspace shares. Tokens and passwords are never part of it.
+  app.get('/api/v1/connections', () => engine.connections());
+  app.put('/api/v1/connections', (req) => {
+    keyOf(req);
+    return engine.setConnections(actorOf(req), bodyOf(req));
+  });
+  app.post('/api/v1/connections/gitlab/check', (req) => {
+    keyOf(req);
+    const shared = engine.connections().gitlab;
+    if (!shared) throw new EngineError('policy', 'Save the GitLab address and the parent group first.');
+    return engine.gitlab.check(actorOf(req), shared);
+  });
+
   app.get('/api/v1/workspaces', () =>
     engine.listWorkspaces().map(({ id, name, created_at }) => ({ id, name, created_at })));
   app.post('/api/v1/workspaces', (req, reply) => {
@@ -134,12 +147,17 @@ export function buildServer(options: ServerOptions) {
     const name = bodyOf(req).name;
     const slug = typeof name === 'string' ? name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') : '';
     if (!slug) throw new EngineError('invalid', 'name must contain letters or numbers');
-    return { simulated: true, projects: ['agentic-sdlc', 'frontend', 'backend'].map((p) => `${slug}-${p}`) };
+    return { simulated: true, projects: ['agentic-sdlc', `${slug}-web`, `${slug}-api`] };
   });
   app.get<{ Params: { id: string } }>('/api/v1/workspaces/:id/database/readiness', (req) => engine.readiness(req.params.id));
   app.put<{ Params: { id: string } }>('/api/v1/workspaces/:id/database/profile', (req) => {
     keyOf(req);
     return engine.linkOracleProfile(actorOf(req), req.params.id, bodyOf(req));
+  });
+  // The usual way: only what is the workspace's own. The database itself is shared.
+  app.put<{ Params: { id: string } }>('/api/v1/workspaces/:id/database', (req) => {
+    keyOf(req);
+    return engine.linkWorkspaceDatabase(actorOf(req), req.params.id, bodyOf(req));
   });
   app.post<{ Params: { id: string } }>('/api/v1/workspaces/:id/database/check', (req) => {
     keyOf(req);
@@ -163,7 +181,7 @@ export function buildServer(options: ServerOptions) {
     content: engine.readArtifact(req.params.id, req.params.phase, Number(req.params.generation)),
   }));
 
-  app.get<{ Params: { id: string } }>('/api/v1/workspaces/:id/repositories', (req) => engine.gitlab.repositories(req.params.id));
+  app.get<{ Params: { id: string } }>('/api/v1/workspaces/:id/repositories', (req) => engine.gitlab.describe(req.params.id));
   app.post<{ Params: { id: string } }>('/api/v1/workspaces/:id/gitlab/preview', (req) => engine.gitlab.preview(actorOf(req), req.params.id, bodyOf(req)));
   // Safe to repeat: the confirmation hash pins what will happen, and every step looks before it creates.
   app.post<{ Params: { id: string } }>('/api/v1/workspaces/:id/gitlab/apply', (req) => {
@@ -203,6 +221,10 @@ export function buildServer(options: ServerOptions) {
     return engine.gateViews(req.params.id);
   });
   app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/work', (req) => engine.work(req.params.id));
+  app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/package', async (req, reply) => {
+    const { name, bytes } = await engine.exportPackage(actorOf(req), req.params.id);
+    return reply.header('content-type', 'application/zip').header('content-disposition', `attachment; filename="${name}"`).send(Buffer.from(bytes));
+  });
   app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/changes', (req) => engine.changes(req.params.id));
   app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/manual-fix', (req) => engine.manualFixStatus(req.params.id));
   app.post<{ Params: { id: string } }>('/api/v1/iterations/:id/manual-fix/publish', (req) => {

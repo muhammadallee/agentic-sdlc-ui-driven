@@ -94,7 +94,11 @@ Named animations (flow dashes, pulses, icon bob/tilt, slow spin) live in `src/in
 - Cards: `bg-surface`, 1px `border`, `rounded-lg`, `p-lg`. Nested evidence: `bg-surface-sunken`, `rounded-md`, `p-md`.
 - IDs, counters, hashes and durations are monospace with tabular numbers.
 - Violet (accent) means "a human is needed". Blue means the machine is working. Do not use violet for anything else.
-- Content column max width is 1100px. Desktop first; below `md` the top nav becomes a horizontal tab strip.
+- Pages use the full width of the window (`page` in `ui.ts`). Long text is held to a readable line length inside its card, and grids gain columns from 1700px. Desktop first; on narrow windows the top nav becomes a horizontal tab strip.
+- Navigation: the tabs on the left (Live Flow, Details, Documents, Code) belong to the open iteration; Workspaces, Releases and Settings are on the right (AUTO-ADR-087).
+- A review or question opens by itself once, for someone who may decide it. Closing it leaves its button on the page.
+- Reviews are wide: the document or code on the left, the decision on the right.
+- Every list of choices uses `Select.tsx`, never a native `<select>`.
 
 ## 5. Mapping the prototype onto the plan
 
@@ -130,7 +134,7 @@ Every pill shows the state name as text. Colour is never the only signal.
 | # | Conflict | Resolution |
 |---|---|---|
 | D1 | `src/` uses Dubai / Plus Jakarta Sans; the HTML mockup uses Inter | `src/` wins (AUTO-ADR-001) |
-| D2 | `src/` opens decisions in a modal; the HTML uses a 360px right review rail | `src/` wins (AUTO-ADR-001) |
+| D2 | `src/` opens decisions in a modal; the HTML uses a 360px right review rail | Both: a modal, with the decision in a rail beside the document (AUTO-ADR-087) |
 | D3 | Prototype offers Skip on the final sign-off | Plan wins: G5 is non-skippable (AUTO-ADR-005) |
 | D4 | Prototype Skip needs only a comment | Plan wins: rationale, risk and compensating control are all required |
 | D5 | Prototype Fix has no target phase | Plan wins: target phase is required |

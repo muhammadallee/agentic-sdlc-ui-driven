@@ -103,8 +103,9 @@ export interface GateViews {
 }
 export interface IterationWork {
   budget: { limit_usd: number; spent_usd: number; reserved_usd?: number };
-  runs: { id: string; phase: PhaseName; label: string; status: 'running' | 'succeeded' | 'failed' | 'interrupted'; cost_usd: number; error: string | null }[];
-  attempts: { id: string; phase: PhaseName; status: 'succeeded' | 'failed' | 'interrupted'; error: string | null; started_at: string }[];
+  runs: { id: string; phase: PhaseName; label: string; status: 'running' | 'succeeded' | 'failed' | 'interrupted'; cost_usd: number; error: string | null; started_at?: string; ended_at?: string | null }[];
+  attempts: { id: string; phase: PhaseName; status: 'succeeded' | 'failed' | 'interrupted'; error: string | null; started_at: string; ended_at?: string | null }[];
+  packages?: { id: string; title: string; repository: 'backend' | 'frontend' }[];
 }
 export interface RepositoryChange {
   role: 'backend' | 'frontend';
@@ -137,7 +138,8 @@ export interface ArtifactVersion {
 export interface Repositories {
   base_url: string | null;
   group_id: number | null;
-  projects: { role: string; project_id: number }[];
+  group_path?: string | null;
+  projects: { role: string; project_id: number; path?: string | null; web_url?: string | null }[];
   complete: boolean;
 }
 export interface ProvisionInput {
@@ -170,15 +172,25 @@ export interface OracleReadiness {
   /** When the Oracle check last ran, or null. */
   checked_at: string | null;
 }
-/** Which Oracle database a workspace uses. It names where the password is kept and never holds it. */
-export interface OracleProfile {
-  schema_version: 1;
-  profile_id: string;
+export interface SharedGitLab {
+  base_url: string;
+  parent_group: string;
+}
+export interface SharedOracle {
   oracle_version: string;
   service_name: string;
   environment: 'dev' | 'test' | 'staging';
-  schema_ref: string;
-  credential_ref: string;
+}
+/** What every workspace shares. Tokens and passwords are never part of it. */
+export interface Connections {
+  gitlab: SharedGitLab | null;
+  oracle: SharedOracle | null;
+  suggested: { gitlab_url: string | null; oracle: SharedOracle | null };
+  workspaces_with_database: number;
+}
+export interface GitLabCheck {
+  ok: boolean;
+  steps: { name: string; ok: boolean; detail: string }[];
 }
 export interface EngineEvent {
   id: number;

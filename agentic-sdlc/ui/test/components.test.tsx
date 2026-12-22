@@ -58,7 +58,8 @@ describe('GateDialog', () => {
     const { onDecide } = gate(at('G2'));
     click(/^request fix/i);
     type(/what needs to change/i, 'Tags are missing');
-    type(/send back to/i, 'requirements');
+    fireEvent.click(screen.getByLabelText(/send back to/i));
+    fireEvent.click(screen.getByRole('option', { name: 'Requirements' }));
     click(/^send fix/i);
     expect(onDecide).toHaveBeenCalledWith({ action: 'FIX', comment: 'Tags are missing', target_phase: 'requirements' }, 7);
   });

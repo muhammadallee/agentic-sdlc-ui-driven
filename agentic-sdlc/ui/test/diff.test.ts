@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffLines } from '../src/diff.ts';
+import { diffLines, splitDiff } from '../src/diff.ts';
 
 const show = (a: string, b: string) => diffLines(a, b).map((l) => `${{ same: ' ', added: '+', removed: '-' }[l.kind]}${l.text}`);
 
@@ -19,4 +19,18 @@ describe('diffLines', () => {
     const lines = diffLines(big, `${big}\nmore`);
     expect(lines).toHaveLength(6001);
   });
+});
+
+describe('splitDiff', () => {
+  it('cuts a repository diff into its files, with deleted and binary ones named too', () => {
+    const diff = [
+      'diff --git a/src/a.ts b/src/a.ts', '--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1 +1 @@', '-x', '+diff --git is only text here',
+      'diff --git a/old.ts b/old.ts', 'deleted file mode 100644', '--- a/old.ts', '+++ /dev/null', '@@ -1 +0,0 @@', '-gone',
+      'diff --git a/logo.png b/logo.png', 'Binary files a/logo.png and b/logo.png differ', '',
+    ].join('\n');
+    const files = splitDiff(diff);
+    expect(files.map((f) => f.path)).toEqual(['src/a.ts', 'old.ts', 'logo.png']);
+    expect(files[0]?.lines.at(-1)).toBe('+diff --git is only text here');
+  });
+  it('is empty for no diff', () => expect(splitDiff('')).toEqual([]));
 });

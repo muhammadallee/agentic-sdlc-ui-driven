@@ -353,6 +353,24 @@
 = Restarting it could have interrupted your other work.
 > The Linux and Oracle checks were delayed at the time.
 
+085 | first | medium | GitLab | GitLab and Oracle are set up once, in Settings
+= The GitLab address, its parent group and the Oracle server are shared by every workspace. A workspace adds only its project names, schema and credential.
+> Changing the Oracle server means every workspace that uses it has to be checked again. Existing GitLab projects are not moved.
+! Enter both once in Settings.
+
+087 | useful | medium | Product design | The pages follow the work, and reviews open by themselves
+= One set of tabs belongs to the iteration you are looking at. The other covers workspaces, releases and settings. A review opens once when it needs you.
+> If you close a review, its button stays on the page. The old "Home" and "Agents & recovery" pages are gone.
+
+088 | useful | low | Product design | You can export an iteration as a zip
+= The zip holds the documents, the code and a fingerprint of each file.
+> It is for reading and sharing. To continue the work on another computer, use a handoff instead.
+
+086 | useful | low | GitLab | GitLab descriptions are readable
+= The long code beside each project was a workspace ID in the description. It now says what the project is for.
+> Projects made earlier keep the long code until you tidy them.
+! Press "Check the setup" on the workspace page and confirm.
+
 022 | background | low | Product design | The design package was copied, not moved
 = A tracked copy sits with the interface code.
 > You can delete the original at the top of the folder.

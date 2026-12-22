@@ -971,3 +971,47 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Editing the profile in the workspace file (two places to keep in step). Entering the command in the page (it would let anyone with the page run a program; see AUTO-ADR-068).
 - Impact: The profile only describes the database. The command decides what is tested, and the engine cannot see whether the two agree.
 - Revisit when: The engine itself connects to Oracle.
+
+## AUTO-ADR-085: GitLab and the Oracle server are described once for the whole service
+
+- Status: Accepted (owner's request), changes where the values of AUTO-ADR-084 are entered
+- Date: 2026-12-22 · Milestone: after M7
+- Question: The GitLab address, parent group and Oracle server were entered again for every workspace. Where do they belong?
+- Context: The owner asked for one shared set in Settings, with only the schema and credentials differing per workspace.
+- Decision: The owner sets both in Settings. A workspace adds its product group, project names, schema and credential pointer. A changed Oracle server is applied to every workspace that uses it and discards their last check. A changed GitLab address applies to projects created from then on. Values already in use are suggested when nothing is stored yet.
+- Alternatives considered: Shared values that a workspace can override (two places to look for one answer). Moving existing projects along (a move breaks clones and links).
+- Impact: The older route that stores a full profile for one workspace still works for scripts. A handoff file does not carry the shared settings.
+- Revisit when: One service has to work with two GitLab servers or two Oracle servers.
+
+## AUTO-ADR-086: Descriptions in GitLab are for people, not for recognising projects
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-22 · Milestone: after M7
+- Question: GitLab showed a long workspace ID next to every group and project. How does the engine recognise its own projects without it?
+- Context: The ID was the description, written so that a project whose creation reply was lost could still be recognised.
+- Decision: The description says what the project is for and names the product. The journal records the project IDs that were created. Just before a creation it also records the intended path, so a lost reply is recognised by that path together with the exact description. Old descriptions are still recognised, and the setup check offers to replace them.
+- Alternatives considered: Keeping the ID in a project topic or variable (visible to people as well, and needs more rights). Recognising by path alone (someone else's project could be taken over).
+- Impact: If the journal is lost, projects are no longer recognised as ours. They can still be connected, with their settings left alone.
+- Revisit when: Two installations have to share the setup of one product.
+
+## AUTO-ADR-087: The pages follow the work, and a review opens by itself
+
+- Status: Accepted (owner's request)
+- Date: 2026-12-22 · Milestone: after M7
+- Question: How should the pages be arranged so that they match the supplied sample and the natural order of the work?
+- Context: The owner found the page unlike the sample, disorganised and narrow, with no document preview and no review that opens on its own.
+- Decision: Live Flow, Details, Documents and Code belong to the open iteration. Workspaces, Releases and Settings cover everything. The page opens on the iteration that waits for a person. A review or question opens once by itself, only for a role that may decide it. After that the button on the page opens it. Pages use the full width.
+- Alternatives considered: Opening the review again on every visit (it gets in the way of looking around). Opening it over any page (it would interrupt settings or a release).
+- Impact: "Home" and "Agents & recovery" are gone. Their contents are in Workspaces, Settings and Details. The flow graph shows only what the journal records, unlike the sample's invented timings.
+- Revisit when: People work on many iterations at once and need an inbox.
+
+## AUTO-ADR-088: An iteration can be exported as a zip of documents and code
+
+- Status: Accepted (owner's request)
+- Date: 2026-12-22 · Milestone: after M7
+- Question: What is in an exported package, and how does it differ from a handoff?
+- Context: Documents and code could only be read on the page or in GitLab. A handoff file moves the work and stops it here.
+- Decision: A zip with the current documents, the code committed on the iteration's branch, a short readme and a fingerprint of every file. Anyone who can see the iteration can export it, at any stage, and nothing changes. Links, submodules and unsafe names are left out, and 200 MB is the limit.
+- Alternatives considered: Including the git history (large, and GitLab has it). Reusing the handoff file (it carries approvals and state).
+- Impact: The package cannot be imported. It contains everything on the branch, so it deserves the same care as the repository.
+- Revisit when: Someone needs a signed package, or one for a whole release.

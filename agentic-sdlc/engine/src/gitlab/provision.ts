@@ -11,6 +11,8 @@ import { GitLabError, type BranchProtection, type GitLabClient, type GitLabProje
 
 export interface ProvisionRequest {
   workspaceId: string;
+  /** What the product is called, for the descriptions people read in GitLab. */
+  workspaceName: string;
   /** Full path of a group that must already exist. It is never created. */
   parentGroup: string;
   /** Path of the product group inside the parent. */
@@ -35,6 +37,7 @@ export interface ProvisionPlan {
 export interface IdStore {
   get(key: string): number | null;
   put(key: string, id: number): void;
+  remove(key: string): void;
 }
 
 const PROTECT = {
@@ -42,8 +45,21 @@ const PROTECT = {
   // master is only an initialization anchor: nobody pushes or merges to it.
   master: { push: 0, merge: 0 },
 } as const;
-const marker = (workspaceId: string) => `agentic-sdlc-workspace:${workspaceId}`;
-const isOurs = (description: string | null | undefined, workspaceId: string) => description === marker(workspaceId);
+/** The description earlier versions wrote. GitLab shows it next to the name, so it is replaced by a readable one. */
+const oldMarker = (workspaceId: string) => `agentic-sdlc-workspace:${workspaceId}`;
+const PURPOSE = { orchestration: 'Delivery documents', frontend: 'Frontend code', backend: 'Backend code' } as const;
+const groupDescription = (request: ProvisionRequest) => `${request.workspaceName}. Set up by Agentic SDLC.`;
+const projectDescription = (request: ProvisionRequest, role: keyof typeof PURPOSE) => `${PURPOSE[role]} for ${request.workspaceName}. Set up by Agentic SDLC.`;
+const TIDY = 'replace the long id in the description with a readable one';
+/** Written just before a project is created, so that one whose reply was lost is recognised as ours. */
+const intent = (role: string, path: string) => `creating:${role}:${path}`;
+
+/** Recorded as created by this workspace, marked by an earlier version, or found where a creation was under way. */
+function isOurs(project: GitLabProject, request: ProvisionRequest, wanted: ProvisionRequest['projects'][number], path: string, store: IdStore): boolean {
+  return store.get(`created:${wanted.role}`) === project.id
+    || project.description === oldMarker(request.workspaceId)
+    || (store.get(intent(wanted.role, path)) !== null && project.path_with_namespace === path && project.description === projectDescription(request, wanted.role));
+}
 const matches = (actual: BranchProtection | null, wanted: { push: number; merge: number }) =>
   actual !== null && !actual.allowForcePush && actual.push.join() === String(wanted.push) && actual.merge.join() === String(wanted.merge);
 
@@ -68,10 +84,12 @@ export async function previewProvisioning(client: GitLabClient, request: Provisi
   if (!token.active || !token.scopes.includes('api')) blockers.push('The GitLab token needs to be active and have the api scope.');
 
   const groupPath = `${request.parentGroup}/${request.group}`;
+  const existingGroup = await client.group(groupPath);
   if (!(await client.group(request.parentGroup))) {
     blockers.push(`The parent group ${request.parentGroup} was not found, or this token cannot see it. GitLab gives the same answer for both, so nothing will be created.`);
-  } else if (await client.group(groupPath)) {
-    items.push({ kind: 'group', path: groupPath, action: 'reuse', steps: [] });
+  } else if (existingGroup) {
+    const tidy = existingGroup.description === oldMarker(request.workspaceId);
+    items.push({ kind: 'group', path: groupPath, action: tidy ? 'finish' : 'reuse', steps: tidy ? [TIDY] : [] });
   } else if (request.createGroupIfMissing) {
     items.push({ kind: 'group', path: groupPath, action: 'create', steps: ['create a private group'] });
   } else {
@@ -87,8 +105,7 @@ export async function previewProvisioning(client: GitLabClient, request: Provisi
       else items.push({ kind: 'project', path, action: 'create', steps: ['create a private project', 'push an empty commit to master', 'create main from master', 'make main the default branch', 'protect main', 'protect master'] });
       continue;
     }
-    // The description marks a project at creation; once recorded, the recorded id is what counts.
-    const ours = isOurs(project.description, request.workspaceId) || store.get(`created:${wanted.role}`) === project.id;
+    const ours = isOurs(project, request, wanted, path, store);
     if (wanted.bindProjectId !== undefined && !ours) {
       items.push({ kind: 'project', path: project.path_with_namespace, action: 'reuse', steps: [] });
       const where = project.path_with_namespace;
@@ -109,6 +126,7 @@ export async function previewProvisioning(client: GitLabClient, request: Provisi
       continue;
     }
     const steps = await remainingSteps(client, project);
+    if (project.description === oldMarker(request.workspaceId)) steps.push(TIDY);
     items.push({ kind: 'project', path, action: steps.length > 0 ? 'finish' : 'reuse', steps });
   }
 
@@ -146,9 +164,10 @@ export async function applyProvisioning(
   if (!group) {
     const parent = await client.group(request.parentGroup);
     if (!parent) throw new EngineError('conflict', `${request.parentGroup} is no longer visible`);
-    group = await createThenVerify(() => client.createSubgroup(parent.id, request.group, marker(request.workspaceId)), () => client.group(groupPath), groupPath);
+    group = await createThenVerify(() => client.createSubgroup(parent.id, request.group, groupDescription(request)), () => client.group(groupPath), groupPath);
   }
   store.put('group', group.id);
+  if (group.description === oldMarker(request.workspaceId)) await client.describeGroup(group.id, groupDescription(request));
   const namespaceId = group.id;
 
   for (const wanted of request.projects) {
@@ -156,17 +175,22 @@ export async function applyProvisioning(
     const path = `${groupPath}/${wanted.path}`;
     const knownId = wanted.bindProjectId ?? store.get(key);
     let project = await client.project(knownId ?? path);
-    project ??= await createThenVerify(() => client.createProject(namespaceId, wanted.path, marker(request.workspaceId)), () => client.project(path), path);
+    if (!project) {
+      store.put(intent(wanted.role, path), 1);
+      project = await createThenVerify(() => client.createProject(namespaceId, wanted.path, projectDescription(request, wanted.role)), () => client.project(path), path);
+    }
     store.put(key, project.id);
     const createdKey = `created:${wanted.role}`;
     // Bound projects belong to someone already: they are recorded and otherwise left alone.
-    if (!isOurs(project.description, request.workspaceId) && store.get(createdKey) !== project.id) {
+    if (!isOurs(project, request, wanted, path, store)) {
       if (wanted.bindProjectId === undefined) throw new EngineError('conflict', `${path} was not created by this workspace`);
       continue;
     }
     store.put(createdKey, project.id);
+    store.remove(intent(wanted.role, path));
 
     const id = project.id;
+    if (project.description === oldMarker(request.workspaceId)) await client.describeProject(id, projectDescription(request, wanted.role));
     if (!(await client.branch(id, 'master'))) await pushMaster(project.http_url_to_repo);
     if (!(await client.branch(id, 'main'))) await createThenVerify(() => client.createBranch(id, 'main', 'master'), () => client.branch(id, 'main'), `${path} main`);
     if ((await client.project(id))?.default_branch !== 'main') await client.setDefaultBranch(id, 'main');

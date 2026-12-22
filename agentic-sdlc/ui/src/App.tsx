@@ -1,20 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, connectSession } from './api.ts';
 import { ClarifyDialog } from './components/ClarifyDialog.tsx';
 import { GateDialog } from './components/GateDialog.tsx';
-import { GitLabPanel } from './components/GitLabPanel.tsx';
 import { IterationView } from './components/IterationView.tsx';
 import { NewIterationWizard } from './components/NewIterationWizard.tsx';
-import { OracleReadinessPanel } from './components/OracleReadinessPanel.tsx';
+import { NewWorkspaceDialog } from './components/NewWorkspaceDialog.tsx';
 import { PhaseTimeline } from './components/PhaseTimeline.tsx';
 import { ReleaseCenter } from './components/ReleaseCenter.tsx';
-import { SettingsView } from './components/SettingsView.tsx';
-import { StatusPill } from './components/StatusPill.tsx';
-import { TopBar, type View } from './components/TopBar.tsx';
+import { SettingsView, type SettingsSection } from './components/SettingsView.tsx';
+import { Splash } from './components/Splash.tsx';
+import { TopBar, isIterationTab, type View } from './components/TopBar.tsx';
 import { WorkQueueSidebar } from './components/WorkQueueSidebar.tsx';
-import { button, card, sunken } from './components/ui.ts';
+import { WorkspacesView } from './components/WorkspacesView.tsx';
+import { card } from './components/ui.ts';
+import { needsPerson } from './flow.ts';
 import { useLiveData, type LiveData } from './useLiveData.ts';
-import type { Actor, GateId } from './types.ts';
+import type { Actor, GateId, Iteration } from './types.ts';
 
 type SessionState =
   | { kind: 'loading' }
@@ -38,6 +39,7 @@ function Message({ title, body }: { title: string; body: string }) {
 
 export function App() {
   const [session, setSession] = useState<SessionState>({ kind: 'loading' });
+  const splashDone = useSplashDone();
   useEffect(() => {
     sessionPromise ??= connectSession();
     sessionPromise.then(
@@ -54,88 +56,56 @@ export function App() {
   const onSessionLost = useCallback(() => setSession({ kind: 'signed_out' }), []);
 
   switch (session.kind) {
-    case 'loading': return <Message title="Mission Control" body="Connecting…" />;
+    case 'loading': return <Splash status="Connecting…" />;
     case 'signed_out': return <Message title="You are not signed in" body="Open Mission Control using the link printed when the service starts. Each link works once, and a restart of the service ends existing sessions." />;
     case 'failed': return <Message title="Mission Control could not connect" body={session.message} />;
-    case 'ready': return <Console actor={session.actor} onSessionLost={onSessionLost} />;
+    case 'ready': return <Session actor={session.actor} splashDone={splashDone} onSessionLost={onSessionLost} />;
   }
 }
 
-function ImportHandoff({ onImport }: { onImport: (file: File) => void }) {
-  return (
-    <section className={`${card} flex flex-col gap-sm`}>
-      <h2 className="font-h3 text-h3 text-foreground">Continue work from another computer</h2>
-      <p className="font-body text-body-sm text-foreground-muted">The file records which gates were approved, and importing it accepts those approvals. Only import a file you exported yourself or got from someone you trust.</p>
-      <label className="flex flex-col gap-xs font-label text-label text-foreground">
-        Import a handoff file
-        <input type="file" accept="application/json,.json" className="font-body text-body-sm" onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = '';
-          if (file) onImport(file);
-        }} />
-      </label>
-    </section>
-  );
-}
-
-function Home({ data, role, onOpen, onNew, onImport, canCreate }: { data: LiveData; role: Actor['role']; onOpen: (id: string) => void; onNew: () => void; onImport: (file: File) => void; canCreate: boolean }) {
-  const pending = data.iterations.filter((i) => ['WAITING_GATE', 'WAITING_CLARIFICATION', 'REAPPROVAL_REQUIRED'].includes(i.state));
-  return (
-    <div className="max-w-[1100px] mx-auto w-full p-xl flex flex-col gap-lg">
-      <div className="flex flex-wrap items-center justify-between gap-md">
-        <h1 className="font-h1 text-h1 text-foreground">Workspaces</h1>
-        <button type="button" className={button.primary} disabled={!canCreate} onClick={onNew}>Start a new iteration</button>
-      </div>
-      {data.workspaces.length === 0 ? (
-        <div className={card}><p className="font-body text-body text-foreground-muted">No product workspaces yet. Start a new iteration to create the first one.</p></div>
-      ) : (
-        <>
-          <section className={`${card} flex flex-col gap-md`}>
-            <h2 className="font-h3 text-h3 text-foreground">Waiting for you</h2>
-            {pending.length === 0 ? (
-              <p className="font-body text-body-sm text-foreground-muted">Nothing needs a decision right now.</p>
-            ) : (
-              <ul className="flex flex-col gap-sm">
-                {pending.map((i) => (
-                  <li key={i.id} className={`${sunken} flex flex-wrap items-center justify-between gap-sm`}>
-                    <span className="font-body text-body-sm text-foreground"><span className="font-mono">{i.id}</span> {i.title}</span>
-                    <span className="flex items-center gap-sm">
-                      <StatusPill state={i.state} />
-                      <button type="button" className={button.secondary} onClick={() => onOpen(i.id)}>Open</button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-lg">
-            {data.workspaces.map((w) => (
-              <div key={w.id} className="flex flex-col gap-sm">
-                <h2 className="font-h3 text-h3 text-foreground">{w.name}</h2>
-                <p className="font-label text-label text-foreground-muted">Iterations: {data.iterations.filter((i) => i.workspace_id === w.id).length}</p>
-                <OracleReadinessPanel workspaceId={w.id} role={role} />
-                <GitLabPanel workspace={w} role={role} />
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-      {role === 'owner' && <ImportHandoff onImport={onImport} />}
-    </div>
-  );
+/** The splash draws itself once. Someone who asked for less motion does not wait for it. */
+const SPLASH_MS = 1100;
+function useSplashDone(): boolean {
+  const [done, setDone] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDone(true), SPLASH_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return done;
 }
 
 // A dialog is bound to the iteration (and gate) it was opened for. What is on screen behind it may change.
 type DialogState =
-  | { kind: 'gate'; iterationId: string; gateId: GateId }
+  | { kind: 'gate'; iterationId: string; gateId: GateId; start: 'review' | 'fix' }
   | { kind: 'question'; iterationId: string; id: string }
-  | { kind: 'new' }
+  | { kind: 'iteration'; workspaceId?: string }
+  | { kind: 'workspace' }
   | null;
 
-function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => void }) {
-  const { data, events, connected, failure, refresh } = useLiveData(onSessionLost);
-  const [view, setView] = useState<View>('home');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+/** What an iteration asks of a person right now that has a dialog, with a key that changes for every new request. */
+function request(iteration: Iteration | null): { key: string; dialog: NonNullable<DialogState> } | null {
+  if (!iteration || iteration.handed_off_at) return null;
+  if (iteration.state === 'WAITING_GATE' && iteration.gate) {
+    return { key: `${iteration.id} ${iteration.gate.id} ${iteration.gate.opened_at}`, dialog: { kind: 'gate', iterationId: iteration.id, gateId: iteration.gate.id, start: 'review' } };
+  }
+  const question = iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'questions' ? iteration.questions?.items.find((q) => !q.answer) : undefined;
+  return question ? { key: `${iteration.id} ${question.id} ${iteration.phases.specify.generation}`, dialog: { kind: 'question', iterationId: iteration.id, id: question.id } } : null;
+}
+
+function Session({ actor, splashDone, onSessionLost }: { actor: Actor; splashDone: boolean; onSessionLost: () => void }) {
+  const live = useLiveData(onSessionLost);
+  if (!live.data || !splashDone) return <Splash status={live.failure ? `The service did not respond: ${live.failure}. Retrying…` : 'Loading your work…'} />;
+  return <Console actor={actor} {...live} data={live.data} onSessionLost={onSessionLost} />;
+}
+
+type ConsoleProps = Omit<ReturnType<typeof useLiveData>, 'data'> & { data: LiveData; actor: Actor; onSessionLost: () => void };
+
+function Console({ actor, data, events, connected, failure, refresh, onSessionLost }: ConsoleProps) {
+  // Open on what waits for a person, or else on the newest work. After that the page stays where the person put it.
+  const [selectedId, setSelectedId] = useState<string | null>(() => (data.iterations.filter((i) => needsPerson(i) && !i.handed_off_at).at(-1) ?? data.iterations.at(-1))?.id ?? null);
+  const [view, setView] = useState<View>(selectedId ? 'live-flow' : 'workspaces');
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [section, setSection] = useState<SettingsSection>('gitlab');
   const [dialog, setDialog] = useState<DialogState>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -157,16 +127,26 @@ function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => 
     );
   }, [refresh, onSessionLost]);
 
-  if (!data) return <Message title="Mission Control" body={failure ? `The service did not respond: ${failure}. Retrying…` : 'Loading…'} />;
-
   const iteration = data.iterations.find((i) => i.id === selectedId) ?? data.iterations.at(-1) ?? null;
   const canCreate = actor.role === 'owner' || actor.role === 'operator';
+  const onIteration = isIterationTab(view) && iteration !== null;
+
+  // Whatever starts waiting for this person opens by itself, once. Closing it leaves the button on the page.
+  const offered = useRef(new Set<string>());
+  const asked = onIteration ? request(iteration) : null;
+  const mayAnswer = asked?.dialog.kind === 'gate' ? actor.role === 'owner' || actor.role === 'approver' : actor.role !== 'viewer';
+  useEffect(() => {
+    if (!asked || !mayAnswer || dialog || notice || offered.current.has(asked.key)) return;
+    offered.current.add(asked.key);
+    setDialog(asked.dialog);
+  }, [asked?.key, mayAnswer, dialog, notice]);
+
   const open = (id: string) => {
     setSelectedId(id);
     setDialog(null);
-    if (view === 'home' || view === 'releases' || view === 'settings') setView('live-flow');
+    if (!isIterationTab(view)) setView('live-flow');
   };
-  const dialogIteration = dialog && dialog.kind !== 'new' ? data.iterations.find((i) => i.id === dialog.iterationId) : undefined;
+  const dialogIteration = dialog && 'iterationId' in dialog ? data.iterations.find((i) => i.id === dialog.iterationId) : undefined;
   const question = dialog?.kind === 'question' ? dialogIteration?.questions?.items.find((q) => q.id === dialog.id) : undefined;
   const importFile = (file: File) => act(async () => {
     let bundle: unknown;
@@ -182,15 +162,17 @@ function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => 
   });
   const changeView = (next: View) => {
     // Once an iteration is on screen it stays there, even if a newer one arrives.
-    if ((next === 'live-flow' || next === 'details' || next === 'work') && iteration) setSelectedId(iteration.id);
+    if (isIterationTab(next) && iteration) setSelectedId(iteration.id);
     setView(next);
+    window.scrollTo(0, 0);
   };
+  const openSettings = (next: SettingsSection) => { setSection(next); changeView('settings'); };
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <TopBar actor={actor} view={view} onView={changeView} connected={connected} simulated={view !== 'releases' && view !== 'settings' && iteration?.mode !== 'live'} />
+    <div className="min-h-screen flex flex-col animate-page-enter">
+      <TopBar actor={actor} view={view} onView={changeView} connected={connected} simulated={onIteration && iteration.mode !== 'live'} hasIterations={data.iterations.length > 0} />
       <div className="flex-1 flex flex-col md:flex-row">
-        <WorkQueueSidebar iterations={data.iterations} selectedId={view === 'home' || view === 'releases' || view === 'settings' ? null : (iteration?.id ?? null)} onSelect={open} onNew={() => setDialog({ kind: 'new' })} canCreate={canCreate} />
+        {onIteration && <WorkQueueSidebar iterations={data.iterations} workspaces={data.workspaces} selectedId={iteration.id} onSelect={open} onNew={() => setDialog({ kind: 'iteration', workspaceId: iteration.workspace_id })} canCreate={canCreate} />}
         <main className="flex-1 min-w-0">
           {(notice || failure) && (
             <div role="alert" className="m-lg bg-warning-muted text-on-warning-muted rounded-md p-md font-body text-body-sm flex items-start justify-between gap-md">
@@ -198,28 +180,32 @@ function Console({ actor, onSessionLost }: { actor: Actor; onSessionLost: () => 
               {notice && <button type="button" className="font-label text-label underline cursor-pointer" onClick={() => setNotice(null)}>Dismiss</button>}
             </div>
           )}
-          {view === 'releases' ? (
-            <ReleaseCenter workspaces={data.workspaces} role={actor.role} />
-          ) : view === 'settings' ? (
-            <SettingsView actor={actor} policy={data.policy} />
-          ) : view === 'home' || !iteration ? (
-            <Home data={data} role={actor.role} onOpen={open} onNew={() => setDialog({ kind: 'new' })} onImport={importFile} canCreate={canCreate} />
-          ) : (
+          {onIteration ? (
             <>
-              <PhaseTimeline iteration={iteration} />
-              <IterationView key={iteration.id} view={view} iteration={iteration} policy={data.policy} events={events} role={actor.role} act={act}
-                onReviewGate={() => { if (iteration.gate) setDialog({ kind: 'gate', iterationId: iteration.id, gateId: iteration.gate.id }); }}
+              {view !== 'live-flow' && <PhaseTimeline iteration={iteration} />}
+              <IterationView key={iteration.id} view={view} onView={changeView} iteration={iteration} workspaceName={data.workspaces.find((w) => w.id === iteration.workspace_id)?.name} policy={data.policy} events={events} role={actor.role} act={act}
+                onReviewGate={(start = 'review') => { if (iteration.gate) setDialog({ kind: 'gate', iterationId: iteration.id, gateId: iteration.gate.id, start }); }}
                 onAnswerQuestion={(id) => setDialog({ kind: 'question', iterationId: iteration.id, id })} />
             </>
+          ) : view === 'releases' ? (
+            <ReleaseCenter workspaces={data.workspaces} role={actor.role} />
+          ) : view === 'settings' ? (
+            <SettingsView actor={actor} policy={data.policy} section={section} onSection={setSection} />
+          ) : (
+            <WorkspacesView workspaces={data.workspaces} iterations={data.iterations} selectedId={workspaceId} role={actor.role} canCreate={canCreate} onSelect={setWorkspaceId}
+              onNewWorkspace={() => setDialog({ kind: 'workspace' })} onNewIteration={(id) => setDialog({ kind: 'iteration', workspaceId: id })} onOpenIteration={open} onOpenSettings={openSettings} onImport={importFile} />
           )}
         </main>
       </div>
-      {dialog?.kind === 'new' && (
-        <NewIterationWizard workspaces={data.workspaces} onClose={() => setDialog(null)}
-          onCreated={(id) => { setSelectedId(id); setView('live-flow'); setDialog(null); void refresh(); }} />
+      {dialog?.kind === 'workspace' && (
+        <NewWorkspaceDialog onClose={() => setDialog(null)} onCreated={(w) => { setWorkspaceId(w.id); setView('workspaces'); setDialog(null); void refresh(); }} />
+      )}
+      {dialog?.kind === 'iteration' && (
+        <NewIterationWizard workspaces={data.workspaces} initialWorkspace={dialog.workspaceId} onClose={() => setDialog(null)}
+          onCreated={(id) => { void refresh().then(() => { setSelectedId(id); setView('live-flow'); setDialog(null); }); }} />
       )}
       {dialog?.kind === 'gate' && dialogIteration && (
-        <GateDialog iteration={dialogIteration} policy={data.policy} role={actor.role} onClose={() => setDialog(null)}
+        <GateDialog key={`${dialog.iterationId} ${dialog.gateId}`} iteration={dialogIteration} policy={data.policy} role={actor.role} start={dialog.start} onClose={() => setDialog(null)}
           onDecide={(decision, revision) => act(() => api.decide(dialog.iterationId, dialog.gateId, decision, revision))} />
       )}
       {question && dialogIteration && (

@@ -11,6 +11,7 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { approve, button, describe, firstIteration, putAway, review } from './helpers.ts';
 
 const script = fileURLToPath(new URL('../../api/test/fixtures/e2e-handoff-service.ts', import.meta.url));
 const linux = process.env.AGENTIC_E2E_LINUX;
@@ -77,7 +78,6 @@ test.afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const state = (page: Page) => page.getByRole('main').getByTestId('state-pill');
 async function noAxeViolations(page: Page, where: string) {
   await page.waitForTimeout(350);
@@ -87,22 +87,20 @@ async function noAxeViolations(page: Page, where: string) {
 
 test('over the spending limit, raised by a person, handed off and finished on another computer', async ({ page, browser }) => {
   await page.goto(await serve('laptop'));
-  await button(page, 'Start a new iteration').click();
-  await page.getByLabel('Workspace name').fill('Links');
-  await button(page, 'Continue').click();
-  await page.getByLabel('Title').fill('Saved links');
-  await page.getByLabel('Requirements', { exact: true }).fill('Show my saved links.');
+  await firstIteration(page, 'Links');
+  await describe(page, 'Saved links', 'Show my saved links.');
   await page.getByRole('radio', { name: /^Live/ }).check();
   await button(page, 'Create iteration').click();
   await button(page, 'Start').click();
 
   await expect(state(page)).toHaveText('BLOCKED');
   await expect(page.getByRole('main').getByRole('status')).toContainText('spending limit of $1.00');
-  await button(page, 'Agents & recovery').click();
+  await button(page, 'Details').click();
   await expect(page.getByTestId('spending')).toContainText('$1.20 of $1.00');
   const runs = page.getByRole('list', { name: 'Agent runs' }).getByRole('listitem');
   await expect(runs).toHaveCount(2);
-  await expect(runs.first()).toContainText('product analyst');
+  // The newest run is listed first.
+  await expect(runs.last()).toContainText('product analyst');
   await noAxeViolations(page, 'spending limit reached');
   await page.screenshot({ path: join(screens, '01-spending-limit.png') });
 
@@ -110,6 +108,7 @@ test('over the spending limit, raised by a person, handed off and finished on an
   await button(page, 'Raise the limit').click();
   await expect(page.getByTestId('spending')).toContainText('$1.20 of $6.00');
   await button(page, 'Blocker resolved, continue').click();
+  await putAway(page, 'G1');
   await expect(state(page)).toHaveText('WAITING GATE');
   await expect(runs).toHaveCount(5);
   await expect(page.getByRole('list', { name: 'Attempts' })).toContainText('spending limit');
@@ -137,16 +136,14 @@ test('over the spending limit, raised by a person, handed off and finished on an
     await other.getByLabel('Import a handoff file').setInputFiles(file);
     await expect(state(other)).toHaveText('PAUSED');
     await expect(other.getByRole('main').getByRole('heading', { name: 'Saved links' })).toBeVisible();
-    await button(other, 'Agents & recovery').click();
+    await button(other, 'Details').click();
     await expect(other.getByTestId('spending')).toContainText('$3.00 of $6.00');
     await expect(other.getByRole('list', { name: 'Agent runs' }).getByRole('listitem')).toHaveCount(5);
     await noAxeViolations(other, 'imported');
     await other.screenshot({ path: join(screens, '03-continued-on-second-computer.png') });
     await button(other, 'Resume').click();
-    await button(other, 'Review G1').click();
-    await button(other, 'Approve').click();
-    await button(other, 'Review G2').click();
-    await expect(other.getByRole('dialog')).toBeVisible();
+    await approve(other, 'G1');
+    await review(other, 'G2');
   } finally {
     await other.context().close();
   }

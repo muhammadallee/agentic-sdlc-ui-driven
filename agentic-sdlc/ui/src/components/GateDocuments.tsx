@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
-import { diffLines } from '../diff.ts';
 import { Markdown } from '../markdown.tsx';
 import type { ArtifactVersion, GateViews, Iteration } from '../types.ts';
-import { button, phaseLabels, sunken } from './ui.ts';
+import { DocumentDiff } from './DocumentDiff.tsx';
+import { button, phaseLabels } from './ui.ts';
 
 type Loaded = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ready'; content: string; previous: string | null };
-const rowStyle = { same: 'text-foreground-muted', added: 'bg-success-muted text-on-success-muted', removed: 'bg-danger-muted text-on-danger-muted' };
-const sign = { same: ' ', added: '+', removed: '-' };
 
 /** The documents a gate covers, readable where the decision is made. Showing one counts as reading it. */
 export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<Iteration, 'id'>; paths: string[]; onViews?: (views: GateViews) => void }) {
@@ -58,9 +56,9 @@ export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<I
 
   return (
     <div className="flex flex-col gap-sm">
-      <div role="tablist" aria-label="Documents in this gate" className="flex flex-wrap gap-sm">
+      <div role="tablist" aria-label="Documents in this gate" className="flex flex-wrap gap-xs border-b border-border">
         {covered.map((v) => (
-          <button key={v.path} type="button" role="tab" aria-selected={v.path === open?.path} className={v.path === open?.path ? button.primary : button.secondary}
+          <button key={v.path} type="button" role="tab" aria-selected={v.path === open?.path} className={`font-label text-label px-md py-sm -mb-px border-b-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${v.path === open?.path ? 'border-primary text-foreground' : 'border-transparent text-foreground-muted hover:text-foreground'}`}
             onClick={() => { setSelected(v.path); setShowChanges(false); }}>
             {phaseLabels[v.phase] ?? v.phase}{viewed.has(v.path) && <span aria-hidden="true"> ✓</span>}{viewed.has(v.path) && <span className="sr-only"> (viewed)</span>}
           </button>
@@ -73,20 +71,12 @@ export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<I
           </button>
         </div>
       )}
-      <div role="tabpanel" className={`${sunken} max-h-[360px] overflow-y-auto`}>
+      <div role="tabpanel" className="py-sm">
         {loaded.kind === 'loading' && <p className="font-body text-body-sm text-foreground-muted">Loading…</p>}
         {loaded.kind === 'failed' && <p role="alert" className="font-body text-body-sm text-on-danger-muted">This document could not be loaded: {loaded.message}</p>}
         {loaded.kind === 'ready' && loaded.previous === null && <Markdown text={loaded.content} />}
         {loaded.kind === 'ready' && loaded.previous !== null && (
-          <div data-testid="diff" className="font-mono text-mono overflow-x-auto">
-            {diffLines(loaded.previous, loaded.content).map((line, i) => (
-              <div key={i} className={`flex gap-sm ${rowStyle[line.kind]}`}>
-                <span aria-hidden="true" className="select-none w-[1ch]">{sign[line.kind]}</span>
-                {line.kind !== 'same' && <span className="sr-only">{line.kind}:</span>}
-                <span className="whitespace-pre-wrap">{line.text}</span>
-              </div>
-            ))}
-          </div>
+          <DocumentDiff before={loaded.previous} after={loaded.content} />
         )}
       </div>
     </div>

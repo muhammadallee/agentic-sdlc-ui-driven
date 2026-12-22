@@ -282,7 +282,35 @@ describe('reads', () => {
     expect((await get('/api/v1/policy')).json()).toMatchObject({ gates: { G5: { skippable: false }, G1: { skippable: true } } });
   });
   it('previews the projects a workspace would get, marked simulated', async () => {
-    expect((await post('/api/v1/workspaces/preview', { name: 'Payments Hub' })).json()).toEqual({ simulated: true, projects: ['payments-hub-agentic-sdlc', 'payments-hub-frontend', 'payments-hub-backend'] });
+    expect((await post('/api/v1/workspaces/preview', { name: 'Payments Hub' })).json()).toEqual({ simulated: true, projects: ['agentic-sdlc', 'payments-hub-web', 'payments-hub-api'] });
+  });
+});
+
+describe('shared connections and packages', () => {
+  const put = (url: string, payload: object) => app.inject({ method: 'PUT', url, payload, headers: { host, origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() } });
+  const oracle = { oracle_version: '19c', service_name: 'APPDB', environment: 'test' };
+  it('an owner sets the database once, and a workspace adds its schema', async () => {
+    const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();
+    expect((await put(`/api/v1/workspaces/${ws.id}/database`, { schema_ref: 'PAY', credential_ref: 'vault:pay' })).statusCode).toBe(403);
+    expect((await put('/api/v1/connections', { oracle })).json()).toMatchObject({ oracle, gitlab: null });
+    const linked = await put(`/api/v1/workspaces/${ws.id}/database`, { schema_ref: 'PAY', credential_ref: 'vault:pay' });
+    expect(linked.json()).toMatchObject({ status: 'BLOCKED', profile: { service_name: 'APPDB', schema_ref: 'PAY' } });
+    expect(linked.body + (await get('/api/v1/connections')).body).not.toContain('vault:pay');
+  });
+  it('a viewer reads them but does not change them', async () => {
+    ({ cookie, csrf } = await signIn('viewer'));
+    expect((await get('/api/v1/connections')).statusCode).toBe(200);
+    expect((await put('/api/v1/connections', { oracle })).statusCode).toBe(403);
+  });
+  it('the GitLab check asks for the settings first', async () => {
+    expect((await post('/api/v1/connections/gitlab/check', {})).json<{ error: { message: string } }>().error.message).toMatch(/Save the GitLab address/);
+  });
+  it('an iteration downloads as a zip with a readable name', async () => {
+    const res = await get(`/api/v1/iterations/${await newIteration()}/package`);
+    expect(res.headers['content-type']).toBe('application/zip');
+    expect(res.headers['content-disposition']).toBe('attachment; filename="I-0001-bookmarks.zip"');
+    expect(res.rawPayload.subarray(0, 2).toString()).toBe('PK');
+    expect((await get('/api/v1/iterations/I-9999/package')).statusCode).toBe(404);
   });
 });
 
@@ -400,7 +428,7 @@ describe('M2 routes', () => {
   });
   it('repositories of a new workspace are empty', async () => {
     const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();
-    expect((await get(`/api/v1/workspaces/${ws.id}/repositories`)).json()).toEqual({ base_url: null, group_id: null, projects: [], complete: false });
+    expect((await get(`/api/v1/workspaces/${ws.id}/repositories`)).json()).toEqual({ base_url: null, group_id: null, group_path: null, projects: [], complete: false });
   });
   it('provisioning preview without a stored token is 403 and says what to do', async () => {
     const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();

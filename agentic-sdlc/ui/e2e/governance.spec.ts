@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { answer, approve, button, createWorkspace, describe, firstIteration, question, review } from './helpers.ts';
 
 const script = fileURLToPath(new URL('../../api/test/fixtures/e2e-service.ts', import.meta.url));
 const shipped = fileURLToPath(new URL('../../guidelines', import.meta.url));
@@ -39,17 +40,25 @@ test.afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 async function atG1(page: Page) {
   await page.goto(url);
-  await button(page, 'Start a new iteration').click();
-  await page.getByLabel('Workspace name').fill('Bookmarks');
-  await button(page, 'Continue').click();
-  await page.getByLabel('Title').fill('Saved bookmarks');
-  await page.getByLabel('Requirements', { exact: true }).fill('People can save bookmarks.');
+  await firstIteration(page, 'Bookmarks');
+  await describe(page, 'Saved bookmarks', 'People can save bookmarks.');
   await button(page, 'Create iteration').click();
   await button(page, 'Start').click();
-  await expect(button(page, 'Review G1')).toBeVisible();
+  await review(page, 'G1');
+}
+/** Once for the whole service, in Settings. */
+async function describeGitLab(page: Page, parent: string) {
+  await button(page, 'Open settings').click();
+  await page.getByLabel('GitLab URL').fill(gitlabUrl);
+  await page.getByLabel('Parent group').fill(parent);
+  await button(page, 'Save GitLab settings').click();
+  await expect(button(page, 'Save GitLab settings')).toBeDisabled();
+  await button(page, 'Check the connection').click();
+  await expect(page.getByRole('list', { name: 'Connection check' })).toBeVisible();
+  await noAxeViolations(page, 'GitLab settings');
+  await button(page, 'Workspaces').click();
 }
 async function noAxeViolations(page: Page, where: string) {
   await page.waitForTimeout(350);
@@ -59,35 +68,33 @@ async function noAxeViolations(page: Page, where: string) {
 
 test('editing a guideline after approval asks for re-approval, naming the file', async ({ page }) => {
   await atG1(page);
-  await button(page, 'Review G1').click();
-  await button(page, 'Approve').click();
-  await button(page, 'Answer Q1').waitFor();
+  await approve(page, 'G1');
+  await question(page, 'Q1');
 
   writeFileSync(join(guidelines, 'requirements', 'data-owner.md'), 'Every requirement names a data owner.\n');
   // Any activity makes the engine look again; answering a question is the natural one.
-  await button(page, 'Answer Q1').click();
-  await button(page, 'Submit answer').click();
-  await button(page, 'Answer Q2').click();
-  await button(page, 'Submit answer').click();
+  await answer(page, 'Q1');
+  await answer(page, 'Q2');
 
   await expect(page.getByRole('heading', { name: 'Approval needs another look' })).toBeVisible();
   await expect(page.getByText('requirements/data-owner.md')).toBeVisible();
   await noAxeViolations(page, 're-approval');
   await page.screenshot({ path: join(screens, '01-reapproval.png') });
   await button(page, 'Re-approve').click();
-  await expect(button(page, 'Review G2')).toBeVisible();
+  await review(page, 'G2');
 });
 
 test('after a Fix, both versions of the document can be compared', async ({ page }) => {
   await atG1(page);
-  await button(page, 'Review G1').click();
   await button(page, 'Request fix').click();
   await page.getByLabel(/What needs to change/).fill('Say who owns the data.');
   await button(page, 'Send fix request').click();
   await expect(page.getByRole('dialog')).toBeHidden();
 
-  await button(page, 'Details').click();
-  await button(page, 'Requirements, version 2 (current)').click();
+  await review(page, 'G1');
+  await page.keyboard.press('Escape');
+  await button(page, 'Documents').click();
+  await button(page, 'Compare with version 1').click();
   await expect(page.getByRole('heading', { name: 'Changes from version 1' })).toBeVisible();
   await expect(page.getByTestId('diff').getByText('Generation 1')).toBeVisible();
   await expect(page.getByTestId('diff').getByText('Generation 2')).toBeVisible();
@@ -96,11 +103,10 @@ test('after a Fix, both versions of the document can be compared', async ({ page
 });
 
 test('GitLab projects are previewed, confirmed and then shown as bound', async ({ page }) => {
-  await atG1(page);
-  await button(page, 'Home').click();
+  await page.goto(url);
+  await describeGitLab(page, 'acme');
+  await createWorkspace(page, 'Bookmarks');
   await button(page, 'Set up GitLab').click();
-  await page.getByLabel('GitLab URL').fill(gitlabUrl);
-  await page.getByLabel('Parent group').fill('acme');
   await page.getByLabel('Product group').fill('bookmarks');
   await button(page, 'Preview').click();
 
@@ -121,11 +127,10 @@ test('GitLab projects are previewed, confirmed and then shown as bound', async (
 });
 
 test('a parent group the token cannot see blocks confirmation', async ({ page }) => {
-  await atG1(page);
-  await button(page, 'Home').click();
+  await page.goto(url);
+  await describeGitLab(page, 'someone-else');
+  await createWorkspace(page, 'Bookmarks');
   await button(page, 'Set up GitLab').click();
-  await page.getByLabel('GitLab URL').fill(gitlabUrl);
-  await page.getByLabel('Parent group').fill('someone-else');
   await page.getByLabel('Product group').fill('bookmarks');
   await button(page, 'Preview').click();
   await expect(page.getByText(/not found, or this token cannot see it/)).toBeVisible();

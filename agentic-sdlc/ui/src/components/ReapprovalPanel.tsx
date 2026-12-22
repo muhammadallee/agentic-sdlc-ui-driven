@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api.ts';
 import type { Iteration, Policy, Role } from '../types.ts';
+import { Select } from './Select.tsx';
 import { button, card, field, phaseLabels, sunken } from './ui.ts';
 
 interface Props {
@@ -45,11 +46,10 @@ export function ReapprovalPanel({ iteration, policy, role, act }: Props) {
           <label className="flex flex-col gap-xs font-label text-label text-foreground">What needs to change?
             <textarea className={field} rows={3} required value={comment} onChange={(e) => setComment(e.target.value)} />
           </label>
-          <label className="flex flex-col gap-xs font-label text-label text-foreground">Go back to
-            <select className={field} value={targetPhase} onChange={(e) => setTarget(e.target.value)}>
-              {targets.map((p) => <option key={p} value={p}>{phaseLabels[p] ?? p}</option>)}
-            </select>
-          </label>
+          <div className="flex flex-col gap-xs max-w-[420px]">
+            <label htmlFor="reapproval-target" className="font-label text-label text-foreground">Go back to</label>
+            <Select id="reapproval-target" value={targetPhase} onChange={setTarget} options={targets.map((p) => ({ value: p, label: phaseLabels[p] ?? p }))} />
+          </div>
           <div className="flex flex-wrap gap-sm">
             <button type="submit" className={button.danger}>Send fix request</button>
             <button type="button" className={button.secondary} onClick={() => setFixing(false)}>Back</button>

@@ -76,7 +76,7 @@ const defaults: Preferences = {
 function showSettings(role: 'owner' | 'approver', values: Preferences = defaults) {
   vi.spyOn(api, 'settings').mockResolvedValue(settings);
   vi.spyOn(api, 'preferences').mockResolvedValue(values);
-  render(<SettingsView actor={{ id: 'ali', role }} policy={policyFull} />);
+  render(<SettingsView actor={{ id: 'ali', role }} policy={policyFull} section="defaults" onSection={() => undefined} />);
 }
 const spending = () => screen.findByLabelText(/spending per iteration/i) as Promise<HTMLInputElement>;
 
@@ -128,10 +128,11 @@ describe('the agent and CI settings', () => {
   it('offers the models, and saves a different one with a different wait for CI', async () => {
     showSettings('owner');
     const save = vi.spyOn(api, 'setPreferences').mockResolvedValue({ ...defaults, agent_model: 'haiku', pipeline_wait_minutes: 10 });
-    const model = await screen.findByLabelText(/model the agents use/i) as HTMLSelectElement;
-    expect([...model.options].map((o) => o.value)).toEqual(['haiku', 'sonnet', 'opus']);
-    expect(model.value).toBe('sonnet');
-    fireEvent.change(model, { target: { value: 'haiku' } });
+    const model = await screen.findByLabelText(/model the agents use/i);
+    expect(model.textContent).toBe('Sonnet');
+    fireEvent.click(model);
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Haiku', 'Sonnet', 'Opus']);
+    fireEvent.click(screen.getByRole('option', { name: 'Haiku' }));
     fireEvent.change(screen.getByLabelText(/wait for ci/i), { target: { value: '10' } });
     fireEvent.click(screen.getByRole('button', { name: /save defaults/i }));
     await waitFor(() => expect(save).toHaveBeenCalledWith({ agent_model: 'haiku', pipeline_wait_minutes: 10 }));

@@ -39,3 +39,12 @@ export function diffLines(before: string, after: string): DiffLine[] {
   }
   return out;
 }
+
+/** A repository diff as git prints it, cut into one piece per file. */
+export function splitDiff(diff: string): { path: string; lines: string[] }[] {
+  return diff.split(/^(?=diff --git )/m).filter((part) => part.startsWith('diff --git ')).map((part) => {
+    const lines = part.replace(/\n$/, '').split('\n');
+    const named = (prefix: string) => lines.find((l) => l.startsWith(prefix))?.slice(prefix.length);
+    return { path: named('+++ b/') ?? named('--- a/') ?? / b\/(.*)$/.exec(lines[0] ?? '')?.[1] ?? '', lines };
+  });
+}

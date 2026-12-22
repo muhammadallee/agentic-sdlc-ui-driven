@@ -1,0 +1,52 @@
+/** What a person does in every browser test, in one place. */
+import { expect, type Locator, type Page } from '@playwright/test';
+
+export const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });
+
+export async function createWorkspace(page: Page, name: string): Promise<void> {
+  await button(page, 'New workspace').click();
+  await page.getByLabel('Workspace name').fill(name);
+  await button(page, 'Create workspace').click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(page.getByRole('main').getByRole('heading', { level: 2, name })).toBeVisible();
+}
+/** From an empty service to the first step of the new iteration dialog. */
+export async function firstIteration(page: Page, workspace: string): Promise<void> {
+  await createWorkspace(page, workspace);
+  await button(page, 'Start a new iteration').click();
+}
+export async function describe(page: Page, title: string, requirements: string): Promise<void> {
+  await button(page, 'Continue').click();
+  await page.getByLabel('Title').fill(title);
+  await page.getByLabel('Requirements', { exact: true }).fill(requirements);
+}
+
+/** A dialog opens by itself when something starts to wait. After it was closed, or for a second look, there is the button. */
+async function opened(page: Page, dialog: Locator, open: string): Promise<Locator> {
+  await expect(dialog.or(button(page, open)).first()).toBeAttached({ timeout: 30_000 });
+  await expect(async () => {
+    if (!(await dialog.isVisible())) await button(page, open).click({ timeout: 500 });
+    await expect(dialog).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 15_000 });
+  return dialog;
+}
+export const review = (page: Page, gate: string) => opened(page, page.getByRole('dialog').filter({ hasText: `${gate} ·` }), `Review ${gate}`);
+export const question = (page: Page, id: string) => opened(page, page.getByRole('dialog').filter({ hasText: id }), `Answer ${id}`);
+
+export async function approve(page: Page, gate: string): Promise<void> {
+  const dialog = await review(page, gate);
+  await dialog.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+export async function answer(page: Page, id: string): Promise<void> {
+  const dialog = await question(page, id);
+  await dialog.getByRole('button', { name: 'Submit answer', exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+/** Waits for the gate and puts its dialog away, to look at the page behind it. */
+export async function putAway(page: Page, gate: string): Promise<void> {
+  const dialog = await review(page, gate);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(button(page, `Review ${gate}`)).toBeVisible();
+}

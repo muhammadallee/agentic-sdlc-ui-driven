@@ -16,7 +16,7 @@ let client: GitLabClient;
 let ids: Map<string, number>;
 let store: IdStore;
 const request: ProvisionRequest = {
-  workspaceId: 'ws-1', parentGroup: 'acme', group: 'bookmarks', createGroupIfMissing: true,
+  workspaceId: 'ws-1', workspaceName: 'Bookmarks', parentGroup: 'acme', group: 'bookmarks', createGroupIfMissing: true,
   projects: [{ role: 'orchestration', path: 'agentic-sdlc' }, { role: 'frontend', path: 'bookmarks-web' }, { role: 'backend', path: 'bookmarks-api' }],
 };
 /** Stands in for the git push: the fake server has no git, so it records the branch. */
@@ -38,7 +38,7 @@ beforeEach(async () => {
   gl.addGroup('acme');
   client = createGitLabClient({ baseUrl: gl.url, token: gl.token });
   ids = new Map();
-  store = { get: (key) => ids.get(key) ?? null, put: (key, id) => void ids.set(key, id) };
+  store = { get: (key) => ids.get(key) ?? null, put: (key, id) => void ids.set(key, id), remove: (key) => void ids.delete(key) };
 });
 afterEach(() => gl.close());
 
@@ -165,6 +165,40 @@ describe('apply', () => {
     project.protections.set('master', { push: 40, merge: 40, force: false });
     await apply();
     expect(project.protections.get('master')).toEqual({ push: 0, merge: 0, force: false });
+  });
+});
+
+describe('what people read in GitLab', () => {
+  it('new groups and projects get a plain description without an id', async () => {
+    await apply();
+    expect(gl.groups.get('acme/bookmarks')?.description).toBe('Bookmarks. Set up by Agentic SDLC.');
+    expect([...gl.projects.values()].map((p) => p.description)).toEqual([
+      'Delivery documents for Bookmarks. Set up by Agentic SDLC.', 'Frontend code for Bookmarks. Set up by Agentic SDLC.', 'Backend code for Bookmarks. Set up by Agentic SDLC.',
+    ]);
+  });
+  it('an earlier description with the long id is replaced, and the project stays ours', async () => {
+    gl.addGroup('acme/bookmarks', 'agentic-sdlc-workspace:ws-1');
+    const project = gl.addProject('acme/bookmarks/bookmarks-api', { description: 'agentic-sdlc-workspace:ws-1', default_branch: 'master', branches: { master: SHA } });
+    expect((await preview()).items.find((i) => i.kind === 'group')).toMatchObject({ action: 'finish', steps: [expect.stringMatching(/readable/)] });
+    await apply();
+    expect(project.description).toBe('Backend code for Bookmarks. Set up by Agentic SDLC.');
+    expect(gl.groups.get('acme/bookmarks')?.description).not.toContain('ws-1');
+    const again = await preview();
+    expect(again.blockers).toEqual([]);
+    expect(again.items.every((i) => i.action === 'reuse')).toBe(true);
+  });
+  it('the readable description alone does not make a project ours', async () => {
+    gl.addGroup('acme/bookmarks');
+    gl.addProject('acme/bookmarks/bookmarks-api', { description: 'Backend code for Bookmarks. Set up by Agentic SDLC.' });
+    expect((await preview()).blockers.join(' ')).toMatch(/bookmarks-api already exists/);
+  });
+  it('a project created just before a crash is recognised afterwards', async () => {
+    gl.addGroup('acme/bookmarks');
+    gl.addProject('acme/bookmarks/bookmarks-api', { description: 'Backend code for Bookmarks. Set up by Agentic SDLC.' });
+    ids.set('creating:backend:acme/bookmarks/bookmarks-api', 1);
+    await apply();
+    expect(ids.has('created:backend')).toBe(true);
+    expect([...ids.keys()].some((k) => k.startsWith('creating:'))).toBe(false);
   });
 });
 

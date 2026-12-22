@@ -244,7 +244,53 @@
   animation: rocketLift 0.55s ease-in-out;
 }
 
+/* The splash: the flow draws itself once, from intake to release. */
+.splash-line {
+  fill: none;
+  stroke: var(--color-border-strong);
+  stroke-width: 2.5;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: splashDraw 220ms ease-out forwards;
+}
+
+.splash-node {
+  fill: var(--color-surface);
+  stroke: var(--color-primary);
+  stroke-width: 2.5;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: splashNode 260ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+
+.splash-node-last {
+  fill: var(--color-primary);
+}
+
+@keyframes splashDraw {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes splashNode {
+  from { opacity: 0; transform: scale(0.4); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes pageEnter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.animate-page-enter {
+  animation: pageEnter 200ms ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .splash-line { animation: none; stroke-dashoffset: 0; }
+  .splash-node { animation: none; opacity: 1; }
+  .animate-page-enter { animation: none; }
+
   .flow-edge-active,
   .flow-edge-trace,
   .animate-spin-slow,

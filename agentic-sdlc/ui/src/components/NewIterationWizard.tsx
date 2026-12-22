@@ -3,6 +3,7 @@ import { api, createSubmissionKeys } from '../api.ts';
 import type { Preferences, SettingBounds, Workspace } from '../types.ts';
 import { LimitsFields, differences, parseDraft, toDraft, type Draft } from './LimitsFields.tsx';
 import { Modal } from './Modal.tsx';
+import { Select } from './Select.tsx';
 import { button, field, sunken } from './ui.ts';
 
 const flows = [
@@ -16,11 +17,9 @@ const modes = [
   { id: 'live', label: 'Live', hint: 'Claude writes the documents and the code, in the repositories configured for this workspace. This costs money.' },
 ] as const;
 
-export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspaces: Workspace[]; onCreated: (iterationId: string) => void; onClose: () => void }) {
+export function NewIterationWizard({ workspaces, initialWorkspace, onCreated, onClose }: { workspaces: Workspace[]; initialWorkspace?: string; onCreated: (iterationId: string) => void; onClose: () => void }) {
   const [step, setStep] = useState(0);
-  const [workspaceId, setWorkspaceId] = useState(workspaces[0]?.id ?? '');
-  const [newName, setNewName] = useState('');
-  const [projects, setProjects] = useState<string[]>([]);
+  const [workspaceId, setWorkspaceId] = useState(initialWorkspace ?? workspaces.at(-1)?.id ?? '');
   const [flow, setFlow] = useState('feature');
   const [title, setTitle] = useState('');
   const [requirements, setRequirements] = useState('');
@@ -32,7 +31,6 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
   const [defaults, setDefaults] = useState<{ values: Preferences; bounds: SettingBounds } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [keyFor] = useState(createSubmissionKeys);
-  const creating = workspaceId === '';
 
   useEffect(() => {
     let current = true;
@@ -59,13 +57,7 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
   }
 
   function next() {
-    if (step === 0) {
-      if (creating && !newName.trim()) return setError('Name the product workspace.');
-      return void run(async () => {
-        setProjects(creating ? (await api.preview(newName)).projects : []);
-        setStep(1);
-      });
-    }
+    if (step === 0) return setStep(1);
     if (!title.trim() || !requirements.trim()) return setError('A title and the requirements are both needed.');
     const isDefect = flow === 'defect_fix';
     if (isDefect && !(defect.id.trim() && defect.reproduction.trim() && defect.expected.trim())) return setError('A defect fix needs the defect ID, how to reproduce it and what should happen instead.');
@@ -77,13 +69,7 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
       if (Object.keys(changed).length > 0) limits = changed;
     }
     void run(async () => {
-      let id = workspaceId;
-      if (creating) {
-        id = (await api.createWorkspace(newName.trim(), keyFor({ name: newName.trim() }))).id;
-        // If the next call fails, a retry must not create a second workspace.
-        setWorkspaceId(id);
-      }
-      const input = { workspace_id: id, title: title.trim(), flow, requirements: requirements.trim(), ...(mode === 'live' ? { mode } : {}), ...(isDefect ? { defect } : {}), ...(limits ? { limits } : {}) };
+      const input = { workspace_id: workspaceId, title: title.trim(), flow, requirements: requirements.trim(), ...(mode === 'live' ? { mode } : {}), ...(isDefect ? { defect } : {}), ...(limits ? { limits } : {}) };
       onCreated((await api.createIteration(input, keyFor(input))).iteration_id);
     });
   }
@@ -104,24 +90,15 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
   );
 
   return (
-    <Modal eyebrow={`Step ${step + 1} of 2`} title="New iteration" onClose={onClose} footer={footer}>
+    <Modal eyebrow={`Step ${step + 1} of 2`} title="New iteration" size="medium" dirty={title.trim() !== '' || requirements.trim() !== ''} onClose={onClose} footer={footer}>
       {step === 0 ? (
         <>
-          <label className="flex flex-col gap-xs font-label text-label text-foreground">
-            Product workspace
-            <select className={field} value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)}>
-              {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-              <option value="">Create a new workspace</option>
-            </select>
-          </label>
-          {creating && (
-            <label className="flex flex-col gap-xs font-label text-label text-foreground">
-              Workspace name
-              <input className={field} value={newName} onChange={(e) => setNewName(e.target.value)} />
-            </label>
-          )}
+          <div className="flex flex-col gap-xs">
+            <label htmlFor="iteration-workspace" className="font-label text-label text-foreground">Product workspace</label>
+            <Select id="iteration-workspace" value={workspaceId} onChange={setWorkspaceId} options={workspaces.map((w) => ({ value: w.id, label: w.name }))} />
+          </div>
           <fieldset className="flex flex-col gap-sm">
-            <legend className="font-label text-label text-foreground mb-xs">Flow</legend>
+            <legend className="font-label text-label text-foreground mb-xs">What kind of work is it?</legend>
             {flows.map((f) => (
               <label key={f.id} className={`flex items-start gap-sm rounded-md p-md cursor-pointer border ${flow === f.id ? 'bg-primary-muted border-primary' : 'bg-surface-sunken border-border hover:border-border-strong'}`}>
                 <input type="radio" name="flow" className="mt-xs" checked={flow === f.id} onChange={() => setFlow(f.id)} />
@@ -135,19 +112,13 @@ export function NewIterationWizard({ workspaces, onCreated, onClose }: { workspa
         </>
       ) : (
         <>
-          {projects.length > 0 && (
-            <div className={`${sunken} flex flex-col gap-xs`}>
-              <span className="font-label text-label text-foreground-muted">GitLab projects this workspace will get (preview only, nothing is created yet)</span>
-              <ul className="font-mono text-mono text-foreground">{projects.map((p) => <li key={p}>{p}</li>)}</ul>
-            </div>
-          )}
           <label className="flex flex-col gap-xs font-label text-label text-foreground">
             Title
             <input className={field} value={title} onChange={(e) => setTitle(e.target.value)} />
           </label>
           <label className="flex flex-col gap-xs font-label text-label text-foreground">
             Requirements
-            <textarea className={field} rows={6} value={requirements} onChange={(e) => setRequirements(e.target.value)} placeholder="Paste or type the requirements" />
+            <textarea className={field} rows={9} value={requirements} onChange={(e) => setRequirements(e.target.value)} placeholder="Paste or type the requirements" />
           </label>
           {flow === 'defect_fix' && (
             <>

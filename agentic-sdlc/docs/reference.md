@@ -7,6 +7,8 @@ Look things up here. For step-by-step help, use the [how-to guide](how-to-guide.
 - [Words used](#words-used)
 - [Start options](#start-options)
 - [Settings](#settings)
+- [Shared connections](#shared-connections)
+- [Exported package](#exported-package)
 - [Workspace file](#workspace-file)
 - [Release file](#release-file)
 - [Roles](#roles)
@@ -72,6 +74,30 @@ The owner changes the defaults on the **Settings** page or with `dc settings`. A
 
 Reported spending can go slightly over a limit, because Claude reports the cost after a run.
 
+## Shared connections
+
+The owner sets these once in **Settings**. They hold for every workspace on this computer.
+
+| Page | Fields | What each workspace adds |
+|---|---|---|
+| GitLab | Address, parent group | Product group and project names |
+| Oracle database | Service name, version, environment | Schema, and a pointer to its credential |
+
+Changing the Oracle server drops the last Oracle check of every workspace that uses it, so each has to be checked again. Changing GitLab does not move projects that already exist. Tokens and passwords are never entered on these pages.
+
+## Exported package
+
+**Export package** makes a zip named after the iteration, such as `I-0001-saved-links.zip`.
+
+| In the zip | Contents |
+|---|---|
+| `README.md` | What the iteration is and where it stands |
+| `documents/` | The current documents, numbered in order |
+| `code/<repository>/` | The code on the iteration's branch. Live iterations only |
+| `manifest.json` | A SHA-256 fingerprint of each file |
+
+Links and submodules are left out. A package larger than 200 MB is refused. The package is for reading and sharing. To continue the work on another computer, use a handoff.
+
 ## Workspace file
 
 `<data folder>/config/workspaces/<workspace id>.json`. A person writes it, and agents cannot change it. Unknown fields are refused.
@@ -122,8 +148,8 @@ The role is chosen with `--role` when the service starts. It is a guard against 
 | Look at everything | yes | yes | yes | yes |
 | Approve gates, raise a spending limit | yes | yes | no | no |
 | Authorize, resume or cancel a release | yes | yes | no | no |
-| Describe the Oracle database, run its check, export a handoff | yes | no | yes | no |
-| Change default settings, import a handoff | yes | no | no | no |
+| Set a workspace's schema, run the Oracle check, export a handoff | yes | no | yes | no |
+| Change default settings and shared connections, import a handoff | yes | no | no | no |
 
 ## Stages and approvals
 
@@ -230,12 +256,15 @@ Requests that change an iteration need an `idempotency-key` header and the `expe
 |---|---|
 | `GET /policy`, `/capabilities`, `/settings` | Rules, features and versions |
 | `GET, PUT /preferences` | Default settings |
+| `GET, PUT /connections`, `POST /connections/gitlab/check` | Shared GitLab and Oracle settings, and a check of GitLab |
 | `GET, POST /workspaces` | List or create workspaces |
+| `PUT /workspaces/:id/database` | Set the schema and credential pointer on the shared server |
 | `GET /workspaces/:id/database/readiness`, `PUT …/profile`, `POST …/check` | Oracle status, describe the database, or run the check |
 | `POST /workspaces/:id/gitlab/preview`, `…/apply` | Set up GitLab |
 | `POST /workspaces/:id/releases/preview`, `…/releases` | Review or authorize a release |
 | `GET, POST /iterations` | List or create iterations |
 | `GET /iterations/:id` and `/artifacts`, `/work`, `/changes`, `/gate-views`, `/manual-fix` | Details of an iteration |
+| `GET /iterations/:id/package` | Documents and code as a zip |
 | `POST /iterations/:id/handoff`, `POST /handoffs` | Export or import work |
 | `GET /releases`, `/releases/:id` | Releases |
 | `GET /events` | Live updates |

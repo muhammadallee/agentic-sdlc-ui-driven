@@ -1,0 +1,201 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api.ts';
+import { save } from '../download.ts';
+import { between, duration } from '../flow.ts';
+import type { ArtifactVersion, Iteration, IterationWork, Role } from '../types.ts';
+import { button, card, field, note, phaseLabels, sunken } from './ui.ts';
+
+const usd = (value: number) => `$${value.toFixed(2)}`;
+const gateStatus = { APPROVED: 'approved', SKIPPED: 'skipped', NOT_APPLICABLE: 'not needed' };
+const runTone = { running: 'bg-primary-muted text-on-primary-muted', succeeded: 'bg-success-muted text-on-success-muted', failed: 'bg-danger-muted text-on-danger-muted', interrupted: 'bg-warning-muted text-on-warning-muted' };
+type Act = (fn: () => Promise<unknown>) => void;
+
+function Spending({ iteration, work, role, act }: { iteration: Iteration; work: IterationWork; role: Role; act: Act }) {
+  const [amount, setAmount] = useState('');
+  const { limit_usd, spent_usd, reserved_usd = 0 } = work.budget;
+  const committed = spent_usd + reserved_usd;
+  const value = Number(amount);
+  const allowed = role === 'owner' || role === 'approver';
+  return (
+    <section aria-labelledby="spending-heading" className={`${card} flex flex-col gap-md`}>
+      <h2 id="spending-heading" className="font-h3 text-h3 text-foreground">Spending</h2>
+      <p data-testid="spending" className="font-body text-body text-foreground"><span className="font-mono tabular-nums">{usd(spent_usd)} of {usd(limit_usd)}</span> spent on agents for this iteration.</p>
+      <div className="h-2 rounded-full bg-surface-sunken border border-border overflow-hidden" aria-hidden="true">
+        <div className={`h-full ${committed >= limit_usd ? 'bg-danger' : 'bg-primary'}`} style={{ width: `${Math.min(100, (committed / limit_usd) * 100)}%` }} />
+      </div>
+      <p className={note}>{reserved_usd > 0 ? `${usd(reserved_usd)} reserved for running or interrupted agents. Check interrupted runs before raising the limit.` : 'Each new agent reserves up to its per-run limit from the remaining funds.'}</p>
+      <form className="flex flex-wrap items-end gap-sm" onSubmit={(e) => {
+        e.preventDefault();
+        if (!(value > 0)) return;
+        act(() => api.raiseBudget(iteration.id, value, iteration.revision));
+        setAmount('');
+      }}>
+        <label className="flex flex-col gap-xs font-label text-label text-foreground">
+          Add to the limit (USD)
+          <input className={field} type="number" min="0.01" step="any" value={amount} disabled={!allowed} onChange={(e) => setAmount(e.target.value)} />
+        </label>
+        <button type="submit" className={`${button.secondary} min-h-10`} disabled={!allowed || !(value > 0)}>Raise the limit</button>
+      </form>
+      {!allowed && <p className={note}>Only an owner or approver can raise the limit.</p>}
+    </section>
+  );
+}
+
+function AgentActivity({ work }: { work: IterationWork }) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const running = work.runs.filter((r) => r.status === 'running').length;
+  return (
+    <section aria-labelledby="runs-heading" className="flex flex-col gap-md">
+      <div className="flex flex-wrap items-center justify-between gap-md">
+        <h2 id="runs-heading" className="font-h2 text-h2 text-foreground">Agent activity</h2>
+        <span className="font-label text-label text-foreground-muted tabular-nums">{running > 0 ? `${running} working now` : `${work.runs.length} ${work.runs.length === 1 ? 'run' : 'runs'}`}</span>
+      </div>
+      {work.runs.length === 0 ? <div className={card}><p className={note}>No agent has run for this iteration.</p></div> : (
+        <ul aria-label="Agent runs" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 min-[1700px]:grid-cols-4 gap-lg items-start">
+          {[...work.runs].reverse().map((run) => {
+            const time = between(run.started_at, run.status === 'running' ? new Date().toISOString() : run.ended_at);
+            const pkg = work.packages?.find((p) => p.id === run.label);
+            const shown = open.has(run.id);
+            return (
+              <li key={run.id} className={`${card} flex flex-col gap-sm`}>
+                <div className="flex items-start justify-between gap-sm">
+                  <div className="min-w-0">
+                    <h3 className="font-h3 text-h3 text-foreground break-words">{pkg?.title ?? run.label}</h3>
+                    <p className="font-label text-label text-foreground-muted">{pkg ? `${run.label}, ${pkg.repository}` : (phaseLabels[run.phase] ?? run.phase)}</p>
+                  </div>
+                  <span className={`shrink-0 font-label text-label px-sm py-xs rounded-full ${runTone[run.status]}`}>{run.status}</span>
+                </div>
+                <div className="flex items-center justify-between gap-sm pt-sm border-t border-border">
+                  <span className="font-mono text-mono text-foreground-muted tabular-nums">{time !== null && `${duration(time)}, `}{usd(run.cost_usd)}{run.status === 'running' || run.status === 'interrupted' ? ' reserved' : ''}</span>
+                  {run.error && <button type="button" className="font-label text-label text-primary underline cursor-pointer" aria-expanded={shown} onClick={() => { const next = new Set(open); if (!next.delete(run.id)) next.add(run.id); setOpen(next); }}>{shown ? 'Hide the reason' : 'Why it stopped'}</button>}
+                </div>
+                {run.error && shown && <p className={`${sunken} font-body text-body-sm text-on-danger-muted whitespace-pre-wrap break-words`}>{run.error}</p>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Artifacts({ iteration, onOpen }: { iteration: Iteration; onOpen: (path: string) => void }) {
+  const [versions, setVersions] = useState<ArtifactVersion[]>([]);
+  useEffect(() => {
+    let current = true;
+    api.artifacts(iteration.id).then((v) => { if (current) setVersions(v.filter((x) => x.current)); }, () => undefined);
+    return () => { current = false; };
+  }, [iteration.id, iteration.revision]);
+  return (
+    <section aria-labelledby="artifacts-heading" className={`${card} flex flex-col gap-md`}>
+      <h2 id="artifacts-heading" className="font-h3 text-h3 text-foreground">Documents</h2>
+      {versions.length === 0 ? <p className={note}>None yet.</p> : (
+        <ul className="divide-y divide-border border-y border-border">
+          {versions.map((v) => {
+            const waiting = Boolean(iteration.gate && v.path in iteration.gate.artifact_hashes);
+            return (
+              <li key={v.path} className="flex items-center justify-between gap-md py-sm">
+                <span className="flex items-center gap-sm min-w-0">
+                  <span className={`material-symbols-outlined text-[18px] shrink-0 ${waiting ? 'text-accent' : 'text-on-success-muted'}`} aria-hidden="true">{waiting ? 'pending_actions' : 'description'}</span>
+                  <span className="font-body text-body text-foreground">{phaseLabels[v.phase]}{v.generation > 1 && <span className="text-foreground-muted">, version {v.generation}</span>}</span>
+                </span>
+                <button type="button" className={button.secondary} aria-label={`Read ${phaseLabels[v.phase]}`} onClick={() => onOpen(v.path)}>Read</button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Attempts({ work }: { work: IterationWork }) {
+  return (
+    <section aria-labelledby="attempts-heading" className={`${card} flex flex-col gap-md`}>
+      <h2 id="attempts-heading" className="font-h3 text-h3 text-foreground">Attempts</h2>
+      {work.attempts.length === 0 ? <p className={note}>No phase has finished an attempt yet.</p> : (
+        <ul aria-label="Attempts" className="flex flex-col divide-y divide-border max-h-[420px] overflow-y-auto" tabIndex={0}>
+          {[...work.attempts].reverse().map((a) => (
+            <li key={a.id} className="py-sm flex flex-col gap-xs">
+              <span className="flex flex-wrap items-baseline justify-between gap-x-md font-body text-body-sm">
+                <span className="text-foreground">{phaseLabels[a.phase] ?? a.phase} <span className={a.status === 'succeeded' ? 'text-on-success-muted' : 'text-on-danger-muted'}>{a.status}</span></span>
+                <time className="font-label text-label text-foreground-muted" dateTime={a.started_at}>{new Date(a.started_at).toLocaleString()}</time>
+              </span>
+              {a.error && <span className="font-body text-body-sm text-on-danger-muted whitespace-pre-wrap break-words">{a.error}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Handoff({ iteration, role, act }: { iteration: Iteration; role: Role; act: Act }) {
+  const allowed = role === 'owner' || role === 'operator';
+  const atRest = iteration.state === 'PAUSED' || iteration.state === 'BLOCKED';
+  const download = () => act(async () => save(`${iteration.id}-handoff.json`, new Blob([JSON.stringify(await api.exportHandoff(iteration.id), null, 2)], { type: 'application/json' })));
+  return (
+    <section aria-labelledby="handoff-heading" className={`${card} flex flex-col gap-md`}>
+      <h2 id="handoff-heading" className="font-h3 text-h3 text-foreground">Continue on another computer</h2>
+      {iteration.mode !== 'live' ? <p className={note}>Simulated iterations cannot be handed off.</p> : iteration.handed_off_at ? (
+        <>
+          <p className="font-body text-body-sm text-foreground">If the download did not arrive, you can get the same file again.</p>
+          <div><button type="button" className={button.secondary} disabled={!allowed} onClick={download}>Download the file again</button></div>
+        </>
+      ) : (
+        <>
+          <p className="font-body text-body-sm text-foreground">The code is pushed to a handoff branch and you get a file with the state, the documents and what has been spent. After that this computer stops working on {iteration.id}. On the other computer, open Workspaces and import the file there.</p>
+          <div><button type="button" className={button.secondary} disabled={!allowed || !atRest} onClick={download}>Hand off to another computer</button></div>
+          {!atRest && <p className={note}>Pause the iteration first.</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
+function Decisions({ iteration }: { iteration: Iteration }) {
+  const gates = Object.entries(iteration.gates);
+  return (
+    <section aria-labelledby="decisions-heading" className={`${card} flex flex-col gap-md`}>
+      <h2 id="decisions-heading" className="font-h3 text-h3 text-foreground">Gate decisions</h2>
+      {gates.length === 0 ? <p className={note}>No gates have been decided yet.</p> : (
+        <ul className="flex flex-col divide-y divide-border">
+          {gates.map(([gate, g]) => (
+            <li key={gate} className="py-sm font-body text-body-sm text-foreground">
+              <span className="font-mono">{gate}</span> {gateStatus[g.status]}, {g.status === 'NOT_APPLICABLE' ? 'confirmed by' : 'by'} {g.actor_id} on {new Date(g.timestamp).toLocaleString()}
+              {(g.comment || g.rationale) && <span className="block text-foreground-muted break-words">{g.comment ?? g.rationale}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {iteration.inherited_architecture && <p className="font-body text-body-sm text-foreground">Keeps the architecture approved in <span className="font-mono">{iteration.inherited_architecture.iteration_id}</span>. This fix does not change it.</p>}
+    </section>
+  );
+}
+
+function Request({ iteration }: { iteration: Iteration }) {
+  const s = iteration.settings;
+  return (
+    <section aria-labelledby="request-heading" className={`${card} flex flex-col gap-md`}>
+      <h2 id="request-heading" className="font-h3 text-h3 text-foreground">What was asked for</h2>
+      <p className="font-body text-body text-foreground whitespace-pre-wrap break-words max-w-[80ch]">{iteration.requirements}</p>
+      <p className={note}>
+        <span className="font-mono tabular-nums">{iteration.passes.used} of {iteration.passes.max}</span> implementation passes used.
+        {s && <> Started with a spending limit of ${s.iteration_budget_usd.toFixed(2)}, {s.max_job_attempts} attempts at a failing phase, and approval {s.require_documents_viewed ? 'waits until each document has been read' : 'does not wait for reading'}.</>}
+      </p>
+    </section>
+  );
+}
+
+export function DetailsView({ iteration, work, role, act, onOpenDocument }: { iteration: Iteration; work: IterationWork | null; role: Role; act: Act; onOpenDocument: (path: string) => void }) {
+  return (
+    <>
+      {work ? <AgentActivity work={work} /> : <p className={note}>Loading what the agents did…</p>}
+      <div className="grid grid-cols-1 lg:grid-cols-2 min-[1700px]:grid-cols-3 gap-lg items-start">
+        <div className="flex flex-col gap-lg min-w-0"><Request iteration={iteration} /><Artifacts iteration={iteration} onOpen={onOpenDocument} /></div>
+        <div className="flex flex-col gap-lg min-w-0"><Decisions iteration={iteration} />{work && <Attempts work={work} />}</div>
+        <div className="flex flex-col gap-lg min-w-0 lg:max-[1699px]:col-span-2">{work && <Spending iteration={iteration} work={work} role={role} act={act} />}<Handoff iteration={iteration} role={role} act={act} /></div>
+      </div>
+    </>
+  );
+}

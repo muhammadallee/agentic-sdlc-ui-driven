@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { approve, button, describe, firstIteration, review } from './helpers.ts';
 
 const script = fileURLToPath(new URL('../../api/test/fixtures/e2e-live-service.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m3/evidence/screens', import.meta.url));
@@ -34,12 +35,6 @@ test.afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-async function approve(page: Page, gate: string) {
-  await button(page, `Review ${gate}`).click();
-  await button(page, 'Approve').click();
-  await expect(page.getByRole('dialog')).toBeHidden();
-}
 async function noAxeViolations(page: Page, where: string) {
   await page.waitForTimeout(350);
   const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
@@ -48,11 +43,8 @@ async function noAxeViolations(page: Page, where: string) {
 
 test('a live feature: chosen at intake, fixed by hand after three failed passes, completed after the merge', async ({ page }) => {
   await page.goto(url);
-  await button(page, 'Start a new iteration').click();
-  await page.getByLabel('Workspace name').fill('Links');
-  await button(page, 'Continue').click();
-  await page.getByLabel('Title').fill('Saved links');
-  await page.getByLabel('Requirements', { exact: true }).fill('Show my saved links.');
+  await firstIteration(page, 'Links');
+  await describe(page, 'Saved links', 'Show my saved links.');
   await expect(page.getByRole('radio', { name: /^Simulated/ })).toBeChecked();
   await page.getByRole('radio', { name: /^Live/ }).check();
   await noAxeViolations(page, 'wizard with live choice');
@@ -63,7 +55,7 @@ test('a live feature: chosen at intake, fixed by hand after three failed passes,
   await expect(page.getByRole('banner').getByText('Simulated')).toBeHidden();
   await button(page, 'Start').click();
   // The documents are read where the decision is made.
-  await button(page, 'Review G1').click();
+  await review(page, 'G1');
   await expect(page.getByRole('dialog').getByRole('tabpanel')).toBeVisible();
   await expect(page.getByRole('dialog').getByRole('tab', { name: /Requirements/ })).toBeVisible();
   await noAxeViolations(page, 'gate with documents');
@@ -85,7 +77,14 @@ test('a live feature: chosen at intake, fixed by hand after three failed passes,
   await page.screenshot({ path: join(screens, '02-manual-fix.png') });
   await button(page, 'I pushed a fix, verify it').click();
 
-  await button(page, 'Review G5').click();
+  // The code is on its own page too, file by file, with the way to GitLab.
+  await review(page, 'G5');
+  await page.keyboard.press('Escape');
+  await button(page, 'Code').click();
+  await expect(page.getByRole('main').getByLabel(/^Changes in /)).toContainText('LinkList');
+  await noAxeViolations(page, 'code');
+  await page.screenshot({ path: join(screens, '08-code.png') });
+  await review(page, 'G5');
   await expect(page.getByRole('dialog').getByText('src/LinkList.tsx', { exact: true })).toBeVisible();
   await page.getByRole('dialog').getByText('Show the lines').click();
   await expect(page.getByRole('dialog').getByTestId('code-diff')).toContainText('+export const LinkList');

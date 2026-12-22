@@ -4,7 +4,7 @@
  * A DOCX is a zip of XML parts. Writing it here keeps the output byte for byte reproducible
  * (fixed part order, no timestamps), so a published checksum can be checked by regenerating it.
  */
-import { crc32, deflateRawSync } from 'node:zlib';
+import { zip } from '../platform/zip.ts';
 
 const escape = (text: string): string =>
   text
@@ -43,42 +43,6 @@ function parts(markdown: string): [string, string][] {
   ];
 }
 
-// 1980-01-01, the earliest date a zip entry can hold.
-const DOS_DATE = 0x21;
-
 export function markdownToDocx(markdown: string): Uint8Array {
-  const locals: Buffer[] = [];
-  const directory: Buffer[] = [];
-  let offset = 0;
-  for (const [path, text] of parts(markdown)) {
-    const name = Buffer.from(path, 'utf8');
-    const data = Buffer.from(text, 'utf8');
-    const packed = deflateRawSync(data, { level: 9 });
-    const fields = Buffer.alloc(26);
-    fields.writeUInt16LE(20, 0); // version needed
-    fields.writeUInt16LE(0x0800, 2); // names are UTF-8
-    fields.writeUInt16LE(8, 4); // deflate
-    fields.writeUInt16LE(0, 6); // time
-    fields.writeUInt16LE(DOS_DATE, 8);
-    fields.writeUInt32LE(crc32(data), 10);
-    fields.writeUInt32LE(packed.length, 14);
-    fields.writeUInt32LE(data.length, 18);
-    fields.writeUInt16LE(name.length, 22);
-    fields.writeUInt16LE(0, 24); // no extra field
-    const local = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), fields, name, packed]);
-    locals.push(local);
-
-    const tail = Buffer.alloc(14);
-    tail.writeUInt32LE(offset, 10); // the fields before the offset are all zero
-    directory.push(Buffer.concat([Buffer.from([0x50, 0x4b, 0x01, 0x02, 20, 0]), fields, tail, name]));
-    offset += local.length;
-  }
-  const central = Buffer.concat(directory);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(directory.length, 8);
-  end.writeUInt16LE(directory.length, 10);
-  end.writeUInt32LE(central.length, 12);
-  end.writeUInt32LE(offset, 16);
-  return new Uint8Array(Buffer.concat([...locals, central, end]));
+  return zip(parts(markdown).map(([path, text]) => ({ path, data: Buffer.from(text, 'utf8') })));
 }

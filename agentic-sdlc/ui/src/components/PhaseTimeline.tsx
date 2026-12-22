@@ -19,8 +19,8 @@ export function PhaseTimeline({ iteration }: { iteration: Iteration }) {
   const current = done.indexOf(false);
   const working = iteration.state === 'RUNNING' || iteration.state === 'VERIFYING' || iteration.state === 'FIX_REQUESTED';
   return (
-    <section aria-label="Phase timeline" className="bg-surface border-b border-border px-xl py-md">
-      <ol className={`max-w-[1100px] mx-auto grid grid-cols-2 sm:grid-cols-4 ${shown.length > 7 ? 'lg:grid-cols-8' : 'lg:grid-cols-7'} gap-sm items-center`}>
+    <section aria-label="Phase timeline" className="bg-surface border-b border-border px-lg md:px-xl 2xl:px-2xl py-md">
+      <ol className={`grid grid-cols-2 sm:grid-cols-4 ${shown.length > 7 ? 'lg:grid-cols-8' : 'lg:grid-cols-7'} gap-sm items-center`}>
         {shown.map((step, i) => {
           const isDone = done[i] && (current === -1 || i < current);
           const isCurrent = i === current && iteration.state !== 'CANCELED';

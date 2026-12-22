@@ -83,17 +83,22 @@ export function ManualFixPanel({ iteration, role, act }: { iteration: Iteration;
         const web = repo.web;
         if (!web) return null;
         return (
-          <div key={repo.role} className={`${sunken} flex flex-col gap-sm`}>
-            <p className="font-label text-label text-foreground capitalize">{repo.role}</p>
+          <div key={repo.role} className={`${sunken} flex flex-col gap-md`}>
+            <div className="flex flex-wrap items-center justify-between gap-sm">
+              <h3 className="font-h3 text-h3 text-foreground capitalize">{repo.role}</h3>
+              <div className="flex flex-wrap gap-sm">
+                <a className={button.secondary} href={web.branch} target="_blank" rel="noopener noreferrer">Open the branch in GitLab ({repo.role})</a>
+                <a className={button.accent} href={web.ide} target="_blank" rel="noopener noreferrer">Fix it in the Web IDE ({repo.role})</a>
+              </div>
+            </div>
             <ul className="flex flex-col gap-xs">
               {files.map((file) => (
-                <li key={file.path} className="font-mono text-mono">
+                <li key={file.path} className="font-mono text-mono break-all">
                   <a className="text-primary underline" href={`${web.edit}${encodePath(file.path)}`} target="_blank" rel="noopener noreferrer">Edit {file.path} in GitLab</a>
-                  {file.named && <span className="text-foreground-muted"> · named in the failure</span>}
+                  {file.named && <span className="text-foreground-muted"> named in the failure</span>}
                 </li>
               ))}
             </ul>
-            <p className="font-body text-body-sm"><a className="text-primary underline" href={web.branch} target="_blank" rel="noopener noreferrer">Open the branch in GitLab ({repo.role})</a></p>
           </div>
         );
       })}

@@ -7,6 +7,7 @@ import { EngineError } from '../engine/errors.ts';
 import type { Actor } from '../engine/types.ts';
 import type { Db } from '../journal/db.ts';
 import { createGitLabClient, GitLabError, type GitLabClient } from './client.ts';
+import type { GitLabCheck, SharedGitLab } from '../engine/connections.ts';
 import { pushEmptyMaster } from './initial-commit.ts';
 import { applyProvisioning, previewProvisioning, type IdStore, type ProvisionPlan, type ProvisionRequest } from './provision.ts';
 
@@ -21,13 +22,19 @@ export interface GitLabOptions {
 export interface Repositories {
   base_url: string | null;
   group_id: number | null;
-  projects: { role: string; project_id: number }[];
+  /** The product's group and the projects in it by their readable paths, once GitLab has named them. */
+  group_path: string | null;
+  projects: { role: string; project_id: number; path: string | null; web_url: string | null }[];
   /** True once an apply has run to the end. Ids alone only say how far it got. */
   complete: boolean;
 }
 
 export interface WorkspaceGitLab {
   repositories(workspaceId: string): Repositories;
+  /** The same, asking GitLab for the names once if an earlier version did not keep them. */
+  describe(workspaceId: string): Promise<Repositories>;
+  /** Whether the shared server, the stored tokens and the parent group are ready for a workspace. */
+  check(actor: Actor, shared: SharedGitLab): Promise<GitLabCheck>;
   preview(actor: Actor, workspaceId: string, input: unknown): Promise<ProvisionPlan>;
   apply(actor: Actor, workspaceId: string, input: unknown): Promise<Repositories>;
 }
@@ -56,23 +63,42 @@ function translate(e: unknown): never {
 export function workspaceGitLab(
   db: Db,
   options: GitLabOptions | undefined,
-  hooks: { assertWorkspace: (id: string) => void; record: (actor: Actor, workspaceId: string, data: Record<string, unknown>) => void },
+  hooks: { workspaceName: (id: string) => string; record: (actor: Actor, workspaceId: string, data: Record<string, unknown>) => void },
 ): WorkspaceGitLab {
   const get = db.prepare<[string, string], { value: string }>('SELECT value FROM gitlab_bindings WHERE workspace_id = ? AND key = ?');
   const all = db.prepare<[string], { key: string; value: string }>('SELECT key, value FROM gitlab_bindings WHERE workspace_id = ? ORDER BY key');
   const put = db.prepare<[string, string, string]>('INSERT INTO gitlab_bindings (workspace_id, key, value) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value');
+  const drop = db.prepare<[string, string]>('DELETE FROM gitlab_bindings WHERE workspace_id = ? AND key = ?');
   const busy = new Set<string>();
 
   function repositories(workspaceId: string): Repositories {
-    hooks.assertWorkspace(workspaceId);
-    const result: Repositories = { base_url: null, group_id: null, projects: [], complete: false };
-    for (const { key, value } of all.all(workspaceId)) {
+    hooks.workspaceName(workspaceId);
+    const result: Repositories = { base_url: null, group_id: null, group_path: null, projects: [], complete: false };
+    const rows = all.all(workspaceId);
+    const paths = new Map(rows.filter((r) => r.key.startsWith('path:')).map((r) => [r.key.slice(5), r.value]));
+    const base = rows.find((r) => r.key === 'base_url')?.value;
+    for (const { key, value } of rows) {
       if (key === 'base_url') result.base_url = value;
       else if (key === 'complete') result.complete = true;
       else if (key === 'group') result.group_id = Number(value);
-      else if (key.startsWith('project:')) result.projects.push({ role: key.slice(8), project_id: Number(value) });
+      else if (key.startsWith('project:')) {
+        const role = key.slice(8);
+        const path = paths.get(role) ?? null;
+        result.projects.push({ role, project_id: Number(value), path, web_url: path && base ? `${base}/${path}` : null });
+      }
     }
+    result.group_path = paths.get('group') ?? null;
     return result;
+  }
+
+  /** Keeps the readable paths. A name that cannot be read now is asked for again later. */
+  async function rememberPaths(workspaceId: string, client: GitLabClient): Promise<void> {
+    for (const { role, project_id } of repositories(workspaceId).projects) {
+      const project = await client.project(project_id);
+      if (!project) continue;
+      put.run(workspaceId, `path:${role}`, project.path_with_namespace);
+      if (role === 'orchestration' || !get.get(workspaceId, 'path:group')) put.run(workspaceId, 'path:group', project.path_with_namespace.split('/').slice(0, -1).join('/'));
+    }
   }
 
   async function connect(workspaceId: string, input: z.infer<typeof Input>) {
@@ -98,9 +124,10 @@ export function workspaceGitLab(
         put.run(workspaceId, 'base_url', input.base_url);
         put.run(workspaceId, key, String(id));
       },
+      remove: (key) => void drop.run(workspaceId, key),
     };
     const request: ProvisionRequest = {
-      workspaceId, parentGroup: input.parent_group, group: input.group, createGroupIfMissing: input.create_group_if_missing,
+      workspaceId, workspaceName: hooks.workspaceName(workspaceId), parentGroup: input.parent_group, group: input.group, createGroupIfMissing: input.create_group_if_missing,
       projects: input.projects.map((p) => ({ role: p.role, path: p.path, bindProjectId: p.bind_project_id })),
     };
     return { origin, token, client, store, request };
@@ -117,15 +144,60 @@ export function workspaceGitLab(
 
   return {
     repositories,
+    async describe(workspaceId) {
+      const known = repositories(workspaceId);
+      if (!known.complete || !known.base_url || known.projects.every((p) => p.path)) return known;
+      try {
+        const token = await options?.tokenFor(new URL(known.base_url).origin);
+        if (token) await rememberPaths(workspaceId, createGitLabClient({ baseUrl: known.base_url, token, timeoutMs: 5_000 }));
+      } catch {
+        // Only the names are missing. The page shows the ids instead.
+      }
+      return repositories(workspaceId);
+    },
+    async check(actor, shared) {
+      authorize(actor);
+      const steps: GitLabCheck['steps'] = [];
+      const done = () => ({ ok: steps.every((s) => s.ok), steps });
+      let origin: string;
+      try {
+        createGitLabClient({ baseUrl: shared.base_url, token: 'unused' });
+        origin = new URL(shared.base_url).origin;
+      } catch (e) {
+        return translate(e);
+      }
+      const token = await options?.tokenFor(origin);
+      steps.push({ name: 'Working token', ok: Boolean(token), detail: token ? 'Stored on this computer.' : `Not stored yet. Run: node scripts/gitlab-token.mjs ${origin}` });
+      const release = await options?.releaseTokenFor?.(origin);
+      // Only releases need it, so a missing one does not stop a workspace from being set up.
+      const releaseStep = { name: 'Release token', ok: true, detail: release ? 'Stored on this computer.' : `Not stored. Needed before the first release: node scripts/gitlab-token.mjs ${origin} --release` };
+      if (!token) {
+        steps.push(releaseStep);
+        return done();
+      }
+      try {
+        const client = createGitLabClient({ baseUrl: shared.base_url, token, timeoutMs: 10_000 });
+        const info = await client.token();
+        const usable = info.active && info.scopes.includes('api');
+        steps.push({ name: 'Connection', ok: usable, detail: usable ? 'GitLab accepts the token.' : 'GitLab answers, but the token has to be active and have the api scope.' });
+        const parent = await client.group(shared.parent_group);
+        steps.push({ name: 'Parent group', ok: Boolean(parent), detail: parent ? `${parent.full_path} was found.` : `${shared.parent_group} was not found, or this token cannot see it.` });
+      } catch (e) {
+        if (!(e instanceof GitLabError)) throw e;
+        steps.push({ name: 'Connection', ok: false, detail: e.message });
+      }
+      steps.push(releaseStep);
+      return done();
+    },
     async preview(actor, workspaceId, raw) {
       authorize(actor);
-      hooks.assertWorkspace(workspaceId);
+      hooks.workspaceName(workspaceId);
       const { client, store, request } = await connect(workspaceId, parse(Input, raw));
       return previewProvisioning(client, request, store).catch(translate);
     },
     async apply(actor, workspaceId, raw) {
       authorize(actor);
-      hooks.assertWorkspace(workspaceId);
+      hooks.workspaceName(workspaceId);
       const { confirm, ...input } = parse(ApplyInput, raw);
       if (busy.has(workspaceId)) throw new EngineError('conflict', 'provisioning is already running for this workspace');
       busy.add(workspaceId);
@@ -139,6 +211,7 @@ export function workspaceGitLab(
           return push(remote, token);
         }).catch(translate);
         put.run(workspaceId, 'complete', '1');
+        await rememberPaths(workspaceId, client).catch(() => undefined);
         hooks.record(actor, workspaceId, { base_url: input.base_url, group: `${input.parent_group}/${input.group}` });
         return repositories(workspaceId);
       } finally {

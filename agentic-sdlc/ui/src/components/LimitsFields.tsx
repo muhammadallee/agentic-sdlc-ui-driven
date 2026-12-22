@@ -1,5 +1,6 @@
 /** The limits, the agent and the review rule, as one set of fields. Used for the global defaults and again when an iteration starts. */
 import type { Preferences, SettingBounds } from '../types.ts';
+import { Select } from './Select.tsx';
 import { field } from './ui.ts';
 
 type NumberKey = 'iteration_budget_usd' | 'max_implementation_passes' | 'max_job_attempts' | 'agent_call_budget_usd' | 'agent_call_timeout_minutes' | 'pipeline_wait_minutes';
@@ -66,7 +67,7 @@ export function LimitsFields({ draft, bounds, onChange, disabled, id }: { draft:
     <label htmlFor={`${id}-${key}`} className="flex items-center justify-between gap-md font-body text-body-sm text-foreground">
       <span>{label}</span>
       <input id={`${id}-${key}`} type="number" inputMode="decimal" step={step} min={bounds[key].min} max={bounds[key].max} disabled={disabled}
-        className={`${field} w-28 text-right font-mono tabular-nums`} value={draft[key]} onChange={(e) => onChange({ ...draft, [key]: e.target.value })} />
+        className={`${field} max-w-28 text-right font-mono tabular-nums`} value={draft[key]} onChange={(e) => onChange({ ...draft, [key]: e.target.value })} />
     </label>
   );
   return (
@@ -76,12 +77,11 @@ export function LimitsFields({ draft, bounds, onChange, disabled, id }: { draft:
       {number('max_implementation_passes', 'Unattended implementation passes', '1')}
       {number('max_job_attempts', 'Attempts at a phase that fails', '1')}
       <h3 className="font-label text-label text-foreground-muted mt-sm">The agents</h3>
-      <label htmlFor={`${id}-agent_model`} className="flex items-center justify-between gap-md font-body text-body-sm text-foreground">
-        <span>The Claude model the agents use</span>
-        <select id={`${id}-agent_model`} disabled={disabled} className={`${field} w-40`} value={draft.agent_model} onChange={(e) => onChange({ ...draft, agent_model: e.target.value })}>
-          {bounds.agent_models.map((m) => <option key={m} value={m}>{m}</option>)}
-        </select>
-      </label>
+      <div className="flex items-center justify-between gap-md">
+        <label htmlFor={`${id}-agent_model`} className="font-body text-body-sm text-foreground">The Claude model the agents use</label>
+        <Select id={`${id}-agent_model`} className="w-40 shrink-0" disabled={disabled} value={draft.agent_model} onChange={(agent_model) => onChange({ ...draft, agent_model })}
+          options={bounds.agent_models.map((m) => ({ value: m, label: m.charAt(0).toUpperCase() + m.slice(1) }))} />
+      </div>
       {number('agent_call_budget_usd', 'What one agent run may spend, in dollars', '0.1')}
       {number('agent_call_timeout_minutes', 'How long one agent run may take, in minutes', '1')}
       <h3 className="font-label text-label text-foreground-muted mt-sm">Review and release</h3>

@@ -42,13 +42,29 @@ node scripts/launch.mjs
 
 A browser opens. If it does not, use the link in the terminal.
 
-1. Press **New iteration**. An iteration is one piece of work, such as a feature or a bug fix.
-2. Create a workspace. A workspace is one product.
-3. Give the work a title, write what you want, and keep **Simulated** selected.
+1. Press **New workspace** and name it. A workspace is one product.
+2. Press **Start a new iteration**. An iteration is one piece of work, such as a feature or a bug fix.
+3. Choose **Feature**, press **Continue**, give the work a title and write what you want. Keep **Simulated** selected.
 4. Press **Create iteration**, then **Start**.
-5. Answer the questions and approve each stage as it appears.
+5. Answer the questions and approve each stage. The review opens by itself when something needs you. If you close it, the button on the page opens it again.
+
+![The live flow, with a stage waiting for you](m7/evidence/screens/02-live-flow.png)
 
 Nothing is sent to Claude, nothing costs money, and no code is written. It only shows you the flow.
+
+**Finding your way.** The tabs on the left belong to the iteration you are looking at. The ones on the right cover everything.
+
+| Page | What is there |
+|---|---|
+| **Live Flow** | Where the work is now, and what it needs from you |
+| **Details** | What each agent did, the cost, your decisions |
+| **Documents** | Every document, with its versions. Read, compare, download, and review the one that is waiting |
+| **Code** | The changed files line by line, with links to edit them in GitLab |
+| **Workspaces** | Your products, their iterations, GitLab projects and database schema |
+| **Releases** | Releasing finished work |
+| **Settings** | GitLab, Oracle and the defaults that every workspace shares |
+
+**Export package**, at the top of an iteration, downloads its documents and code as one zip file.
 
 The link works once. To sign in again, stop the command with Ctrl+C and start it again.
 
@@ -83,14 +99,23 @@ node scripts/gitlab-token.mjs https://gitlab.example.com --release
 
 Paste each token when asked. It is hidden as you type and goes into your operating system's password store.
 
-In Mission Control:
+Tell Mission Control about GitLab once. Every workspace uses it:
 
-1. Open your workspace and press **Set up GitLab**.
-2. Enter the GitLab address, the parent group (it must already exist) and the product group.
+1. Open **Settings > GitLab** and enter the GitLab address and the parent group, which must already exist.
+2. Press **Save GitLab settings**, then **Check the connection**.
+
+Then create the projects of each product:
+
+1. Open **Workspaces**, choose the product and press **Set up GitLab**.
+2. Check the product group and the project names. You can change them.
 3. Press **Preview** and read what will be created.
 4. Press **Confirm and create**.
 
-You get three projects with fixed names. For a product group called `links` they are `links-web` (frontend), `links-api` (backend) and `agentic-sdlc` (the records of the work). A project that already exists under that name is connected and its settings are left alone. If you do not need a backend, leave `links-api` unused.
+For a product group called `links`, the suggested names are `links-web` (frontend), `links-api` (backend) and `agentic-sdlc` (the records of the work).
+
+**If your projects were made by an earlier version**, GitLab shows a long code next to their names. It is in the description, not the name. Press **Check the setup** on the workspace page and confirm, and it is replaced by a readable line.
+
+A project that already exists under that name is connected and its settings are left alone. If you do not need a backend, leave `links-api` unused.
 
 **Add a pipeline to each project.** Add a `.gitlab-ci.yml` through a merge request. Agents are not allowed to write this file. After a merge, the tool waits for a successful pipeline, so a project without one cannot finish.
 
@@ -137,16 +162,17 @@ Create this file. Copy each `remote` from **Clone with HTTPS** on the GitLab pro
 
 You write the Oracle command yourself. It must exit with code 0 when the database is ready. Keep the password inside your own command or its secure store, because Mission Control never handles it.
 
-Then, on the home page, find the workspace's **Oracle Database** card:
+Then describe the database. The server is shared, and each workspace has its own schema and credential:
 
-1. Press **Add the database** and describe it: name, version, service, schema, environment, and where the password is kept. That last field is a pointer such as `os-keychain:links-test`, never the password.
-2. Press **Save database**, then **Run the Oracle check**. The card must say **Ready** before backend work can be verified.
+1. Open **Settings > Oracle database**, enter the service name, version and environment, and save.
+2. Open **Workspaces**, choose the product and press **Add the schema**. Enter the schema and where the password is kept. That is a pointer such as `os-keychain:links-test`, never the password.
+3. Press **Save database**, then **Run the Oracle check**. The card must say **Ready** before backend work can be verified.
 
 The description is a label for people. Your command decides what is really tested, so make sure both mean the same database.
 
 ## Step 6: Generate the project
 
-1. Press **New iteration** and pick your workspace.
+1. Open **Workspaces**, choose the product and press **Start a new iteration**.
 2. Choose **Feature** and describe what you want. Say who uses it, what they can do and what is out of scope. Small and specific works best.
 3. Choose **Live**, check the spending limit, and press **Create iteration**.
 4. Press **Start**.
@@ -163,7 +189,9 @@ You are asked to decide at these points:
 | G4 Planning | The tasks, and which files each may change | Is the work split sensibly? Are the libraries acceptable? |
 | G5 Final | The code changes and check results | Read the code. Cannot be skipped |
 
-At each one, choose **Approve**, or **Request fix** and say what to change.
+At each one, choose **Approve**, or **Request fix** and say what to change. The document stays next to your comment while you write it.
+
+![A review, with the document on the left and your decision on the right](m7/evidence/screens/03-review.png)
 
 **Starting from an empty repository.** For a frontend, the plan can include a starter project made from the built-in React template. You approve it at G4, with every library version listed. There is no built-in starter for a backend: put a minimal Maven project with its wrapper in the repository first.
 
@@ -208,7 +236,7 @@ The tool checks every pipeline, creates the version tags and publishes the relea
 
 **Change an existing system.** Choose **Brownfield**. Agents first read the code without changing it. You approve their description of the current system (G0) before anything is planned.
 
-**Connect an existing GitLab project.** The setup form finds it if it has the expected name inside the product group (see [Step 4](#step-4-connect-gitlab)). Rename or move the project first if it does not. The tool never changes its settings; it lists what you may want to change yourself. For the first release, `master` must point to your approved starting version.
+**Connect an existing GitLab project.** The setup form finds it if you enter its name and it is inside the product group (see [Step 4](#step-4-connect-gitlab)). Move the project first if it is somewhere else. The tool never changes its settings; it lists what you may want to change yourself. For the first release, `master` must point to your approved starting version.
 
 **Use the terminal instead.** Most actions are also available as commands:
 
@@ -226,7 +254,7 @@ Stopping is normal. The tool prefers to ask rather than guess. Read the message 
 | "to be merged" | Merge it in GitLab, then press **Blocker resolved, continue** |
 | "the pipeline … is running" | Wait for the pipeline, then continue |
 | A question or "analysis found problems" | Type your decision under the answer box, then continue. The agents receive it |
-| Spending limit reached | Open **Agents & recovery**. Raise the limit or cancel |
+| Spending limit reached | Open **Details**. Raise the limit or cancel |
 | Manual fix required | Follow [Fix the code yourself](#fix-the-code-yourself) |
 | Re-approval needed | An approved document or guideline changed. Read the change and approve again |
 | No checks are configured | Add `checks` for that repository (Step 5) |
@@ -243,8 +271,8 @@ Stopping is normal. The tool prefers to ask rather than guess. Read the message 
 
 When the agents run out of attempts, you can finish the work:
 
-1. Press **Publish the branch to GitLab**.
-2. Open the file from the link, edit it in GitLab and commit.
+1. Press **Publish the branch to GitLab**, if the branch is not there yet.
+2. Press **Fix it in the Web IDE**, or open a single file from its link. Edit it in GitLab and commit.
 3. Press **Bring in the commits and verify**.
 
 You can also clone the folder shown on the screen, push your fix to the same branch and press **I pushed a fix, verify it**. Either way, all checks run again.
@@ -254,10 +282,10 @@ You can also clone the folder shown on the screen, push your fix to the same bra
 ### Move work to another computer
 
 1. On the old computer, pause the iteration. Wait for running agents to stop, and finish or cancel any open release.
-2. Open **Agents & recovery** and choose **Hand off to another computer**. A file downloads.
+2. Open **Details** and choose **Hand off to another computer**. A file downloads.
 3. On the new computer, do [Step 1](#step-1-install) and [Step 3](#step-3-prepare-for-real-work), store the GitLab tokens, and copy the workspace file and the release file. Start with `--live` on both computers.
-4. On the home page, use **Continue work from another computer** and choose the file.
-5. For a backend, press **Add the database** on the workspace and run the Oracle check again. The file does not carry it.
+4. On the **Workspaces** page, use **Continue work from another computer** and choose the file.
+5. Enter the shared settings on the new computer too. For a backend, add the schema on the workspace page and run the Oracle check again. The file carries neither.
 
 Only the owner can import. **Import files only from people you trust**: a file carries approvals and is not signed.
 

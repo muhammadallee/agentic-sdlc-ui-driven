@@ -10,6 +10,7 @@ export { claudeAgent } from './live/runner.ts';
 export { createLiveService, releaseClaim, type LiveService } from './live/service.ts';
 export type { RepositoryChange } from './live/changes.ts';
 export type { ManualFixImport, ManualFixRepository } from './live/manual-fix.ts';
+export type { Connections, GitLabCheck } from './engine/connections.ts';
 export type { GateViews, Preferences, SettingBounds } from './engine/preferences.ts';
 export { portability, type HandoffBundle, type Portability } from './portable/handoff.ts';
 export { assertSpecKitVersion, initSpecKit } from './speckit/adapter.ts';

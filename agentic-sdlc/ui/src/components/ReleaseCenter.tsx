@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../api.ts';
 import type { Release, ReleasePreview, ReleaseState, Role, Workspace } from '../types.ts';
-import { button, card, field, sunken } from './ui.ts';
+import { button, card, field, page, sunken } from './ui.ts';
 
 const short = (sha: string) => sha.slice(0, 12);
 const roleLabel = { frontend: 'frontend', backend: 'backend', orchestration: 'orchestration' };
@@ -93,8 +93,9 @@ function NextRelease({ workspace, canDecide, onAuthorized }: { workspace: Worksp
 
   if (!shown) {
     return (
-      <div className="flex flex-col gap-sm items-start">
-        <button type="button" className={button.secondary} disabled={busy} onClick={() => review([])}>{busy ? 'Checking GitLab…' : 'Review the next release'}</button>
+      <div className={`${card} flex flex-col gap-md items-start`}>
+        <p className="font-body text-body text-foreground-muted max-w-[80ch]">A release collects the finished iterations that were merged. You see everything in it, and choose the version, before you authorize it.</p>
+        <button type="button" className={button.primary} disabled={busy} onClick={() => review([])}>{busy ? 'Checking GitLab…' : 'Review the next release'}</button>
         {error && <p role="alert" className="bg-danger-muted text-on-danger-muted rounded-md p-md font-body text-body-sm">{error}</p>}
       </div>
     );
@@ -203,8 +204,8 @@ export function ReleaseCenter({ workspaces, role }: { workspaces: Workspace[]; r
   };
 
   return (
-    <div className="max-w-[1100px] mx-auto w-full p-xl flex flex-col gap-lg">
-      <h1 className="font-h1 text-h1 text-foreground">Releases</h1>
+    <div className={page}>
+      <h1 className="font-display text-display text-foreground">Releases</h1>
       {error && <p role="alert" className="bg-warning-muted text-on-warning-muted rounded-md p-md font-body text-body-sm">{error}</p>}
       {workspaces.length === 0 && <div className={card}><p className="font-body text-body text-foreground-muted">Releases belong to a product workspace, and there are none yet.</p></div>}
       {workspaces.map((w) => {

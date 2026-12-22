@@ -1,35 +1,31 @@
 import { useState } from 'react';
 import { api } from '../api.ts';
-import type { EngineEvent, Iteration, PhaseName, PhaseStatus, Policy, Role } from '../types.ts';
+import { save } from '../download.ts';
+import { isMoving, needsPerson } from '../flow.ts';
+import { useWork } from '../useWork.ts';
+import type { EngineEvent, Iteration, Policy, Role } from '../types.ts';
 import { ArchitectureSelection } from './ArchitectureSelection.tsx';
-import { ArtifactExplorer } from './ArtifactExplorer.tsx';
+import { CodeView } from './CodeView.tsx';
+import { DetailsView } from './DetailsView.tsx';
+import { DocumentsView } from './DocumentsView.tsx';
+import { LiveFlow } from './LiveFlow.tsx';
 import { ManualFixPanel } from './ManualFixPanel.tsx';
 import { ReapprovalPanel } from './ReapprovalPanel.tsx';
-import { OracleReadinessPanel } from './OracleReadinessPanel.tsx';
 import { StatusPill } from './StatusPill.tsx';
-import { WorkPanel } from './WorkPanel.tsx';
-import { button, card, field, phaseLabels, sunken } from './ui.ts';
-
-const phaseOrder: PhaseName[] = ['requirements', 'specify', 'clarify_apply', 'architecture_assess', 'architecture_design', 'planning', 'implementation', 'verification', 'merge'];
-const gateStatus = { APPROVED: 'approved', SKIPPED: 'skipped', NOT_APPLICABLE: 'not needed' };
-const nodeStyles: Record<PhaseStatus, string> = {
-  PENDING: 'bg-surface border-border text-foreground-muted',
-  RUNNING: 'bg-primary-muted border-primary text-on-primary-muted animate-blue-pulse',
-  SUCCEEDED: 'bg-success-muted border-success text-on-success-muted',
-  FAILED: 'bg-danger-muted border-danger text-on-danger-muted',
-  BLOCKED: 'bg-danger-muted border-danger text-on-danger-muted',
-  SKIPPED: 'bg-surface-sunken border-border text-foreground-muted',
-  STALE: 'bg-warning-muted border-warning text-on-warning-muted',
-};
+import type { IterationTab } from './TopBar.tsx';
+import { flowLabels } from './WorkQueueSidebar.tsx';
+import { button, card, field, page, sunken } from './ui.ts';
 
 interface Props {
-  view: 'live-flow' | 'details' | 'work';
+  view: IterationTab;
+  onView: (view: IterationTab) => void;
+  workspaceName?: string;
   iteration: Iteration;
   policy: Policy;
   events: EngineEvent[];
   role: Role;
   act: (fn: () => Promise<unknown>) => void;
-  onReviewGate: () => void;
+  onReviewGate: (mode?: 'review' | 'fix') => void;
   onAnswerQuestion: (id: string) => void;
 }
 
@@ -71,9 +67,9 @@ function Blocked({ iteration, role, act }: Pick<Props, 'iteration' | 'role' | 'a
 function NeedsYou({ iteration, role, act, onReviewGate, onAnswerQuestion }: Pick<Props, 'iteration' | 'role' | 'act' | 'onReviewGate' | 'onAnswerQuestion'>) {
   if (iteration.state === 'WAITING_GATE' && iteration.gate) {
     return (
-      <div className={`${card} flex flex-wrap items-center justify-between gap-md`}>
-        <p className="font-body text-body text-foreground">Gate <span className="font-mono">{iteration.gate.id}</span> is waiting for a decision.</p>
-        <button type="button" className={button.primary} onClick={onReviewGate}>Review {iteration.gate.id}</button>
+      <div className="bg-accent-muted border border-accent/30 rounded-lg p-lg flex flex-wrap items-center justify-between gap-md">
+        <p className="font-body text-body text-on-accent-muted">Gate <span className="font-mono">{iteration.gate.id}</span> is waiting for a decision. Read the documents and approve them, or ask for changes.</p>
+        <button type="button" className={button.accent} onClick={() => onReviewGate()}>Review {iteration.gate.id}</button>
       </div>
     );
   }
@@ -100,101 +96,52 @@ function NeedsYou({ iteration, role, act, onReviewGate, onAnswerQuestion }: Pick
   return null;
 }
 
-function LiveFlow({ iteration, events }: { iteration: Iteration; events: EngineEvent[] }) {
-  const mine = events.filter((e) => e.iteration_id === iteration.id);
-  return (
-    <>
-      <section aria-labelledby="pipeline-heading" className={card}>
-        <h2 id="pipeline-heading" className="font-h3 text-h3 text-foreground mb-md">Pipeline</h2>
-        <ol className="grid grid-cols-1 sm:grid-cols-3 gap-md">
-          {(iteration.flow === 'brownfield' ? ['discovery' as const, ...phaseOrder] : phaseOrder).map((p, i) => (
-            <li key={p} className={`rounded-md border p-md flex flex-col gap-xs ${nodeStyles[iteration.phases[p].status]}`}>
-              <span className="font-mono text-mono tabular-nums">{String(i + 1).padStart(2, '0')}</span>
-              <span className="font-label text-label">{phaseLabels[p]}</span>
-              <span className="font-label text-label">{iteration.phases[p].status}</span>
-              {iteration.phases[p].error && <span className="font-body text-body-sm">{iteration.phases[p].error}</span>}
-            </li>
-          ))}
-        </ol>
-      </section>
-      <section aria-labelledby="events-heading" className={card}>
-        <h2 id="events-heading" className="font-h3 text-h3 text-foreground mb-md">Events</h2>
-        {mine.length === 0 ? (
-          <p className="font-body text-body-sm text-foreground-muted">No events yet.</p>
-        ) : (
-          <ol className="flex flex-col gap-xs max-h-[320px] overflow-y-auto" tabIndex={0} aria-label="Event log">
-            {[...mine].reverse().map((e) => (
-              <li key={e.id} className="flex flex-wrap items-baseline gap-sm font-mono text-mono">
-                <time className="text-foreground-muted tabular-nums" dateTime={e.occurred_at}>{new Date(e.occurred_at).toLocaleTimeString()}</time>
-                <span className="text-foreground">{e.type}</span>
-                {typeof e.data.phase === 'string' && <span className="text-foreground-muted">{e.data.phase}</span>}
-                <span className="text-foreground-muted">by {e.actor.id}</span>
-              </li>
-            ))}
-          </ol>
-        )}
-      </section>
-    </>
-  );
-}
+const chips = {
+  done: ['bg-success-muted text-on-success-muted', 'bg-success', 'Complete'],
+  person: ['bg-accent-muted text-on-accent-muted', 'bg-accent', 'Paused, input needed'],
+  live: ['bg-primary-muted text-on-primary-muted', 'bg-primary animate-pulse', 'Working'],
+} as const;
 
-function Details({ iteration, role }: { iteration: Iteration; role: Role }) {
-  const gates = Object.entries(iteration.gates);
-  return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-lg">
-      <section className={`${card} flex flex-col gap-sm`}>
-        <h2 className="font-h3 text-h3 text-foreground">Requirements</h2>
-        <p className="font-body text-body-sm text-foreground whitespace-pre-wrap">{iteration.requirements}</p>
-      </section>
-      <section className={`${card} flex flex-col gap-sm`}>
-        <h2 className="font-h3 text-h3 text-foreground">Gate decisions</h2>
-        {gates.length === 0 ? (
-          <p className="font-body text-body-sm text-foreground-muted">No gates have been decided yet.</p>
-        ) : (
-          <ul className="flex flex-col gap-sm">
-            {gates.map(([gate, g]) => (
-              <li key={gate} className={`${sunken} font-body text-body-sm`}>
-                <span className="font-mono">{gate}</span> {gateStatus[g.status]}, {g.status === 'NOT_APPLICABLE' ? 'confirmed by' : 'by'} {g.actor_id} on {new Date(g.timestamp).toLocaleString()}
-                {g.status === 'NOT_APPLICABLE' && g.rationale && <span className="block text-foreground-muted">{g.rationale}</span>}
-              </li>
-            ))}
-          </ul>
-        )}
-        {iteration.inherited_architecture && (
-          <p className="font-body text-body-sm text-foreground">Keeps the architecture approved in <span className="font-mono">{iteration.inherited_architecture.iteration_id}</span>. This fix does not change it.</p>
-        )}
-      </section>
-      <section className={`${card} flex flex-col gap-sm`}>
-        <h2 className="font-h3 text-h3 text-foreground">Implementation passes</h2>
-        <p className="font-body text-body-sm text-foreground"><span className="font-mono tabular-nums">{iteration.passes.used} of {iteration.passes.max}</span> used</p>
-        {iteration.settings && (
-          <p className="font-body text-body-sm text-foreground-muted">
-            Started with a spending limit of ${iteration.settings.iteration_budget_usd.toFixed(2)}, {iteration.settings.max_job_attempts} attempts at a failing phase, and approval {iteration.settings.require_documents_viewed ? 'waits until each document has been read' : 'does not wait for reading'}.
-          </p>
-        )}
-      </section>
-      <OracleReadinessPanel workspaceId={iteration.workspace_id} role={role} />
-      <ArtifactExplorer iteration={iteration} />
-    </div>
-  );
+function Chip({ iteration }: { iteration: Iteration }) {
+  const kind = iteration.state === 'COMPLETED' ? 'done' : needsPerson(iteration) ? 'person' : isMoving(iteration) ? 'live' : null;
+  if (!kind) return null;
+  const [tone, dot, text] = chips[kind];
+  return <span className={`inline-flex items-center gap-xs font-label text-label px-sm py-xs rounded-full ${tone}`}><span className={`w-2 h-2 rounded-full ${dot}`} aria-hidden="true" />{text}</span>;
 }
 
 export function IterationView(props: Props) {
-  const { iteration, policy, events, view, role, act } = props;
+  const { iteration, policy, events, view, role, act, onReviewGate, onAnswerQuestion } = props;
+  const work = useWork(iteration);
+  const [document, setDocument] = useState<string | null>(null);
+  const openQuestion = iteration.questions?.items.find((q) => !q.answer);
+  // The longer panels stay on the live flow, so that documents and code are not pushed down the page.
+  const elsewhere = view === 'live-flow' ? null
+    : iteration.state === 'MANUAL_FIX_REQUIRED' ? 'Verification still fails, and the code needs a person.'
+      : iteration.state === 'REAPPROVAL_REQUIRED' ? 'Something that was approved has changed, and needs another look.'
+        : iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'architecture_selection' ? 'The architecture is waiting to be chosen.' : null;
   return (
-    <div className="max-w-[1100px] mx-auto w-full p-xl flex flex-col gap-lg">
-      <div className="flex flex-wrap items-start justify-between gap-md">
-        <div>
-          <div className="flex items-center gap-sm">
-            <span className="font-mono text-mono text-foreground-muted">{iteration.id}</span>
-            <StatusPill state={iteration.state} />
+    <div className={page}>
+      <header className="flex flex-wrap items-start justify-between gap-lg pb-lg border-b border-border">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-sm">
+            <span className="inline-flex flex-wrap items-center gap-sm bg-surface border border-border rounded-md px-md py-xs">
+              <span className="font-mono text-mono font-bold tabular-nums">{iteration.id}</span>
+              <span className="font-label text-label text-foreground-muted">{props.workspaceName ? `${props.workspaceName}, ` : ''}{flowLabels[iteration.flow].toLowerCase()}</span>
+              <StatusPill state={iteration.state} />
+            </span>
+            <Chip iteration={iteration} />
             {iteration.mode === 'live' && <span className="font-label text-label text-on-primary-muted bg-primary-muted rounded-full px-sm py-xs">Live run</span>}
             {iteration.state === 'PAUSED' && iteration.previous_state && <span className="font-label text-label text-foreground-muted">was {iteration.previous_state.replaceAll('_', ' ')}</span>}
           </div>
-          <h1 className="font-h1 text-h1 text-foreground mt-xs">{iteration.title}</h1>
+          <h1 className="font-display text-display text-foreground text-balance break-words mt-sm">{iteration.title}</h1>
         </div>
-        {!iteration.handed_off_at && <Controls iteration={iteration} role={role} act={act} />}
-      </div>
+        <div className="flex flex-wrap gap-sm">
+          <button type="button" className={button.secondary} title="The documents and the code of this iteration, as one zip file" onClick={() => act(async () => { const { name, content } = await api.downloadPackage(iteration.id); save(name, content); })}>
+            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">download</span>Export package
+          </button>
+          {!iteration.handed_off_at && <Controls iteration={iteration} role={role} act={act} />}
+        </div>
+      </header>
 
       {iteration.handed_off_at ? (
         <div role="status" data-testid="handed-off" className="bg-warning-muted text-on-warning-muted rounded-lg p-lg font-body text-body">
@@ -203,17 +150,25 @@ export function IterationView(props: Props) {
       ) : (
         <>
           <NeedsYou {...props} />
-          {iteration.state === 'MANUAL_FIX_REQUIRED' && <ManualFixPanel iteration={iteration} role={role} act={act} />}
-          {iteration.state === 'REAPPROVAL_REQUIRED' && <ReapprovalPanel iteration={iteration} policy={policy} role={role} act={act} />}
+          {elsewhere && (
+            <div className="bg-accent-muted border border-accent/30 rounded-lg p-lg flex flex-wrap items-center justify-between gap-md">
+              <p className="font-body text-body text-on-accent-muted">{elsewhere}</p>
+              <button type="button" className={button.accent} onClick={() => props.onView('live-flow')}>See what to do</button>
+            </div>
+          )}
+          {view === 'live-flow' && iteration.state === 'MANUAL_FIX_REQUIRED' && <ManualFixPanel iteration={iteration} role={role} act={act} />}
+          {view === 'live-flow' && iteration.state === 'REAPPROVAL_REQUIRED' && <ReapprovalPanel iteration={iteration} policy={policy} role={role} act={act} />}
+          {view === 'live-flow' && iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'architecture_selection' && iteration.architecture && (
+            <ArchitectureSelection recommendation={iteration.architecture.recommendation} revision={iteration.revision} role={role}
+              onSelect={(selection, revision) => act(() => api.select(iteration.id, selection, revision))} />
+          )}
         </>
       )}
 
-      {!iteration.handed_off_at && iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'architecture_selection' && iteration.architecture && (
-        <ArchitectureSelection recommendation={iteration.architecture.recommendation} revision={iteration.revision} role={role}
-          onSelect={(selection, revision) => act(() => api.select(iteration.id, selection, revision))} />
-      )}
-
-      {view === 'work' ? <WorkPanel iteration={iteration} role={role} act={act} /> : view === 'live-flow' ? <LiveFlow iteration={iteration} events={events} /> : <Details iteration={iteration} role={role} />}
+      {view === 'live-flow' && <LiveFlow iteration={iteration} work={work} events={events} onReviewGate={() => onReviewGate()} onAnswer={() => { if (openQuestion) onAnswerQuestion(openQuestion.id); }} />}
+      {view === 'details' && <DetailsView iteration={iteration} work={work} role={role} act={act} onOpenDocument={(path) => { setDocument(path); props.onView('documents'); }} />}
+      {view === 'documents' && <DocumentsView iteration={iteration} role={role} first={document} onReview={onReviewGate} />}
+      {view === 'code' && <CodeView iteration={iteration} />}
     </div>
   );
 }

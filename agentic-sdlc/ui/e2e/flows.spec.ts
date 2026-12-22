@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { answer, approve, button, describe, firstIteration, putAway, review } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m6/evidence/screens', import.meta.url));
@@ -36,31 +37,20 @@ test.afterEach(async () => {
   rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const state = (page: Page) => page.getByRole('main').getByTestId('state-pill');
-async function approve(page: Page, gate: string) {
-  await button(page, `Review ${gate}`).click();
-  await button(page, 'Approve').click();
-  await expect(page.getByRole('dialog')).toBeHidden();
-}
 async function noAxeViolations(page: Page, where: string) {
   await page.waitForTimeout(350);
   const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
   expect(result.violations.map((v) => `${where}: ${v.id} (${v.nodes.map((n) => n.html).slice(0, 3).join(' | ')})`)).toEqual([]);
 }
 async function deliverAFeature(page: Page) {
-  await button(page, 'Start a new iteration').click();
-  await page.getByLabel('Workspace name').fill('Links');
-  await button(page, 'Continue').click();
-  await page.getByLabel('Title').fill('Saved links');
-  await page.getByLabel('Requirements', { exact: true }).fill('People can save links.');
+  await firstIteration(page, 'Links');
+  await describe(page, 'Saved links', 'People can save links.');
   await button(page, 'Create iteration').click();
   await button(page, 'Start').click();
   await approve(page, 'G1');
   for (const q of ['Q1', 'Q2']) {
-    await button(page, `Answer ${q}`).click();
-    await button(page, 'Submit answer').click();
-    await expect(page.getByRole('dialog')).toBeHidden();
+    await answer(page, q);
   }
   await approve(page, 'G2');
   await button(page, 'Confirm architecture').click();
@@ -89,8 +79,7 @@ test('a defect fix leaves out what the assessment allows and keeps the delivered
   await button(page, 'Create iteration').click();
   await button(page, 'Start').click();
 
-  await button(page, 'Review G1').click();
-  const dialog = page.getByRole('dialog');
+  const dialog = await review(page, 'G1');
   await expect(dialog).toContainText('the fix stays inside one component');
   await dialog.getByRole('checkbox', { name: /Leave out the specification/ }).check();
   await dialog.getByRole('checkbox', { name: /Leave out the architecture/ }).check();
@@ -98,7 +87,7 @@ test('a defect fix leaves out what the assessment allows and keeps the delivered
   await page.screenshot({ path: join(screens, '02-defect-assessment.png') });
   await button(page, 'Approve').click();
 
-  await expect(button(page, 'Review G4')).toBeVisible();
+  await putAway(page, 'G4');
   await button(page, 'Details').click();
   const decisions = page.getByRole('main');
   await expect(decisions).toContainText('G2 not needed');
@@ -113,8 +102,7 @@ test('a defect fix leaves out what the assessment allows and keeps the delivered
 
 test('a brownfield iteration asks for the baseline to be approved before anything else', async ({ page }) => {
   await page.goto(url);
-  await button(page, 'Start a new iteration').click();
-  await page.getByLabel('Workspace name').fill('Legacy shop');
+  await firstIteration(page, 'Legacy shop');
   await page.getByRole('radio', { name: /^Brownfield/ }).check();
   await button(page, 'Continue').click();
   await page.getByLabel('Title').fill('Add CSV export');
@@ -122,14 +110,14 @@ test('a brownfield iteration asks for the baseline to be approved before anythin
   await button(page, 'Create iteration').click();
   await button(page, 'Start').click();
 
-  await expect(button(page, 'Review G0')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Phase timeline' })).toContainText('Baseline');
+  await putAway(page, 'G0');
+  await expect(page.getByRole('region', { name: 'Delivery flow' })).toContainText('Baseline');
   await expect(button(page, 'Review G1')).toBeHidden();
   await noAxeViolations(page, 'waiting at G0');
   await page.screenshot({ path: join(screens, '04-brownfield-baseline.png') });
 
-  await button(page, 'Review G0').click();
+  await review(page, 'G0');
   await expect(button(page, 'Skip')).toBeDisabled();
   await button(page, 'Approve').click();
-  await expect(button(page, 'Review G1')).toBeVisible();
+  await putAway(page, 'G1');
 });

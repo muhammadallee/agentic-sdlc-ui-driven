@@ -1,4 +1,4 @@
-import type { Actor, ArtifactVersion, GateDecision, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleProfile, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Settings, Workspace } from './types.ts';
+import type { Actor, ArtifactVersion, Connections, GateDecision, GitLabCheck, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Settings, SharedGitLab, SharedOracle, Workspace } from './types.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -57,7 +57,19 @@ type Accepted = { job_id: string; iteration_id: string; revision: number };
 const iterationPath = (id: string) => `/iterations/${encodeURIComponent(id)}`;
 const workspacePath = (id: string) => `/workspaces/${encodeURIComponent(id)}`;
 
+/** The documents and code of an iteration as one zip, with the name the service gives it. */
+async function downloadPackage(id: string): Promise<{ name: string; content: Blob }> {
+  const res = await fetch(`/api/v1${iterationPath(id)}/package`);
+  if (!res.ok) {
+    const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+    throw new ApiError(res.status, json.error?.message ?? res.statusText);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? `${id}.zip`;
+  return { name, content: await res.blob() };
+}
+
 export const api = {
+  downloadPackage,
   iterations: () => request<Iteration[]>('GET', '/iterations'),
   workspaces: () => request<Workspace[]>('GET', '/workspaces'),
   policy: () => request<Policy>('GET', '/policy'),
@@ -70,9 +82,11 @@ export const api = {
   manualFix: (id: string, action: 'capture' | 'authorize', revision: number) =>
     request<Accepted>('POST', `${iterationPath(id)}/manual-fix/${action}`, { expected_revision: revision }),
   readiness: (workspaceId: string) => request<OracleReadiness>('GET', `/workspaces/${encodeURIComponent(workspaceId)}/database/readiness`),
-  linkOracleProfile: (workspaceId: string, profile: OracleProfile) => request<OracleReadiness>('PUT', `/workspaces/${encodeURIComponent(workspaceId)}/database/profile`, profile),
+  linkDatabase: (workspaceId: string, database: { schema_ref: string; credential_ref?: string }) => request<OracleReadiness>('PUT', `${workspacePath(workspaceId)}/database`, database),
+  connections: () => request<Connections>('GET', '/connections'),
+  setConnections: (patch: { gitlab?: SharedGitLab; oracle?: SharedOracle }) => request<Connections>('PUT', '/connections', patch),
+  checkGitLab: () => request<GitLabCheck>('POST', '/connections/gitlab/check', {}),
   runOracleCheck: (workspaceId: string) => request<OracleReadiness>('POST', `/workspaces/${encodeURIComponent(workspaceId)}/database/check`, {}),
-  preview: (name: string) => request<{ simulated: boolean; projects: string[] }>('POST', '/workspaces/preview', { name }),
   createWorkspace: (name: string, key?: string) => request<Workspace>('POST', '/workspaces', { name }, key),
   createIteration: (input: { workspace_id: string; title: string; flow: string; requirements: string; mode?: 'simulated' | 'live'; limits?: Partial<Preferences>; defect?: { id: string; reproduction: string; expected: string } }, key?: string) => request<Accepted>('POST', '/iterations', input, key),
   manualFixStatus: (id: string) => request<ManualFixRepository[]>('GET', `${iterationPath(id)}/manual-fix`),

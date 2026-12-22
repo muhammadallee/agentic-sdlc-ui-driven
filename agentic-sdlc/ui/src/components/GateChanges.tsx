@@ -4,7 +4,7 @@ import type { Iteration, RepositoryChange } from '../types.ts';
 import { sunken } from './ui.ts';
 
 const STATUS: Record<string, string> = { A: 'added', M: 'changed', D: 'deleted', T: 'type changed' };
-const lineStyle = (line: string) => (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ') ? 'text-foreground-muted font-semibold'
+export const lineStyle = (line: string) => (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ') ? 'text-foreground-muted font-semibold'
   : line.startsWith('+') ? 'bg-success-muted text-on-success-muted'
     : line.startsWith('-') ? 'bg-danger-muted text-on-danger-muted'
       : line.startsWith('@@') ? 'text-primary' : 'text-foreground-muted');

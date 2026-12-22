@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { answer, approve, button, createWorkspace, describe, question, review } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m6/evidence/screens', import.meta.url));
@@ -36,7 +37,6 @@ test.afterEach(async () => {
   rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 async function noAxeViolations(page: Page, where: string) {
   await page.waitForTimeout(350);
   const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
@@ -48,21 +48,29 @@ test('settings show the limits, the gate rules, the guidelines in force and the 
   await button(page, 'Settings').click();
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await button(page, 'Iteration defaults').click();
   await expect(main.getByLabel(/spending per iteration/i)).toHaveValue('10');
   await expect(main.getByLabel(/unattended implementation passes/i)).toHaveValue('3');
   await expect(main.getByLabel(/attempts at a phase that fails/i)).toHaveValue('3');
+  await button(page, 'Gates').click();
   await expect(main).toContainText('The final implementation and security gate is mandatory.');
+  await button(page, 'Guidelines').click();
   await expect(main).toContainText('global/');
   await expect(main).toContainText('brownfield/brownfield.md');
+  await button(page, 'Pinned tools').click();
   await expect(main).toContainText('spec-kit');
   await expect(main).toContainText('1.5.1');
-  await noAxeViolations(page, 'settings');
+  for (const section of ['GitLab', 'Oracle database', 'Gates', 'Guidelines', 'About you', 'Iteration defaults']) {
+    await button(page, section).click();
+    await noAxeViolations(page, `settings, ${section}`);
+  }
   await page.screenshot({ path: join(screens, '05-settings.png') });
 });
 
 test('an owner can make approval wait for the documents to be read, and the gate then follows it', async ({ page }) => {
   await page.goto(url);
   await button(page, 'Settings').click();
+  await button(page, 'Iteration defaults').click();
   const toggle = page.getByRole('checkbox', { name: /read every document of a gate before approving/i });
   await expect(toggle).not.toBeChecked();
   await toggle.check();
@@ -74,15 +82,14 @@ test('an owner can make approval wait for the documents to be read, and the gate
   // It is kept by the service, not by the page.
   await page.reload();
   await button(page, 'Settings').click();
+  await button(page, 'Iteration defaults').click();
   await expect(page.getByRole('checkbox', { name: /read every document of a gate before approving/i })).toBeChecked();
   await expect(page.getByLabel(/spending per iteration/i)).toHaveValue('4');
 
-  await button(page, 'Home').click();
+  await button(page, 'Workspaces').click();
+  await createWorkspace(page, 'Links');
   await button(page, 'Start a new iteration').click();
-  await page.getByLabel('Workspace name').fill('Links');
-  await button(page, 'Continue').click();
-  await page.getByLabel('Title').fill('Saved links');
-  await page.getByLabel('Requirements', { exact: true }).fill('People can save links.');
+  await describe(page, 'Saved links', 'People can save links.');
   // The iteration starts from the defaults, and can be given others.
   await page.getByText(/limits for this iteration/i).click();
   await expect(page.getByLabel(/spending per iteration/i)).toHaveValue('4');
@@ -93,13 +100,12 @@ test('an owner can make approval wait for the documents to be read, and the gate
   await expect(page.getByRole('main')).toContainText('Started with a spending limit of $4.00, 2 attempts at a failing phase, and approval waits until each document has been read.');
   await button(page, 'Live Flow').click();
   await button(page, 'Start').click();
-  await button(page, 'Review G1').click();
+  await review(page, 'G1');
   // The document is shown when the dialog opens, which counts as reading it, and Approve then works.
   await expect(page.getByRole('tablist', { name: 'Documents in this gate' })).toBeVisible();
   await expect(button(page, 'Approve')).toBeEnabled();
   await button(page, 'Approve').click();
-  await expect(page.getByRole('dialog')).toBeHidden();
-  await expect(button(page, 'Answer Q1')).toBeVisible();
+  await question(page, 'Q1');
 });
 
 test('every screen fits a phone without sideways scrolling and stays accessible', async ({ page }) => {
@@ -111,21 +117,22 @@ test('every screen fits a phone without sideways scrolling and stays accessible'
     expect(width, `${where} is ${width}px wide`).toBeLessThanOrEqual(390);
   };
   await fits('empty home');
+  await createWorkspace(page, 'Links');
+  await fits('workspace');
   await button(page, 'Start a new iteration').click();
   await fits('new iteration dialog');
-  await page.getByLabel('Workspace name').fill('Links');
-  await button(page, 'Continue').click();
-  await page.getByLabel('Title').fill('Saved links with a fairly long title that has to wrap on a phone');
-  await page.getByLabel('Requirements', { exact: true }).fill('People can save links.');
+  await describe(page, 'Saved links with a fairly long title that has to wrap on a phone', 'People can save links.');
   await button(page, 'Create iteration').click();
   await button(page, 'Start').click();
-  await expect(button(page, 'Review G1')).toBeVisible();
-  await fits('live flow');
-  await button(page, 'Review G1').click();
+  await review(page, 'G1');
   await fits('gate dialog');
-  await button(page, 'Approve').click();
-  await expect(page.getByRole('dialog')).toBeHidden();
-  for (const view of ['Home', 'Details', 'Agents & recovery', 'Releases', 'Settings']) {
+  await page.keyboard.press('Escape');
+  await fits('live flow');
+  await approve(page, 'G1');
+  await answer(page, 'Q1');
+  await question(page, 'Q2');
+  await page.keyboard.press('Escape');
+  for (const view of ['Live Flow', 'Details', 'Documents', 'Code', 'Workspaces', 'Releases', 'Settings']) {
     await button(page, view).click();
     await fits(view);
   }

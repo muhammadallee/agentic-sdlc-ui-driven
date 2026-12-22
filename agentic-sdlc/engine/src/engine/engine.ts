@@ -11,7 +11,11 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { simulatedRecommendation, validateSelection } from '../architecture/catalogue.ts';
 import { MutationEnvelope, OracleProfileRef } from '../contracts/index.ts';
+import { ConnectionsPatch, SharedGitLab, SharedOracle, WorkspaceDatabase, type Connections } from './connections.ts';
+import { parsePlanBlock } from '../live/work-packages.ts';
+import { buildPackage } from '../portable/package.ts';
 import { workspaceGitLab, type GitLabOptions, type WorkspaceGitLab } from '../gitlab/service.ts';
+import { parseBaseUrl } from '../gitlab/client.ts';
 import { loadGuidelines, STAGES, stagesFor } from '../guidelines/guidelines.ts';
 import { openJournal, type Db } from '../journal/db.ts';
 import { oracleReadiness, type OracleReadiness } from '../oracle/readiness.ts';
@@ -96,6 +100,8 @@ export interface IterationWork {
   runs: AgentRunRecord[];
   /** Finished attempts at phases, including the ones that failed or were interrupted. */
   attempts: JournalRows['jobs'];
+  /** The work packages of the current plan, so that a run can be shown under the repository it works on. */
+  packages: { id: string; title: string; repository: 'backend' | 'frontend' }[];
 }
 
 export interface Engine {
@@ -113,6 +119,14 @@ export interface Engine {
   gateViews(iterationId: string): GateViews;
   /** Records that a person has read a document of the open gate. */
   recordGateView(actor: Actor, iterationId: string, path: string): void;
+  /** The GitLab server and the Oracle database all workspaces share. */
+  connections(): Connections;
+  /** Owner only. A changed database applies to every workspace that has one, and each needs its check again. */
+  setConnections(actor: Actor, patch: unknown): Connections;
+  /** Gives a workspace its schema and credential on the shared database. Owner or operator. */
+  linkWorkspaceDatabase(actor: Actor, workspaceId: string, input: unknown): OracleReadiness;
+  /** The documents and code of an iteration as one zip. */
+  exportPackage(actor: Actor, iterationId: string): Promise<{ name: string; bytes: Uint8Array }>;
   /** Links the Oracle database of a workspace, or replaces it. Earlier check results stop counting. Owner or operator. */
   linkOracleProfile(actor: Actor, workspaceId: string, input: unknown): OracleReadiness;
   /** Runs the workspace's Oracle check and records the result. Owner or operator. */
@@ -350,6 +364,17 @@ export function openEngine(options: EngineOptions): Engine {
     if (doc.state !== 'MANUAL_FIX_REQUIRED') throw new EngineError('conflict', `${doc.id} is ${doc.state}, not waiting for a manual fix`);
     assertNotHandedOver(doc.workspace_id);
     return { doc, service };
+  }
+
+  /** Gives a workspace its database. Runs inside a transaction. */
+  function storeProfile(actor: Actor, workspaceId: string, profile: NonNullable<Workspace['oracle_profile']>): void {
+    const row = sql.getWorkspace.get(workspaceId);
+    if (!row) throw new EngineError('not_found', `workspace ${workspaceId} does not exist`);
+    assertNotHandedOver(workspaceId);
+    oracleChanges.set(workspaceId, (oracleChanges.get(workspaceId) ?? 0) + 1);
+    // The old result goes too: it says nothing about the new details, even if the name stayed the same.
+    sql.updateWorkspace.run(JSON.stringify({ ...(JSON.parse(row.doc) as Workspace), oracle_profile: profile, oracle_check: null }), workspaceId);
+    emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'oracle.profile_linked', actor, { profile_id: profile.profile_id, environment: profile.environment });
   }
 
   function save(doc: IterationDoc): void {
@@ -980,8 +1005,10 @@ export function openEngine(options: EngineOptions): Engine {
   }
 
   const gitlab = workspaceGitLab(db, options.gitlab, {
-    assertWorkspace: (id) => {
-      if (!sql.getWorkspace.get(id)) throw new EngineError('not_found', `workspace ${id} does not exist`);
+    workspaceName: (id) => {
+      const row = sql.getWorkspace.get(id);
+      if (!row) throw new EngineError('not_found', `workspace ${id} does not exist`);
+      return (JSON.parse(row.doc) as Workspace).name;
     },
     record: (actor, workspaceId, data) => atomically(() => emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'gitlab.provisioned', actor, data, false)),
   });
@@ -1020,6 +1047,23 @@ export function openEngine(options: EngineOptions): Engine {
       for (const event of committed) for (const listener of listeners) listener(event);
     },
   });
+
+  /** A shared value as stored, or null. One that no longer fits is treated as absent. */
+  function shared<T>(key: string, schema: { safeParse(raw: unknown): { success: true; data: T } | { success: false } }): T | null {
+    const row = sql.getPreference.get(key);
+    const parsed = row ? schema.safeParse(JSON.parse(row.value)) : null;
+    return parsed?.success ? parsed.data : null;
+  }
+
+  function plannedPackages(doc: IterationDoc): IterationWork['packages'] {
+    // A simulated plan has no packages, and a plan being written or damaged has none that can be shown.
+    if (doc.mode !== 'live') return [];
+    try {
+      return parsePlanBlock(engine.readArtifact(doc.id, 'planning', doc.phases.planning.generation)).map(({ id, title, repository }) => ({ id, title, repository }));
+    } catch {
+      return [];
+    }
+  }
 
   const engine: Engine = {
     policy,
@@ -1165,7 +1209,7 @@ export function openEngine(options: EngineOptions): Engine {
 
     work(iterationId) {
       const doc = load(iterationId);
-      return { budget: budgetOf(doc), runs: sql.runs.all(doc.id), attempts: sql.jobRows.all(doc.id) };
+      return { budget: budgetOf(doc), runs: sql.runs.all(doc.id), attempts: sql.jobRows.all(doc.id), packages: plannedPackages(doc) };
     },
 
     artifacts(iterationId) {
@@ -1273,18 +1317,76 @@ export function openEngine(options: EngineOptions): Engine {
       const workspace = JSON.parse(row.doc) as Workspace;
       return oracleReadiness(workspace.oracle_profile, workspace.oracle_check ?? null);
     },
+    connections() {
+      const workspaces = engine.listWorkspaces();
+      const latest = workspaces.filter((w) => w.oracle_profile).at(-1)?.oracle_profile;
+      return {
+        gitlab: shared('shared.gitlab', SharedGitLab),
+        oracle: shared('shared.oracle', SharedOracle),
+        suggested: {
+          gitlab_url: workspaces.map((w) => gitlab.repositories(w.id).base_url).filter((url) => url !== null).at(-1) ?? null,
+          oracle: latest ? { oracle_version: latest.oracle_version, service_name: latest.service_name, environment: latest.environment } : null,
+        },
+        workspaces_with_database: workspaces.filter((w) => w.oracle_profile).length,
+      };
+    },
+    setConnections(actor, raw) {
+      if (actor.role !== 'owner') throw new EngineError('forbidden', `role ${actor.role} may not change the shared connections`);
+      const parsed = ConnectionsPatch.safeParse(raw);
+      if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.') || 'connections'}: ${i.message}`).join('; '));
+      const { gitlab: server, oracle } = parsed.data;
+      let base_url = '';
+      if (server) {
+        try {
+          base_url = parseBaseUrl(server.base_url);
+        } catch (e) {
+          throw new EngineError('invalid', e instanceof Error ? e.message : String(e));
+        }
+      }
+      atomically(() => {
+        if (server) {
+          sql.putPreference.run('shared.gitlab', JSON.stringify({ ...server, base_url }));
+          emit({ id: null, workspace_id: '*', revision: 0 }, 'connections.gitlab_changed', actor, { base_url, parent_group: server.parent_group }, false);
+        }
+        if (oracle) {
+          sql.putPreference.run('shared.oracle', JSON.stringify(oracle));
+          emit({ id: null, workspace_id: '*', revision: 0 }, 'connections.oracle_changed', actor, { ...oracle }, false);
+          for (const workspace of engine.listWorkspaces()) {
+            const profile = workspace.oracle_profile;
+            if (!profile || (profile.oracle_version === oracle.oracle_version && profile.service_name === oracle.service_name && profile.environment === oracle.environment)) continue;
+            storeProfile(actor, workspace.id, { ...profile, ...oracle });
+          }
+        }
+      });
+      return engine.connections();
+    },
+    linkWorkspaceDatabase(actor, workspaceId, raw) {
+      const parsed = WorkspaceDatabase.safeParse(raw);
+      if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      const database = shared('shared.oracle', SharedOracle);
+      if (!database) throw new EngineError('policy', 'No Oracle database is shared yet. An owner adds it once in Settings.');
+      const row = sql.getWorkspace.get(workspaceId);
+      if (!row) throw new EngineError('not_found', `workspace ${workspaceId} does not exist`);
+      const workspace = JSON.parse(row.doc) as Workspace;
+      const credential_ref = parsed.data.credential_ref ?? workspace.oracle_profile?.credential_ref;
+      if (!credential_ref) throw new EngineError('invalid', 'credential_ref: say where the password is kept');
+      const slug = workspace.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'workspace';
+      return engine.linkOracleProfile(actor, workspaceId, { schema_version: 1, profile_id: `${slug}-${database.environment}`, ...database, schema_ref: parsed.data.schema_ref, credential_ref });
+    },
+    async exportPackage(actor, iterationId) {
+      if (actor.role === 'engine' || actor.role === 'worker') throw new EngineError('forbidden', `role ${actor.role} may not export a package`);
+      const doc = load(iterationId);
+      const documents = engine.artifacts(iterationId).filter((v) => v.current)
+        .map((v) => ({ phase: v.phase, generation: v.generation, content: engine.readArtifact(iterationId, v.phase, v.generation) }));
+      const row = sql.getWorkspace.get(doc.workspace_id);
+      return buildPackage({ dataDir: options.dataDir, doc, workspace: row ? (JSON.parse(row.doc) as Workspace).name : doc.workspace_id, documents });
+    },
     linkOracleProfile(actor, workspaceId, input) {
       if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not link an Oracle database`);
       const parsed = OracleProfileRef.safeParse(input);
       if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
       return atomically(() => {
-        const row = sql.getWorkspace.get(workspaceId);
-        if (!row) throw new EngineError('not_found', `workspace ${workspaceId} does not exist`);
-        assertNotHandedOver(workspaceId);
-        oracleChanges.set(workspaceId, (oracleChanges.get(workspaceId) ?? 0) + 1);
-        // The old result goes too: it says nothing about the new details, even if the name stayed the same.
-        sql.updateWorkspace.run(JSON.stringify({ ...(JSON.parse(row.doc) as Workspace), oracle_profile: parsed.data, oracle_check: null }), workspaceId);
-        emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'oracle.profile_linked', actor, { profile_id: parsed.data.profile_id, environment: parsed.data.environment });
+        storeProfile(actor, workspaceId, parsed.data);
         return oracleReadiness(parsed.data, null);
       });
     },

@@ -50,6 +50,8 @@ export interface GitLabClient {
   project(idOrPath: number | string): Promise<GitLabProject | null>;
   createProject(namespaceId: number, path: string, description: string): Promise<void>;
   setDefaultBranch(projectId: number, branch: string): Promise<void>;
+  describeProject(projectId: number, description: string): Promise<void>;
+  describeGroup(groupId: number, description: string): Promise<void>;
   branch(projectId: number, name: string): Promise<{ sha: string } | null>;
   createBranch(projectId: number, name: string, ref: string): Promise<void>;
   protection(projectId: number, branch: string): Promise<BranchProtection | null>;
@@ -134,6 +136,12 @@ export function createGitLabClient(options: { baseUrl: string; token: string; ti
     },
     async setDefaultBranch(projectId, branch) {
       await request('PUT', `/projects/${projectId}`, { default_branch: branch });
+    },
+    async describeProject(projectId, description) {
+      await request('PUT', `/projects/${projectId}`, { description });
+    },
+    async describeGroup(groupId, description) {
+      await request('PUT', `/groups/${groupId}`, { description });
     },
     async branch(projectId, name) {
       const found = await get(Branch, `/projects/${projectId}/repository/branches/${enc(name)}`);
