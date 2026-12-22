@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
-import type { OracleReadiness } from '../types.ts';
+import type { OracleProfile, OracleReadiness } from '../types.ts';
 import type { Role } from '../types.ts';
-import { button, card } from './ui.ts';
+import { button, card, field } from './ui.ts';
 
 const labels = { NOT_CONFIGURED: 'Not configured', READY: 'Ready', BLOCKED: 'Blocked' };
 const styles = {
@@ -10,6 +10,50 @@ const styles = {
   READY: 'bg-success-muted text-on-success-muted',
   BLOCKED: 'bg-danger-muted text-on-danger-muted',
 };
+
+const fields = [
+  { key: 'profile_id', label: 'Name', hint: 'What you call this database, for example links-test' },
+  { key: 'oracle_version', label: 'Oracle version', hint: '' },
+  { key: 'service_name', label: 'Service name', hint: '' },
+  { key: 'schema_ref', label: 'Schema', hint: '' },
+  { key: 'credential_ref', label: 'Where the password is kept', hint: 'A pointer such as os-keychain:links-test or vault:links/test. Never the password itself' },
+] as const;
+
+function DatabaseForm({ workspaceId, current, onSaved, onClose }: { workspaceId: string; current: OracleReadiness['profile']; onSaved: (r: OracleReadiness) => void; onClose: () => void }) {
+  const [draft, setDraft] = useState<OracleProfile>({
+    schema_version: 1, profile_id: current?.profile_id ?? '', oracle_version: current?.oracle_version ?? '19c', service_name: current?.service_name ?? '',
+    environment: (current?.environment as OracleProfile['environment'] | undefined) ?? 'test', schema_ref: current?.schema_ref ?? '', credential_ref: '',
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <form aria-label="Oracle database" className="flex flex-col gap-md" onSubmit={(e) => {
+      e.preventDefault();
+      setBusy(true);
+      setError(null);
+      api.linkOracleProfile(workspaceId, draft).then(onSaved, (reason: Error) => { setError(reason.message); setBusy(false); });
+    }}>
+      {fields.map(({ key, label, hint }) => (
+        <label key={key} className="flex flex-col gap-xs font-label text-label text-foreground">{label}
+          <input className={field} required value={draft[key]} disabled={busy} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
+          {hint && <span className="font-body text-body-sm text-foreground-muted">{hint}</span>}
+        </label>
+      ))}
+      <label className="flex flex-col gap-xs font-label text-label text-foreground">Environment
+        <select className={field} value={draft.environment} disabled={busy} onChange={(e) => setDraft({ ...draft, environment: e.target.value as OracleProfile['environment'] })}>
+          <option value="dev">Development</option>
+          <option value="test">Test</option>
+          <option value="staging">Staging</option>
+        </select>
+      </label>
+      {error && <p role="alert" className="font-body text-body-sm text-on-danger-muted">The database was not saved: {error}</p>}
+      <div className="flex flex-wrap gap-sm">
+        <button type="submit" className={button.primary} disabled={busy}>Save database</button>
+        <button type="button" className={button.secondary} disabled={busy} onClick={onClose}>Cancel</button>
+      </div>
+    </form>
+  );
+}
 
 export function OracleReadinessPanel({ workspaceId, role }: { workspaceId: string; role: Role }) {
   const [readiness, setReadiness] = useState<OracleReadiness | null>(null);
@@ -31,7 +75,9 @@ export function OracleReadinessPanel({ workspaceId, role }: { workspaceId: strin
     setCheckError(null);
     api.runOracleCheck(workspaceId).then(setReadiness, (e: Error) => setCheckError(e.message)).finally(() => setChecking(false));
   }
-  const canCheck = (role === 'owner' || role === 'operator') && readiness?.profile != null;
+  const [editing, setEditing] = useState(false);
+  const mayChange = role === 'owner' || role === 'operator';
+  const canCheck = mayChange && !editing && readiness?.profile != null;
 
   return (
     <section aria-label="Oracle database readiness" className={`${card} flex flex-col gap-sm`}>
@@ -63,6 +109,10 @@ export function OracleReadinessPanel({ workspaceId, role }: { workspaceId: strin
               {checking ? 'Checking…' : 'Run the Oracle check'}
             </button>
           )}
+          {mayChange && !editing && !checking && (
+            <button type="button" className={`${button.secondary} self-start`} onClick={() => setEditing(true)}>{readiness.profile ? 'Change the database' : 'Add the database'}</button>
+          )}
+          {editing && <DatabaseForm workspaceId={workspaceId} current={readiness.profile} onSaved={(r) => { setReadiness(r); setCheckError(null); setEditing(false); }} onClose={() => setEditing(false)} />}
         </>
       )}
     </section>

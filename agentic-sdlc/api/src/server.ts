@@ -137,6 +137,10 @@ export function buildServer(options: ServerOptions) {
     return { simulated: true, projects: ['agentic-sdlc', 'frontend', 'backend'].map((p) => `${slug}-${p}`) };
   });
   app.get<{ Params: { id: string } }>('/api/v1/workspaces/:id/database/readiness', (req) => engine.readiness(req.params.id));
+  app.put<{ Params: { id: string } }>('/api/v1/workspaces/:id/database/profile', (req) => {
+    keyOf(req);
+    return engine.linkOracleProfile(actorOf(req), req.params.id, bodyOf(req));
+  });
   app.post<{ Params: { id: string } }>('/api/v1/workspaces/:id/database/check', (req) => {
     keyOf(req);
     return engine.runOracleCheck(actorOf(req), req.params.id);

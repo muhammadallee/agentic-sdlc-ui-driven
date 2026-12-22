@@ -170,6 +170,16 @@ export interface OracleReadiness {
   /** When the Oracle check last ran, or null. */
   checked_at: string | null;
 }
+/** Which Oracle database a workspace uses. It names where the password is kept and never holds it. */
+export interface OracleProfile {
+  schema_version: 1;
+  profile_id: string;
+  oracle_version: string;
+  service_name: string;
+  environment: 'dev' | 'test' | 'staging';
+  schema_ref: string;
+  credential_ref: string;
+}
 export interface EngineEvent {
   id: number;
   type: string;

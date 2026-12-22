@@ -12,7 +12,11 @@ const FileChange = z.object({ old_path: z.string().min(1), new_path: z.string().
 const Comparison = z.object({ commits: Commits, diffs: z.array(FileChange), compare_timeout: z.boolean().default(false) });
 const Pipelines = z.array(z.object({ id: z.int(), sha, ref: z.string(), source: z.string(), status: z.string() }));
 const Jobs = z.array(z.object({ id: z.int(), name: z.string(), status: z.string(), allow_failure: z.boolean() }));
-const TagProtection = z.object({ create_access_levels: z.array(z.object({ access_level: z.int().nullable() })) });
+const TagProtection = z.object({ create_access_levels: z.array(z.object({
+  access_level: z.int().nullish(),
+  // Set when the grant is for one user, group, key or custom role. GitLab may report a level next to it that means nothing.
+  user_id: z.int().nullish(), group_id: z.int().nullish(), deploy_key_id: z.int().nullish(), member_role_id: z.int().nullish(),
+})) });
 const Tag = z.object({ message: z.string().nullish(), commit: z.object({ id: sha }) });
 const Release = z.object({ description: z.string().nullish(), assets: z.object({ links: z.array(z.object({ name: z.string(), url: z.string() })) }) });
 const Releases = z.array(z.object({ tag_name: z.string() }));
@@ -126,7 +130,7 @@ export function createReleaseClient(options: { baseUrl: string; token: string; t
     },
     async tagProtection(projectId, pattern) {
       const found = await get(TagProtection, `/projects/${projectId}/protected_tags/${enc(pattern)}`);
-      return found ? { create: found.create_access_levels.map((l) => l.access_level ?? -1) } : null;
+      return found ? { create: found.create_access_levels.map((l) => (l.user_id ?? l.group_id ?? l.deploy_key_id ?? l.member_role_id) == null ? l.access_level ?? -1 : -1) } : null;
     },
     async protectTags(projectId, pattern, createLevel) {
       await request('POST', `/projects/${projectId}/protected_tags`, { json: { name: pattern, create_access_level: createLevel } });

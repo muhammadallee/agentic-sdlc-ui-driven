@@ -33,7 +33,8 @@ export interface FakeGitLab {
   /** Keyed by "<project id>/<tag name>". */
   tags: Map<string, FakeTag>;
   /** The access level allowed to create tags that match a pattern. Keyed by "<project id>/<pattern>". */
-  tagProtections: Map<string, number>;
+  /** A level, or the raw list of grants that GitLab would answer with. */
+  tagProtections: Map<string, number | object[]>;
   /** Keyed by "<project id>/<tag name>". */
   releases: Map<string, { name: string; description: string; links: { name: string; url: string }[] }>;
   /** Keyed by "<project id>/<package>/<version>/<file>". */
@@ -237,7 +238,7 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
       if (a === 'protected_tags') {
         if (method === 'GET' && b) {
           const level = fake.tagProtections.get(`${project.id}/${b}`);
-          return level === undefined ? [404, {}] : [200, { name: b, create_access_levels: [{ access_level: level }] }];
+          return level === undefined ? [404, {}] : [200, { name: b, create_access_levels: typeof level === 'number' ? [{ access_level: level }] : level }];
         }
         if (method === 'POST') {
           const key = `${project.id}/${String(body.name)}`;

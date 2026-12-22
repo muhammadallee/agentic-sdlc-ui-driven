@@ -72,9 +72,9 @@ By default, one agent run may spend $2 and one iteration $10. At the iteration l
 
 ## Step 4: Connect GitLab
 
-Create two access tokens in GitLab. The first is for everyday work. The second can publish releases. Keep them different, so that a leaked everyday token cannot publish anything.
+Create two access tokens in GitLab. The tool uses the first for everyday work and the second only for releases. It never uses one in place of the other, so no release happens until you store the second.
 
-Each token needs the `api`, `read_repository` and `write_repository` scopes, and its account must be a Maintainer or Owner of the group.
+Each token needs the `api`, `read_repository` and `write_repository` scopes, and its account must be a Maintainer or Owner of the group. In GitLab itself both tokens are equally powerful, so guard both. If one leaks, revoke it.
 
 ```sh
 node scripts/gitlab-token.mjs https://gitlab.example.com
@@ -88,15 +88,15 @@ In Mission Control:
 1. Open your workspace and press **Set up GitLab**.
 2. Enter the GitLab address, the parent group (it must already exist) and the product group.
 3. Press **Preview** and read what will be created.
-4. Press **Create**.
+4. Press **Confirm and create**.
 
-You get separate projects for the frontend, the backend and the orchestration records. Leave out the backend if you do not need one.
+You get three projects with fixed names. For a product group called `links` they are `links-web` (frontend), `links-api` (backend) and `agentic-sdlc` (the records of the work). A project that already exists under that name is connected and its settings are left alone. If you do not need a backend, leave `links-api` unused.
 
-**Add a pipeline to each project.** Add a `.gitlab-ci.yml` through a merge request. Agents are not allowed to write this file. After a merge, the tool waits for a successful pipeline on `main`, so a project without one cannot finish.
+**Add a pipeline to each project.** Add a `.gitlab-ci.yml` through a merge request. Agents are not allowed to write this file. After a merge, the tool waits for a successful pipeline, so a project without one cannot finish.
 
 ## Step 5: Tell the tool how to check your code
 
-Create this file. The workspace ID is printed by `node cli/src/dc.ts status <iteration> --json` as `workspace_id`:
+Create this file. Copy each `remote` from **Clone with HTTPS** on the GitLab project. The workspace ID is printed by `node cli/src/dc.ts status <iteration> --json` as `workspace_id`:
 
 `runtime/mission-control/config/workspaces/<workspace id>.json`
 
@@ -104,7 +104,7 @@ Create this file. The workspace ID is printed by `node cli/src/dc.ts status <ite
 {
   "repositories": {
     "frontend": {
-      "remote": "https://gitlab.example.com/acme/links/web.git",
+      "remote": "https://gitlab.example.com/acme/links/links-web.git",
       "base": "main",
       "quick_checks": [["npm", "ci", "--ignore-scripts"], ["npm", "run", "lint"], ["npm", "run", "typecheck"]],
       "checks": [["npm", "ci"], ["npm", "run", "lint"], ["npm", "run", "typecheck"], ["npm", "run", "build"]],
@@ -125,7 +125,7 @@ Create this file. The workspace ID is printed by `node cli/src/dc.ts status <ite
 {
   "repositories": {
     "backend": {
-      "remote": "https://gitlab.example.com/acme/links/api.git",
+      "remote": "https://gitlab.example.com/acme/links/links-api.git",
       "base": "main",
       "checks": [["./mvnw", "-B", "verify"]],
       "timeout_minutes": 40
@@ -135,7 +135,14 @@ Create this file. The workspace ID is printed by `node cli/src/dc.ts status <ite
 }
 ```
 
-You write the Oracle command yourself. It must exit with code 0 when the database is ready. Keep the password inside your own command or its secure store, because Mission Control never handles it. The workspace also needs an Oracle profile, which you enter when you create it. Then press **Run the Oracle check** on the workspace.
+You write the Oracle command yourself. It must exit with code 0 when the database is ready. Keep the password inside your own command or its secure store, because Mission Control never handles it.
+
+Then, on the home page, find the workspace's **Oracle Database** card:
+
+1. Press **Add the database** and describe it: name, version, service, schema, environment, and where the password is kept. That last field is a pointer such as `os-keychain:links-test`, never the password.
+2. Press **Save database**, then **Run the Oracle check**. The card must say **Ready** before backend work can be verified.
+
+The description is a label for people. Your command decides what is really tested, so make sure both mean the same database.
 
 ## Step 6: Generate the project
 
@@ -180,10 +187,13 @@ First say which pipeline jobs must pass. Create this file with your own job name
 {
   "jobs": {
     "frontend": ["test"],
+    "backend": ["test"],
     "orchestration": ["integration", "security"]
   }
 }
 ```
+
+List jobs for every project that can change. Always include `orchestration`, because each release adds its documents there. A project that did not change since the last release is not checked.
 
 1. Open **Releases** and press **Review the next release**.
 2. Check what is included. Any commit that did not come from an approved iteration must be accepted by name.
@@ -198,7 +208,7 @@ The tool checks every pipeline, creates the version tags and publishes the relea
 
 **Change an existing system.** Choose **Brownfield**. Agents first read the code without changing it. You approve their description of the current system (G0) before anything is planned.
 
-**Connect an existing GitLab project.** Choose it during GitLab setup. The tool never changes its settings; it lists what you may want to change yourself. For the first release, `master` must point to your approved starting version.
+**Connect an existing GitLab project.** The setup form finds it if it has the expected name inside the product group (see [Step 4](#step-4-connect-gitlab)). Rename or move the project first if it does not. The tool never changes its settings; it lists what you may want to change yourself. For the first release, `master` must point to your approved starting version.
 
 **Use the terminal instead.** Most actions are also available as commands:
 
@@ -245,8 +255,9 @@ You can also clone the folder shown on the screen, push your fix to the same bra
 
 1. On the old computer, pause the iteration. Wait for running agents to stop, and finish or cancel any open release.
 2. Open **Agents & recovery** and choose **Hand off to another computer**. A file downloads.
-3. On the new computer, install the tool, store the GitLab tokens and copy the workspace configuration file.
+3. On the new computer, do [Step 1](#step-1-install) and [Step 3](#step-3-prepare-for-real-work), store the GitLab tokens, and copy the workspace file and the release file. Start with `--live` on both computers.
 4. On the home page, use **Continue work from another computer** and choose the file.
+5. For a backend, press **Add the database** on the workspace and run the Oracle check again. The file does not carry it.
 
 Only the owner can import. **Import files only from people you trust**: a file carries approvals and is not signed.
 

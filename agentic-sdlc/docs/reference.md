@@ -122,7 +122,7 @@ The role is chosen with `--role` when the service starts. It is a guard against 
 | Look at everything | yes | yes | yes | yes |
 | Approve gates, raise a spending limit | yes | yes | no | no |
 | Authorize, resume or cancel a release | yes | yes | no | no |
-| Run the Oracle check, export a handoff | yes | no | yes | no |
+| Describe the Oracle database, run its check, export a handoff | yes | no | yes | no |
 | Change default settings, import a handoff | yes | no | no | no |
 
 ## Stages and approvals
@@ -231,7 +231,7 @@ Requests that change an iteration need an `idempotency-key` header and the `expe
 | `GET /policy`, `/capabilities`, `/settings` | Rules, features and versions |
 | `GET, PUT /preferences` | Default settings |
 | `GET, POST /workspaces` | List or create workspaces |
-| `GET /workspaces/:id/database/readiness`, `POST …/check` | Oracle status, or run the check |
+| `GET /workspaces/:id/database/readiness`, `PUT …/profile`, `POST …/check` | Oracle status, describe the database, or run the check |
 | `POST /workspaces/:id/gitlab/preview`, `…/apply` | Set up GitLab |
 | `POST /workspaces/:id/releases/preview`, `…/releases` | Review or authorize a release |
 | `GET, POST /iterations` | List or create iterations |

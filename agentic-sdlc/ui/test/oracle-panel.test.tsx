@@ -54,6 +54,35 @@ describe('the Oracle readiness panel', () => {
     await screen.findByText('Blocked');
     expect(screen.queryByRole('button', { name: /oracle check/i })).toBeNull();
   });
+  it('lets an operator describe the database, and sends no password', async () => {
+    vi.spyOn(api, 'readiness').mockResolvedValue({ ...blocked, status: 'NOT_CONFIGURED', profile: null, reasons: ['No Oracle profile is linked to this workspace.'] });
+    const link = vi.spyOn(api, 'linkOracleProfile').mockResolvedValue(blocked);
+    render(<OracleReadinessPanel workspaceId="w1" role="operator" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add the database' }));
+    for (const [label, value] of [['Name', 'free-test'], ['Service name', 'FREEPDB1'], ['Schema', 'APP_TEST'], ['Where the password is kept', 'os-keychain:oracle-test']] as const) {
+      fireEvent.change(screen.getByLabelText(new RegExp(`^${label}`)), { target: { value } });
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Save database' }));
+    await screen.findByText('Blocked');
+    expect(link).toHaveBeenCalledWith('w1', { schema_version: 1, profile_id: 'free-test', oracle_version: '19c', service_name: 'FREEPDB1', environment: 'test', schema_ref: 'APP_TEST', credential_ref: 'os-keychain:oracle-test' });
+    expect(screen.queryByRole('button', { name: 'Save database' })).toBeNull();
+  });
+  it('keeps what was typed when saving is refused', async () => {
+    vi.spyOn(api, 'readiness').mockResolvedValue(blocked);
+    vi.spyOn(api, 'linkOracleProfile').mockRejectedValue(new Error('credential_ref: credentials are referenced, never embedded'));
+    render(<OracleReadinessPanel workspaceId="w1" role="owner" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Change the database' }));
+    fireEvent.change(screen.getByLabelText(/^Schema/), { target: { value: 'NEW' } });
+    fireEvent.submit(screen.getByRole('form', { name: 'Oracle database' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/never embedded/);
+    expect((screen.getByLabelText(/^Schema/) as HTMLInputElement).value).toBe('NEW');
+  });
+  it('does not offer to change it to a viewer', async () => {
+    vi.spyOn(api, 'readiness').mockResolvedValue(blocked);
+    render(<OracleReadinessPanel workspaceId="w1" role="viewer" />);
+    await screen.findByText('Blocked');
+    expect(screen.queryByRole('button', { name: /database/ })).toBeNull();
+  });
   it('does not offer the check when no profile is linked', async () => {
     vi.spyOn(api, 'readiness').mockResolvedValue({ database_engine: 'oracle', status: 'NOT_CONFIGURED', profile: null, reasons: ['No Oracle profile is linked to this workspace.'], checked_at: null });
     render(<OracleReadinessPanel workspaceId="w1" role="owner" />);

@@ -34,13 +34,16 @@ const config = (): WorkspaceLiveConfig => ({ repositories: { frontend: { remote,
 
 /** Set by a test that needs an export or import to still be going. */
 let slow: Promise<void> | null = null;
+/** Called once an export or import has done its work and is about to wait for `slow`. */
+let reached = () => {};
+let unpacked = 0;
 function machine(name: string) {
   const dataDir = join(tmp, name);
   const real = portability({ dataDir, configFor: config, envFor: () => Promise.resolve({}) });
   const portable: typeof real = {
     ...real,
-    pack: async (...args) => { const bundle = await real.pack(...args); await slow; return bundle; },
-    unpack: async (bundle) => { await real.unpack(bundle); await slow; },
+    pack: async (...args) => { const bundle = await real.pack(...args); reached(); await slow; return bundle; },
+    unpack: async (bundle) => { unpacked += 1; await real.unpack(bundle); reached(); await slow; },
   };
   const engine = openEngine({ dataDir, liveRunner: runner, portable });
   engines.push(engine);
@@ -197,8 +200,10 @@ describe('handing an iteration over', () => {
     async function exporting(a: Machine, during: () => Promise<void> | void) {
       let finish = () => {};
       slow = new Promise<void>((resolve) => void (finish = resolve));
+      const packed = new Promise<void>((resolve) => void (reached = resolve));
       const going = a.engine.exportHandoff(owner, 'I-0001');
       try {
+        await Promise.race([packed, going]);
         await during();
       } finally {
         finish();
@@ -218,6 +223,12 @@ describe('handing an iteration over', () => {
       await exporting(a, async () => expect(await a.engine.step()).toBe(false));
       expect(await a.engine.step()).toBe(true);
     });
+    it('no new iteration is created in the workspace', async () => {
+      const { a } = await workOnA();
+      const create = () => a.engine.createIteration(owner, { workspace_id: ws, title: 'Other', flow: 'feature', requirements: 'x', mode: 'live' }, key());
+      await exporting(a, () => expect(create).toThrow(/being handed over/));
+      expect(create().iteration_id).toBe('I-0002');
+    });
     it('a second export of the workspace is refused', async () => {
       const { a } = await workOnA();
       await exporting(a, () => expect(a.engine.exportHandoff(owner, 'I-0001')).rejects.toThrow(/being handed over/));
@@ -236,8 +247,36 @@ describe('handing an iteration over', () => {
     const { a } = await workOnA();
     const bundle = await a.engine.exportHandoff(owner, 'I-0001');
     const b = machine('b');
-    const results = await Promise.allSettled([b.engine.importHandoff(owner, bundle), b.engine.importHandoff(owner, bundle)]);
-    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    let finish = () => {};
+    slow = new Promise<void>((resolve) => void (finish = resolve));
+    unpacked = 0;
+    const first = b.engine.importHandoff(owner, bundle);
+    try {
+      await expect(b.engine.importHandoff(owner, bundle)).rejects.toThrow(/being handed over/);
+    } finally {
+      finish();
+      slow = null;
+    }
+    await first;
+    expect(unpacked).toBe(1);
+  });
+  it('nothing is imported while an iteration of the workspace has a phase running', async () => {
+    const { a } = await workOnA();
+    const other = a.engine.createIteration(owner, { workspace_id: ws, title: 'Other', flow: 'feature', requirements: 'x', mode: 'live' }, key());
+    a.engine.execute(owner, other.iteration_id, { type: 'start' }, { ...key(), expected_revision: other.revision });
+    const bundle = await a.engine.exportHandoff(owner, 'I-0001');
+    let release = () => {};
+    hold = new Promise<void>((resolve) => void (release = resolve));
+    const working = a.engine.step();
+    unpacked = 0;
+    try {
+      await expect(a.engine.importHandoff(owner, bundle)).rejects.toThrow(/I-0002 is working/);
+      expect(unpacked).toBe(0);
+    } finally {
+      release();
+      hold = null;
+      await working;
+    }
   });
   it('not while a release of the workspace is unfinished, since it needs the lease', async () => {
     const { a } = await workOnA();

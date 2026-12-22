@@ -123,13 +123,8 @@ function credentialsFor(tokenFor: LiveServiceOptions['tokenFor']) {
  * and unlike an iteration they must not go on when no repository is configured to keep the lease in.
  */
 export function releaseClaim(options: Pick<LiveServiceOptions, 'dataDir' | 'tokenFor'>): (workspaceId: string) => Promise<void> {
-  const configFor = (workspaceId: string) => readConfig(options.dataDir, workspaceId);
-  const portable = portability({ dataDir: options.dataDir, configFor, envFor: credentialsFor(options.tokenFor) });
-  return async (workspaceId) => {
-    const { repositories } = configFor(workspaceId);
-    if (!repositories.backend && !repositories.frontend) throw new PhaseBlockedError(`A release needs to know that no other computer is working on this workspace, and no repository is configured to check that. Add one to config/workspaces/${workspaceId}.json.`);
-    await portable.claim(workspaceId);
-  };
+  const portable = portability({ dataDir: options.dataDir, configFor: (id) => readConfig(options.dataDir, id), envFor: credentialsFor(options.tokenFor) });
+  return (workspaceId) => portable.claim(workspaceId, true);
 }
 
 export function createLiveService(options: LiveServiceOptions): LiveService {

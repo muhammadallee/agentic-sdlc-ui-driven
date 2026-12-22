@@ -193,6 +193,15 @@ describe('reads', () => {
       expect((await get(`/api/v1/workspaces/${ws.id}/database/readiness`)).json()).toMatchObject({ status: 'READY', checked_at: expect.any(String) });
       expect(res.body).not.toContain('secret-entry');
     });
+    it('a profile can be linked to an existing workspace, but not by a viewer', async () => {
+      await reopen(true);
+      const ws = (await post('/api/v1/workspaces', { name: 'x' })).json<{ id: string }>();
+      const put = (session: { cookie: string; csrf: string }) => app.inject({ method: 'PUT', url: `/api/v1/workspaces/${ws.id}/database/profile`, headers: { host, origin, cookie: session.cookie, 'x-csrf-token': session.csrf, 'idempotency-key': randomUUID() }, payload: profile });
+      expect((await put(await signIn('viewer'))).statusCode).toBe(403);
+      const res = await put({ cookie, csrf });
+      expect(res.json()).toMatchObject({ status: 'BLOCKED', profile: { profile_id: profile.profile_id } });
+      expect(res.body).not.toContain('credential');
+    });
     it('reports a failing run as BLOCKED with the reason', async () => {
       await reopen(false);
       const ws = await workspace();

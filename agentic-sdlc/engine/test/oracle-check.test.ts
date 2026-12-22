@@ -70,6 +70,52 @@ describe('running the configured check command', () => {
   });
 });
 
+describe('linking a profile to a workspace that has none, or another one', () => {
+  let dataDir: string;
+  let engine: Engine;
+  let outcome: Promise<{ passed: boolean; detail: string }>;
+  const key = () => ({ idempotency_key: randomUUID() });
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'agentic-oracle-link-'));
+    outcome = Promise.resolve({ passed: true, detail: 'ok' });
+    engine = openEngine({ dataDir, oracleCheck: () => outcome });
+  });
+  afterEach(() => {
+    engine.close();
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  it('makes the check possible, and records who linked what', async () => {
+    const ws = engine.createWorkspace(owner, { name: 'Links' }, key()).id;
+    expect(engine.linkOracleProfile(owner, ws, profile)).toMatchObject({ status: 'BLOCKED', profile: { service_name: 'FREEPDB1' } });
+    expect((await engine.runOracleCheck(owner, ws)).status).toBe('READY');
+    const event = engine.events(0).find((e) => e.type === 'oracle.profile_linked');
+    expect(event).toMatchObject({ workspace_id: ws, actor: { id: 'ali' }, data: { profile_id: 'free-test' } });
+    expect(JSON.stringify(event)).not.toContain('os-keychain');
+  });
+  it('an earlier pass does not vouch for a changed profile, even under the same name', async () => {
+    const ws = engine.createWorkspace(owner, { name: 'Links', oracle_profile: profile }, key()).id;
+    await engine.runOracleCheck(owner, ws);
+    expect(engine.linkOracleProfile(owner, ws, { ...profile, service_name: 'OTHER' })).toMatchObject({ status: 'BLOCKED', checked_at: null });
+  });
+  it('a check that was running while the profile changed counts for nothing', async () => {
+    const ws = engine.createWorkspace(owner, { name: 'Links', oracle_profile: profile }, key()).id;
+    let finish: (result: { passed: boolean; detail: string }) => void = () => {};
+    outcome = new Promise((resolve) => void (finish = resolve));
+    const checking = engine.runOracleCheck(owner, ws);
+    engine.linkOracleProfile(owner, ws, { ...profile, service_name: 'OTHER' });
+    finish({ passed: true, detail: 'ok' });
+    await expect(checking).rejects.toThrow(/changed while the check was running/);
+    expect(engine.readiness(ws).status).toBe('BLOCKED');
+  });
+  it('refuses a production database, a password in place of a reference, an unknown workspace and a role that may not', () => {
+    const ws = engine.createWorkspace(owner, { name: 'Links' }, key()).id;
+    expect(() => engine.linkOracleProfile(owner, ws, { ...profile, environment: 'production' })).toThrow(/environment/);
+    expect(() => engine.linkOracleProfile(owner, ws, { ...profile, credential_ref: 'hunter2' })).toThrow(/never embedded/);
+    expect(() => engine.linkOracleProfile(owner, randomUUID(), profile)).toThrow(/does not exist/);
+    expect(() => engine.linkOracleProfile({ id: 'x', role: 'approver' }, ws, profile)).toThrow(/may not/);
+  });
+});
+
 describe('the engine', () => {
   let dataDir: string;
   let engine: Engine;

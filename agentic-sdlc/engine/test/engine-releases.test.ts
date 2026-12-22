@@ -7,6 +7,7 @@ import { openEngine, type Engine } from '../src/engine/engine.ts';
 import { PhaseBlockedError } from '../src/engine/phase-runner.ts';
 import { PHASES } from '../src/engine/types.ts';
 import { openJournal } from '../src/journal/db.ts';
+import type { HandoffBundle, Portability } from '../src/portable/handoff.ts';
 import { startFakeGitLab, type FakeGitLab } from './fixtures/fake-gitlab.ts';
 
 const sha = (c: string) => c.repeat(40);
@@ -36,10 +37,11 @@ function seed(bound = true) {
   }
   db.close();
 }
-function open(claimWriter: ((workspaceId: string) => Promise<void>) | null = () => Promise.resolve()): Engine {
+function open(claimWriter: ((workspaceId: string) => Promise<void>) | null = () => Promise.resolve(), portable?: Portability): Engine {
   engine = openEngine({
     dataDir,
     ...(claimWriter ? { claimWriter } : {}),
+    ...(portable ? { portable } : {}),
     gitlab: {
       tokenFor: () => Promise.resolve('provisioning-token'),
       releaseTokenFor: () => Promise.resolve(releaseToken),
@@ -108,6 +110,56 @@ describe('engine.releases', () => {
     const e = open(() => Promise.reject(new PhaseBlockedError('This workspace is being worked on from desktop.')));
     const preview = await e.releases.preview(ws);
     await expect(e.releases.authorize({ id: 'sam', role: 'approver' }, ws, { version: preview.version, confirm: preview.hash })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('desktop') });
+  });
+  describe('while work is handed over', () => {
+    const owner = { id: 'ali', role: 'owner' } as const;
+    /** An import that has begun and does not finish before the test says so. */
+    function importing() {
+      let finish = () => {};
+      const waiting = new Promise<void>((resolve) => void (finish = resolve));
+      let unpacked = 0;
+      const portable = {
+        claim: () => Promise.resolve(), pack: () => Promise.reject(new Error('not used')),
+        read: (value: unknown) => value as HandoffBundle,
+        unpack: () => { unpacked += 1; return waiting; },
+      } satisfies Portability;
+      const start = (e: Engine) => e.importHandoff(owner, { workspace: { id: ws, name: 'Links' }, iteration: { id: 'I-0002', workspace_id: ws, policy_hash: e.policy.hash, revision: 1 }, jobs: [], agent_runs: [] });
+      return { portable, start, finish, count: () => unpacked };
+    }
+    it('an import waits its turn while a release is being authorized', async () => {
+      seed();
+      const handover = importing();
+      let claimed = () => {};
+      const claiming = new Promise<void>((resolve) => void (claimed = resolve));
+      let release = () => {};
+      const e = open(() => { claimed(); return new Promise<void>((resolve) => void (release = resolve)); }, handover.portable);
+      const preview = await e.releases.preview(ws);
+      const authorizing = e.releases.authorize(owner, ws, { version: preview.version, confirm: preview.hash });
+      await claiming;
+      await expect(handover.start(e)).rejects.toThrow(/release or a manual fix/);
+      expect(handover.count()).toBe(0);
+      release();
+      expect((await authorizing).state).toBe('AUTHORIZED');
+    });
+    it('a release is not authorized, moved or commanded', async () => {
+      seed();
+      const handover = importing();
+      const e = open(undefined, handover.portable);
+      const preview = await e.releases.preview(ws);
+      const input = { version: preview.version, confirm: preview.hash };
+      const doc = await e.releases.authorize(owner, ws, input);
+      const going = handover.start(e);
+      try {
+        expect(await e.releases.tick()).toBe(false);
+        expect(() => e.releases.command(owner, doc.id, { type: 'cancel', expected_revision: doc.revision })).toThrow(/being handed over/);
+        await expect(e.releases.authorize(owner, ws, input)).rejects.toThrow(/being handed over/);
+        expect(e.releases.get(doc.id)).toEqual(doc);
+      } finally {
+        handover.finish();
+        await going;
+      }
+      expect(await e.releases.tick()).toBe(true);
+    });
   });
   it('release changes are journal events, delivered to listeners', async () => {
     seed();

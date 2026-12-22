@@ -66,6 +66,30 @@ describe('protected tags (plan 7.3 step 6)', () => {
     expect(gl.mutations).toEqual([]);
     expect(gl.tagProtections.get(`${ops}/v*`)).toBe(30);
   });
+  it.each([
+    ['a single user', [{ access_level: 40, user_id: 7 }]],
+    ['a group', [{ access_level: 40 }, { access_level: 40, group_id: 3 }]],
+    ['a deploy key', [{ access_level: 40, deploy_key_id: 5 }]],
+    ['nobody that GitLab names', []],
+  ])('a pattern opened to %s stops the release, whatever level GitLab reports', async (_, grants) => {
+    gl.tagProtections.set(`${api}/v*`, grants);
+    expect(await tagRelease(client, intent)).toMatchObject({ status: 'failed', reason: expect.stringContaining('backend') });
+    expect(gl.mutations).toEqual([]);
+  });
+  it('a retry also looks at the repositories that already have their tag', async () => {
+    gl.failOn('POST', new RegExp(`/projects/${api}/repository/tags`));
+    await tagRelease(client, intent);
+    gl.tagProtections.set(`${web}/v*`, 30);
+    gl.mutations.length = 0;
+    expect(await tagRelease(client, intent)).toMatchObject({ status: 'partial', reason: expect.stringContaining('frontend'), done: ['frontend'] });
+    expect(gl.mutations).toEqual([]);
+  });
+  it('nothing is protected once the release may no longer write', async () => {
+    let allowed = 2;
+    const result = await tagRelease(client, intent, () => Promise.resolve(allowed-- > 0 ? null : 'another computer has the workspace'));
+    expect(result).toMatchObject({ status: 'partial', done: ['frontend'], reason: 'another computer has the workspace' });
+    expect(gl.mutations.filter((m) => !m.includes(`/projects/${web}/`))).toEqual([]);
+  });
   it.each([0, 60])('a stricter protection (level %i) is left as it is', async (level) => {
     gl.tagProtections.set(`${web}/v*`, level);
     await tagRelease(client, intent);

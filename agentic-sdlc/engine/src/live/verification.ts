@@ -41,17 +41,16 @@ const ROLES: readonly RepositoryRole[] = ['backend', 'frontend'];
 const Verdict = z.object({ remaining: z.array(z.object({ missing: z.string().trim().min(1), quote: z.string() })) });
 type Missing = z.output<typeof Verdict>['remaining'][number];
 
-/** Text without markdown emphasis, line breaks or letter case, so that a faithful quote is recognised. */
-const plain = (text: string) => text.replace(/[*_`]/g, '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
-/** The tasks a person approved, without what earlier convergence runs appended: those would justify themselves. */
-const approvedTasks = (tasks: string) => tasks.split(/^#+ .*\bconvergence\b.*$/im)[0] ?? '';
-/** Whether the quote is in an approved document. A word or two would match anything. */
-function isQuoted(quote: string, approved: string): boolean {
+/** Text without markdown emphasis, line breaks or letter case, so that a faithful quote is recognised. `user_id` keeps its underscore. */
+const plain = (text: string) => text.replace(/[*`]/g, '').replace(/(?<![\p{L}\p{N}_])_+(?=[^\s_])|(?<=[^\s_])_+(?![\p{L}\p{N}_])/gu, '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
+/** Whether the quote is in the document, as whole words. A word or two would match anything. */
+function isQuoted(quote: string, document: string): boolean {
   const wanted = plain(quote);
-  return wanted.split(' ').length >= 3 && approved.includes(wanted);
+  if (wanted.split(' ').length < 3) return false;
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${wanted.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'u').test(plain(document));
 }
 /** What converge last found missing, and the code it found it in. */
-const Unconverged = z.object({ code: z.string(), findings: z.string() });
+const Unconverged = z.object({ code: z.string(), findings: z.string(), suggestions: z.array(z.string()).default([]) });
 
 const BUILD_FILES = /(^|\/)(pom\.xml|build\.gradle(\.kts)?|package\.json)$/;
 const OTHER_DATABASES = /<artifactId>\s*(h2|postgresql|mysql-connector-j|mysql-connector-java|mariadb-java-client|sqlite-jdbc|hsqldb|derby)\s*<\/artifactId>|com\.h2database|org\.xerial:sqlite-jdbc|org\.postgresql:|mysql:mysql-connector|com\.mysql:|org\.hsqldb|org\.mariadb\.jdbc/i;
@@ -252,7 +251,10 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
       invoke: async ({ dir, featureDir }) => {
         const at = (file: string) => join(dir, featureDir, file);
         // Read before the agent can append anything.
-        const approved = plain([readFileSync(at('spec.md'), 'utf8'), readFileSync(at('plan.md'), 'utf8'), approvedTasks(readFileSync(at('tasks.md'), 'utf8'))].join('\n\n'));
+        const [spec, plan, tasks] = [readFileSync(at('spec.md'), 'utf8'), readFileSync(at('plan.md'), 'utf8'), readFileSync(at('tasks.md'), 'utf8')];
+        // Earlier convergence runs appended tasks, and those would justify themselves. The planning document is what a person approved.
+        const approved = ctx.inputs.planning;
+        const required = (quote: string) => isQuoted(quote, spec) || isQuoted(quote, plan) || (isQuoted(quote, tasks) && (approved === undefined || isQuoted(quote, approved)));
         const verdict = await agentFor(options.agent, ctx, 'converge')({
           cwd: dir, access: 'edit', schema: Verdict, signal: ctx.signal,
           prompt: [
@@ -269,7 +271,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
             'For each item give `missing`, what is missing and where, and `quote`, the exact words of spec.md, plan.md or tasks.md that require it: a whole sentence, copied and not paraphrased. A section that an earlier convergence run added to tasks.md is not a requirement. If no approved words require something, it is an improvement and not missing work.',
           ].join('\n\n'),
         });
-        missing = verdict.remaining.filter((item) => isQuoted(item.quote, approved));
+        missing = verdict.remaining.filter((item) => required(item.quote));
         const unsupported = verdict.remaining.filter((item) => !missing.includes(item));
         if (unsupported.length === 0) return;
         // A real gap can be quoted badly, so the agent gets one chance to find the words before an item is set aside.
@@ -281,9 +283,12 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
             'For each item, look for the sentence in those files that requires it. Return in `remaining` only the items that have one, with `missing` unchanged and `quote` copied exactly. Leave out the others. Add nothing new. A section about convergence in tasks.md is not a requirement. Change no file.',
           ].join('\n\n'),
         });
-        const supported = second.remaining.filter((item) => isQuoted(item.quote, approved));
-        missing.push(...supported);
-        for (const item of unsupported) if (!supported.some((s) => plain(s.missing) === plain(item.missing))) suggestions.push(item.missing);
+        // Matched to the first answer, so that this call can support an item but never add one.
+        for (const item of unsupported) {
+          const supported = second.remaining.find((s) => plain(s.missing) === plain(item.missing) && required(s.quote));
+          if (supported) missing.push({ missing: item.missing, quote: supported.quote });
+          else suggestions.push(item.missing);
+        }
       },
     });
     const appended = coordinator.read(id).slice(before.length).trim();
@@ -354,9 +359,10 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
           const last = existsSync(memo) ? Unconverged.parse(JSON.parse(readFileSync(memo, 'utf8'))) : null;
           if (last?.code === code) {
             findings.push(`The code has not changed since the convergence check found work missing:\n${last.findings}`);
+            suggestions = last.suggestions;
           } else {
             ({ missing: remaining, suggestions } = await converge(ctx, all, scratch));
-            if (remaining) writeFileSync(memo, JSON.stringify({ code, findings: remaining }));
+            if (remaining) writeFileSync(memo, JSON.stringify({ code, findings: remaining, suggestions }));
             else rmSync(memo, { force: true });
           }
         }

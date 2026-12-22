@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { simulatedRecommendation, validateSelection } from '../architecture/catalogue.ts';
-import { MutationEnvelope } from '../contracts/index.ts';
+import { MutationEnvelope, OracleProfileRef } from '../contracts/index.ts';
 import { workspaceGitLab, type GitLabOptions, type WorkspaceGitLab } from '../gitlab/service.ts';
 import { loadGuidelines, STAGES, stagesFor } from '../guidelines/guidelines.ts';
 import { openJournal, type Db } from '../journal/db.ts';
@@ -113,6 +113,8 @@ export interface Engine {
   gateViews(iterationId: string): GateViews;
   /** Records that a person has read a document of the open gate. */
   recordGateView(actor: Actor, iterationId: string, path: string): void;
+  /** Links the Oracle database of a workspace, or replaces it. Earlier check results stop counting. Owner or operator. */
+  linkOracleProfile(actor: Actor, workspaceId: string, input: unknown): OracleReadiness;
   /** Runs the workspace's Oracle check and records the result. Owner or operator. */
   runOracleCheck(actor: Actor, workspaceId: string): Promise<OracleReadiness>;
   manualFixStatus(iterationId: string): Promise<ManualFixRepository[]>;
@@ -214,8 +216,28 @@ export function openEngine(options: EngineOptions): Engine {
   /** Workspaces with an export or import in progress. Nothing may start or change in them until it is done. */
   const handingOver = new Set<string>();
   const beingHandedOver = () => new EngineError('conflict', 'Work in this workspace is being handed over to or from another computer right now. Try again in a moment.');
-  async function whileHandingOver<T>(workspaceId: string, work: () => Promise<T>): Promise<T> {
+  function assertNotHandedOver(workspaceId: string): void {
     if (handingOver.has(workspaceId)) throw beingHandedOver();
+  }
+  /** Workspace -> how many release steps and manual fixes are under way in it. A handoff waits for them. */
+  const occupied = new Map<string, number>();
+  async function whileOccupied<T>(workspaceId: string, work: () => Promise<T>): Promise<T> {
+    assertNotHandedOver(workspaceId);
+    occupied.set(workspaceId, (occupied.get(workspaceId) ?? 0) + 1);
+    try {
+      return await work();
+    } finally {
+      const left = (occupied.get(workspaceId) ?? 1) - 1;
+      if (left > 0) occupied.set(workspaceId, left);
+      else occupied.delete(workspaceId);
+    }
+  }
+  async function whileHandingOver<T>(workspaceId: string, work: () => Promise<T>): Promise<T> {
+    assertNotHandedOver(workspaceId);
+    // The other iterations of the workspace rely on its writer lease, which a handoff gives up or takes.
+    const busy = [...running.keys()].find((id) => load(id).workspace_id === workspaceId);
+    if (busy) throw new EngineError('conflict', `${busy} is working in the same workspace right now. Pause it and wait for it to stop, then try again.`);
+    if (occupied.has(workspaceId)) throw new EngineError('conflict', 'A release or a manual fix is changing this workspace right now. Wait for it to finish, then try again.');
     handingOver.add(workspaceId);
     try {
       return await work();
@@ -324,7 +346,7 @@ export function openEngine(options: EngineOptions): Engine {
     if (!service) throw new EngineError('invalid', 'fixing by hand in GitLab is not available on this service');
     const doc = load(iterationId);
     if (doc.state !== 'MANUAL_FIX_REQUIRED') throw new EngineError('conflict', `${doc.id} is ${doc.state}, not waiting for a manual fix`);
-    if (handingOver.has(doc.workspace_id)) throw beingHandedOver();
+    assertNotHandedOver(doc.workspace_id);
     return { doc, service };
   }
 
@@ -980,7 +1002,6 @@ export function openEngine(options: EngineOptions): Engine {
     profileFor: releaseProfileReader(options.dataDir),
     connect: releaseConnector((id) => gitlab.repositories(id), options.gitlab),
     claim: async (workspaceId) => {
-      if (handingOver.has(workspaceId)) throw beingHandedOver();
       if (!options.claimWriter) throw new EngineError('policy', 'This service cannot hold the writer lease of a workspace, so it cannot release.');
       try {
         await options.claimWriter(workspaceId);
@@ -989,6 +1010,7 @@ export function openEngine(options: EngineOptions): Engine {
         throw e;
       }
     },
+    guard: { assertOpen: assertNotHandedOver, during: whileOccupied },
     emit: (type, workspaceId, actor, revision, data) => emit({ id: null, workspace_id: workspaceId, revision }, type, actor, data, false),
     committed: () => {
       const committed = pending;
@@ -1013,9 +1035,6 @@ export function openEngine(options: EngineOptions): Engine {
         throw new EngineError('conflict', `${before.id} was already handed off`);
       }
       if ((before.state !== 'PAUSED' && before.state !== 'BLOCKED') || running.has(iterationId)) throw new EngineError('conflict', `${before.id} is not at a safe point to hand off. Pause it first, and wait for any running agent to finish.`);
-      // Handing off gives up the workspace's writer lease, which its other iterations are relying on.
-      const busy = [...running.keys()].find((id) => load(id).workspace_id === before.workspace_id);
-      if (busy) throw new EngineError('conflict', `${busy} is working in the same workspace right now. Pause it and wait for it to stop, then hand off.`);
       const releasing = releases.list().find((r) => r.workspace_id === before.workspace_id && r.state !== 'PUBLISHED' && r.state !== 'CANCELED');
       if (releasing) throw new EngineError('conflict', `Release ${releasing.id} of this workspace is not finished, and it needs this computer to stay the writer. Finish or cancel it first.`);
       const portable = options.portable;
@@ -1122,15 +1141,19 @@ export function openEngine(options: EngineOptions): Engine {
     },
     async publishManualFix(actor, iterationId) {
       const { doc, service } = manualFixGuard(actor, iterationId, 'publish');
-      const result = await service.publish(doc.workspace_id, doc.id);
-      atomically(() => emit(doc, 'manual_fix.published', actor, { repositories: result.map((r) => ({ role: r.role, branch: r.branch, head: r.local_head })) }));
-      return result;
+      return whileOccupied(doc.workspace_id, async () => {
+        const result = await service.publish(doc.workspace_id, doc.id);
+        atomically(() => emit(doc, 'manual_fix.published', actor, { repositories: result.map((r) => ({ role: r.role, branch: r.branch, head: r.local_head })) }));
+        return result;
+      });
     },
     async importManualFix(actor, iterationId) {
       const { doc, service } = manualFixGuard(actor, iterationId, 'import');
-      const result = await service.importRemote(doc.workspace_id, doc.id);
-      atomically(() => emit(doc, 'manual_fix.imported', actor, { repositories: result.map((r) => ({ role: r.role, from: r.from, to: r.to, commits: r.commits.map((c) => ({ sha: c.sha, author: c.author, title: c.title })) })) }));
-      return result;
+      return whileOccupied(doc.workspace_id, async () => {
+        const result = await service.importRemote(doc.workspace_id, doc.id);
+        atomically(() => emit(doc, 'manual_fix.imported', actor, { repositories: result.map((r) => ({ role: r.role, from: r.from, to: r.to, commits: r.commits.map((c) => ({ sha: c.sha, author: c.author, title: c.title })) })) }));
+        return result;
+      });
     },
 
     changes(iterationId) {
@@ -1185,6 +1208,7 @@ export function openEngine(options: EngineOptions): Engine {
       if (parsed.data.mode === 'live' && !options.liveRunner) throw new EngineError('invalid', NO_LIVE_RUNNER);
       return once(meta.idempotency_key, ['createIteration', actor, parsed.data], () => {
         if (!sql.getWorkspace.get(parsed.data.workspace_id)) throw new EngineError('not_found', `workspace ${parsed.data.workspace_id} does not exist`);
+        assertNotHandedOver(parsed.data.workspace_id);
         const at = now();
         const { defect, limits, ...input } = parsed.data;
         const base = preferences();
@@ -1229,7 +1253,7 @@ export function openEngine(options: EngineOptions): Engine {
         const doc = load(iterationId);
         if (doc.revision !== expected_revision) throw new EngineError('conflict', `this iteration has changed since you loaded it (expected revision ${expected_revision}, now ${doc.revision})`);
         if (doc.handed_off_at) throw new EngineError('conflict', `${doc.id} was handed off to another computer. Import a handoff from there to work on it here again.`);
-        if (handingOver.has(doc.workspace_id)) throw beingHandedOver();
+        assertNotHandedOver(doc.workspace_id);
         apply(actor, doc, parsed.data);
         save(doc);
         return { job_id: randomUUID(), iteration_id: doc.id, revision: doc.revision };
@@ -1247,6 +1271,19 @@ export function openEngine(options: EngineOptions): Engine {
       const workspace = JSON.parse(row.doc) as Workspace;
       return oracleReadiness(workspace.oracle_profile, workspace.oracle_check ?? null);
     },
+    linkOracleProfile(actor, workspaceId, input) {
+      if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not link an Oracle database`);
+      const parsed = OracleProfileRef.safeParse(input);
+      if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      return atomically(() => {
+        const row = sql.getWorkspace.get(workspaceId);
+        if (!row) throw new EngineError('not_found', `workspace ${workspaceId} does not exist`);
+        // The old result goes too: it says nothing about the new details, even if the name stayed the same.
+        sql.updateWorkspace.run(JSON.stringify({ ...(JSON.parse(row.doc) as Workspace), oracle_profile: parsed.data, oracle_check: null }), workspaceId);
+        emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'oracle.profile_linked', actor, { profile_id: parsed.data.profile_id, environment: parsed.data.environment });
+        return oracleReadiness(parsed.data, null);
+      });
+    },
     async runOracleCheck(actor, workspaceId) {
       if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not run the Oracle check`);
       const row = sql.getWorkspace.get(workspaceId);
@@ -1259,6 +1296,7 @@ export function openEngine(options: EngineOptions): Engine {
       atomically(() => {
         // Read again: the workspace may have changed while the check ran.
         const current = JSON.parse((sql.getWorkspace.get(workspaceId) ?? row).doc) as Workspace;
+        if (JSON.stringify(current.oracle_profile) !== JSON.stringify(profile)) throw new EngineError('conflict', 'The Oracle database of this workspace was changed while the check was running. Run the check again.');
         sql.updateWorkspace.run(JSON.stringify({ ...current, oracle_check: check }), workspaceId);
         emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'oracle.checked', actor, { passed: check.passed, profile_id: check.profile_id });
       });

@@ -33,9 +33,11 @@ const agent: Agent = <T>(request: AgentRequest<T>): Promise<T> => {
   return Promise.resolve((request.schema ? request.schema.parse({ remaining: answer }) : undefined) as T);
 };
 let passes = 1;
+/** The planning document as a person approved it at G4, or null. */
+let approvedPlan: string | null = null;
 const ctx = (): PhaseContext => ({
   doc: { id: 'I-0001', workspace_id: 'ws-1', title: 'Bookmarks', flow: 'feature', mode: 'live', passes: { used: passes, max: 3, current_counted: true } } as IterationDoc,
-  phase: 'verification', generation: 1, inputs: {}, findings: null, signal: new AbortController().signal,
+  phase: 'verification', generation: 1, inputs: approvedPlan === null ? {} : { planning: `${approvedPlan}\n\n## Work packages\n\n${renderPlanBlock([{ id: 'WP-001', title: 'UI', instructions: 'Build it', repository: 'frontend', allowed_paths: ['src/**'], depends_on: [] }])}` }, findings: null, signal: new AbortController().signal,
 });
 const run = (context = ctx()) => verificationRunner({
   dataDir, guidelinesDir, agent,
@@ -88,6 +90,7 @@ beforeEach(async () => {
   }
   requests = [];
   passes = 1;
+  approvedPlan = null;
   converge = () => undefined;
   remaining = [];
   corrected = null;
@@ -427,9 +430,50 @@ describe('convergence', () => {
     });
     it('cannot be justified with a task an earlier convergence run added', async () => {
       const coordinator = openCoordinator(join(dataDir, 'projects/ws-1'));
-      await coordinator.replace('TASKS-I-0001', coordinator.get('TASKS-I-0001').content_hash, `${TASKS}\n## Phase 2: Convergence\n\n- [ ] T002 The page must work in every browser.\n`);
+      await coordinator.replace('TASKS-I-0001', coordinator.get('TASKS-I-0001').content_hash, `${TASKS}\n## Additional work\n\n- [ ] T002 The page must work in every browser.\n`);
+      approvedPlan = `# Plan\n\n${TASKS}`;
       remaining = [extra];
       expect((await run()).verification?.passed).toBe(true);
+    });
+    it('an approved task counts, also below a heading about convergence', async () => {
+      const coordinator = openCoordinator(join(dataDir, 'projects/ws-1'));
+      const tasks = `${TASKS}\n## Phase 2: Convergence of the two lists\n\n- [ ] T002 The page must work in every browser.\n`;
+      await coordinator.replace('TASKS-I-0001', coordinator.get('TASKS-I-0001').content_hash, tasks);
+      approvedPlan = `# Plan\n\n${tasks}`;
+      remaining = [extra];
+      expect((await run()).verification?.passed).toBe(false);
+    });
+    it('the second answer cannot bring up something new', async () => {
+      remaining = [extra];
+      corrected = [{ missing: 'Rewrite the list in another framework.', quote: 'A person can delete a bookmark.' }];
+      const output = await run();
+      expect(output.verification?.passed).toBe(true);
+      expect(output.content).toContain('Add Firefox and WebKit projects.');
+      expect(output.content).not.toContain('another framework');
+    });
+    it.each([
+      ['runs from the end of one document into the next', 'delete a bookmark. # Plan'],
+      ['starts or ends inside a word', 'erson can delete a bookm'],
+    ])('a quote that %s is not one', async (_, quote) => {
+      remaining = [{ ...extra, quote }];
+      expect((await run()).verification?.passed).toBe(true);
+    });
+    it('a quote that differs only in an underscore names something else', async () => {
+      const coordinator = openCoordinator(join(dataDir, 'projects/ws-1'));
+      await coordinator.replace('PLAN-I-0001', coordinator.get('PLAN-I-0001').content_hash, '# Plan\n\nStore the user_id with _every_ link.\n');
+      remaining = [{ ...extra, quote: 'Store the userid with every link.' }];
+      expect((await run()).verification?.passed).toBe(true);
+      requests = [];
+      remaining = [{ ...extra, quote: 'Store the user_id with every link.' }];
+      expect((await run()).verification?.passed).toBe(false);
+    });
+    it('is shown again when the same code is verified again', async () => {
+      remaining = [extra, { missing: 'Deleting does nothing.', quote: 'A person can delete a bookmark.' }];
+      await run();
+      requests = [];
+      const output = await run();
+      expect(requests).toEqual([]);
+      expect(output.content).toMatch(/## Suggestions outside the approved scope[\s\S]*Firefox/);
     });
     it('a quote of a word or two proves nothing', async () => {
       remaining = [{ ...extra, quote: 'Spec' }];

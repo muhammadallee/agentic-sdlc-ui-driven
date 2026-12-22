@@ -39,8 +39,11 @@ export interface HandoffBundle extends Omit<z.infer<typeof Bundle>, 'iteration'>
 export type JournalRows = Pick<HandoffBundle, 'jobs' | 'agent_runs'>;
 
 export interface Portability {
-  /** Makes this computer the writer of a workspace, or throws if another one is. */
-  claim(workspaceId: string): Promise<void>;
+  /**
+   * Makes this computer the writer of a workspace, or throws if another one is. Without a configured repository there
+   * is no lease to take, which is an error only if it is `required`.
+   */
+  claim(workspaceId: string, required?: boolean): Promise<void>;
   /** Publishes the code and documents of an iteration and gives up this machine's writer lease. */
   pack(doc: IterationDoc, workspace: Workspace, rows: JournalRows): Promise<HandoffBundle>;
   /** Verifies a handoff file without changing anything. */
@@ -79,8 +82,10 @@ export function portability(options: {
   };
 
   return {
-    async claim(workspaceId) {
-      await (await leaseFor(workspaceId))?.acquire();
+    async claim(workspaceId, required = false) {
+      const lease = await leaseFor(workspaceId);
+      if (!lease && required) throw new PhaseBlockedError(`This needs to know that no other computer is working on the workspace, and no repository is configured to check that. Add one to config/workspaces/${workspaceId}.json.`);
+      await lease?.acquire();
     },
 
     async pack(doc, workspace, rows) {

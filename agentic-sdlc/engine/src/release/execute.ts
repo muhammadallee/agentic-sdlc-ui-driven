@@ -52,11 +52,11 @@ async function protection(client: ReleaseClient, component: Component): Promise<
   const current = await client.tagProtection(component.project_id, TAG_PATTERN);
   if (!current) return 'none';
   // Level 0 is "no one". Anything that is not a plain level, such as a single user, counts as too wide.
-  if (current.create.every((level) => level === 0 || level >= MAINTAINER)) return 'strict';
-  return { tooWide: `${component.role}: the ${TAG_PATTERN} tags in GitLab can be created by people below Maintainer. Restrict them to Maintainers under Settings > Repository > Protected tags, then continue the release.` };
+  if (current.create.length > 0 && current.create.every((level) => level === 0 || level >= MAINTAINER)) return 'strict';
+  return { tooWide: `${component.role}: the ${TAG_PATTERN} tags in GitLab are open to more than Maintainers, or to a single user, group or key. Restrict them to Maintainers under Settings > Repository > Protected tags, then continue the release.` };
 }
 
-export async function tagRelease(client: ReleaseClient, intent: ReleaseIntent, beforeCreate?: () => Promise<string | null>): Promise<TagResult> {
+export async function tagRelease(client: ReleaseClient, intent: ReleaseIntent, beforeWrite?: () => Promise<string | null>): Promise<TagResult> {
   const missing: Component[] = [];
   const done: Role[] = [];
   try {
@@ -67,7 +67,8 @@ export async function tagRelease(client: ReleaseClient, intent: ReleaseIntent, b
       else if (state === 'missing') missing.push(component);
       else return { status: 'conflict', reason: state.conflict };
     }
-    for (const component of missing) {
+    // Also those that have their tag already: the rule covers every later release of them.
+    for (const component of missing.length > 0 ? intent.components : []) {
       const found = await protection(client, component);
       if (typeof found === 'object') return done.length === 0
         ? { status: 'failed', reason: found.tooWide }
@@ -82,13 +83,18 @@ export async function tagRelease(client: ReleaseClient, intent: ReleaseIntent, b
     try {
       const found = await protection(client, component);
       if (typeof found === 'object') throw new Error(found.tooWide);
-      if (found === 'none') await client.protectTags(component.project_id, TAG_PATTERN, MAINTAINER);
-      // Tag protection and earlier repositories may have taken time. Check again before each write.
-      const blocked = await beforeCreate?.();
-      if (blocked) return done.length === 0
-        ? { status: 'failed', reason: blocked }
-        : { status: 'partial', reason: blocked, done, missing: missing.slice(index).map((c) => c.role) };
-      await client.createTag(component.project_id, tagName(intent), component.sha, tagMessage(intent));
+      const writes = [
+        ...(found === 'none' ? [() => client.protectTags(component.project_id, TAG_PATTERN, MAINTAINER)] : []),
+        () => client.createTag(component.project_id, tagName(intent), component.sha, tagMessage(intent)),
+      ];
+      for (const write of writes) {
+        // Earlier writes and repositories may have taken time. Check again before each one.
+        const blocked = await beforeWrite?.();
+        if (blocked) return done.length === 0
+          ? { status: 'failed', reason: blocked }
+          : { status: 'partial', reason: blocked, done, missing: missing.slice(index).map((c) => c.role) };
+        await write();
+      }
     } catch (error) {
       failure = messageOf(error);
     }

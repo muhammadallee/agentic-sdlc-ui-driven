@@ -1,4 +1,4 @@
-import type { Actor, ArtifactVersion, GateDecision, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Settings, Workspace } from './types.ts';
+import type { Actor, ArtifactVersion, GateDecision, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleProfile, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Settings, Workspace } from './types.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -70,6 +70,7 @@ export const api = {
   manualFix: (id: string, action: 'capture' | 'authorize', revision: number) =>
     request<Accepted>('POST', `${iterationPath(id)}/manual-fix/${action}`, { expected_revision: revision }),
   readiness: (workspaceId: string) => request<OracleReadiness>('GET', `/workspaces/${encodeURIComponent(workspaceId)}/database/readiness`),
+  linkOracleProfile: (workspaceId: string, profile: OracleProfile) => request<OracleReadiness>('PUT', `/workspaces/${encodeURIComponent(workspaceId)}/database/profile`, profile),
   runOracleCheck: (workspaceId: string) => request<OracleReadiness>('POST', `/workspaces/${encodeURIComponent(workspaceId)}/database/check`, {}),
   preview: (name: string) => request<{ simulated: boolean; projects: string[] }>('POST', '/workspaces/preview', { name }),
   createWorkspace: (name: string, key?: string) => request<Workspace>('POST', '/workspaces', { name }, key),

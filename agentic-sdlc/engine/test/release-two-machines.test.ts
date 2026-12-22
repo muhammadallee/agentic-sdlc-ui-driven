@@ -2,7 +2,7 @@
  * The M6 release scenario (AC-50): feature release 1.0.0.0 from one computer, then defect release
  * 1.0.0.1 from another. The two have separate journals and share nothing but GitLab.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -10,6 +10,9 @@ import type { Actor, IterationDoc } from '../src/engine/types.ts';
 import { createGitLabClient } from '../src/gitlab/client.ts';
 import { createReleaseClient } from '../src/gitlab/release-client.ts';
 import { openJournal, type Db } from '../src/journal/db.ts';
+import { git } from '../src/live/repositories.ts';
+import { releaseClaim } from '../src/live/service.ts';
+import { writerLease } from '../src/portable/lease.ts';
 import { releaseService, type ReleaseDoc, type ReleaseService } from '../src/release/service.ts';
 import { startFakeGitLab, type FakeGitLab } from './fixtures/fake-gitlab.ts';
 
@@ -30,15 +33,23 @@ let ops: number;
 let machines: Machine[];
 let pipelineId: number;
 
+/** Set by a test that uses the real writer lease: the repository both computers keep it in. */
+let leaseRemote: string | null = null;
+
 function machine(withBackend = true): Machine {
   const dir = mkdtempSync(join(tmpdir(), 'agentic-machine-'));
+  if (leaseRemote) {
+    mkdirSync(join(dir, 'config', 'workspaces'), { recursive: true });
+    writeFileSync(join(dir, 'config', 'workspaces', `${ws}.json`), JSON.stringify({ repositories: { frontend: { remote: leaseRemote, base: 'main', checks: [] } } }));
+  }
   const db = openJournal(dir);
   const iterations: IterationDoc[] = [];
   const releases = releaseService({
     db,
     iterations: () => iterations,
     profileFor: () => ({ jobs: { frontend: ['test'], backend: ['test'], orchestration: ['integration', 'security'] } }),
-    claim: () => Promise.resolve(),
+    claim: leaseRemote ? releaseClaim({ dataDir: dir, tokenFor: () => Promise.resolve(null) }) : () => Promise.resolve(),
+    guard: { assertOpen: () => undefined, during: (_, work) => work() },
     connect: () => Promise.resolve({
       projects: { frontend: web, ...(withBackend ? { backend: api } : {}), orchestration: ops },
       release: createReleaseClient({ baseUrl: gl.url, token: gl.token }),
@@ -113,6 +124,45 @@ async function firstRelease(): Promise<Machine> {
   return a;
 }
 
+describe('two computers and the real writer lease', () => {
+  let folder: string;
+  beforeEach(async () => {
+    folder = mkdtempSync(join(tmpdir(), 'agentic-lease-'));
+    const source = join(folder, 'source');
+    await git(['init', '--quiet', '-b', 'main', source]);
+    const at = { gitDir: join(source, '.git'), workTree: source };
+    await git(['commit', '--quiet', '--allow-empty', '-m', 'start'], at);
+    leaseRemote = join(folder, 'remote.git');
+    await git(['clone', '--quiet', '--bare', source, leaseRemote]);
+  });
+  afterEach(() => {
+    leaseRemote = null;
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  it('the second one cannot release until the first gives the workspace up', async () => {
+    const [a, b] = [machine(), machine()];
+    merge(web, 'I-0001', sha('a'), sha('b'), 'web-v1');
+    for (const m of [a, b]) completed(m, 'I-0001', 'Saved links', 'feature');
+    const authorize = async (m: Machine) => {
+      const preview = await m.releases.preview(ws);
+      return m.releases.authorize(approver, ws, { version: preview.version, confirm: preview.hash, accept_commits: [] });
+    };
+    await authorize(a);
+    await expect(authorize(b)).rejects.toThrow(/being worked on from/);
+    expect(b.releases.list()).toEqual([]);
+    await writerLease({ dataDir: a.dir, workspaceId: ws, remote: leaseRemote ?? '', host: readFileSync(join(a.dir, 'host-id'), 'utf8').trim() }).release();
+    expect((await authorize(b)).state).toBe('AUTHORIZED');
+  });
+  it('a computer with no repository configured cannot release', async () => {
+    const a = machine();
+    writeFileSync(join(a.dir, 'config', 'workspaces', `${ws}.json`), JSON.stringify({ repositories: {} }));
+    merge(web, 'I-0001', sha('a'), sha('b'), 'web-v1');
+    completed(a, 'I-0001', 'Saved links', 'feature');
+    const preview = await a.releases.preview(ws);
+    await expect(a.releases.authorize(approver, ws, { version: preview.version, confirm: preview.hash, accept_commits: [] })).rejects.toThrow(/no repository is configured/);
+  });
+});
+
 describe('a release from a second computer', () => {
   it('publishes 1.0.0.0 with all three repositories changed, from the first computer', async () => {
     await firstRelease();
@@ -174,6 +224,7 @@ describe('a release from a second computer', () => {
     b.releases = releaseService({
       db: b.db, iterations: () => b.iterations, profileFor: () => ({ jobs: {} }), emit: () => undefined,
       claim: () => Promise.resolve(),
+      guard: { assertOpen: () => undefined, during: (_, work) => work() },
       connect: () => Promise.resolve({
         projects: { frontend: web + 1000, backend: api, orchestration: ops },
         release: createReleaseClient({ baseUrl: gl.url, token: gl.token }), gitlab: createGitLabClient({ baseUrl: gl.url, token: gl.token }),

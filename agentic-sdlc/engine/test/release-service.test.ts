@@ -40,6 +40,7 @@ function open(): ReleaseService {
     reviewedHeads: (iteration) => reviewed[iteration.id] ?? {},
     profileFor: () => profile,
     claim: (workspaceId) => claim(workspaceId),
+    guard: { assertOpen: () => undefined, during: (_, work) => work() },
     connect: () => Promise.resolve({
       projects: { frontend: web, backend: api, orchestration: ops },
       release: createReleaseClient({ baseUrl: gl.url, token: gl.token }),

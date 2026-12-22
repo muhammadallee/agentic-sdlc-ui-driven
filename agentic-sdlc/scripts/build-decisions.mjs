@@ -14,7 +14,11 @@ const problems = [];
 const records = new Map();
 for (const part of read('auto-adrs.md').split(/^## AUTO-ADR-/m).slice(1)) {
   const [heading, ...rest] = part.split('\n');
-  const number = heading.slice(0, 3);
+  const number = /^(\d{3}): \S/.exec(heading)?.[1];
+  if (!number) {
+    problems.push(`auto-adrs.md has a heading that is not "AUTO-ADR-<three digits>: <title>": ${heading}`);
+    continue;
+  }
   if (records.has(number)) problems.push(`${number} appears twice in auto-adrs.md`);
   records.set(number, { body: rest.join('\n').trim(), date: /Date: (\d{4}-\d\d-\d\d)/.exec(part)?.[1] ?? '', byOwner: /^- Status:.*\bowner\b/m.test(part) });
 }
@@ -28,7 +32,7 @@ for (const block of read('summaries.txt').split(/\n\s*\n/)) {
   const item = { number, importance, impact, topic, title, decision: line('='), meaning: line('>'), action: line('!'), replaced: line('~') };
   if (!records.has(number)) problems.push(`summary ${number} has no decision in auto-adrs.md`);
   if (items.some((i) => i.number === number)) problems.push(`summary ${number} appears twice`);
-  if (!(importance in IMPORTANCE) || !(impact in IMPACT) || !topic || !title || !item.decision || !item.meaning) problems.push(`summary ${number} is incomplete`);
+  if (!Object.hasOwn(IMPORTANCE, importance) || !Object.hasOwn(IMPACT, impact) || !topic || !title || !item.decision || !item.meaning) problems.push(`summary ${number} is incomplete`);
   if (item.replaced && !records.has(item.replaced)) problems.push(`summary ${number} points to ${item.replaced}, which does not exist`);
   items.push(item);
 }

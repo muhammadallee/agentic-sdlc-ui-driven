@@ -90,6 +90,11 @@ describe('dc', () => {
     expect(res.code).not.toBe(0);
     expect(res.err).toMatch(/no gate/i);
   });
+  it('--help prints the commands and succeeds, also when nothing is running', async () => {
+    const res = await dc('--help', '--data-dir', join(dataDir, 'nothing-here'));
+    expect(res.code).toBe(0);
+    expect(res.out).toContain('new-iteration --workspace');
+  });
   it('exit 0 for an accepted command', async () => {
     const id = await newIteration();
     expect((await dc('start', id)).code).toBe(0);

@@ -118,6 +118,12 @@ export interface ReleaseServiceOptions {
   connect: (workspaceId: string) => Promise<ReleaseConnection>;
   /** Makes this computer the writer of the workspace, or throws an EngineError if it cannot be. */
   claim: (workspaceId: string) => Promise<void>;
+  /** Keeps releases and handoffs of one workspace apart. Both throw an EngineError while it is being handed over. */
+  guard: {
+    assertOpen: (workspaceId: string) => void;
+    /** Runs `work`, and lets no handoff of the workspace begin until it is done. */
+    during: <T>(workspaceId: string, work: () => Promise<T>) => Promise<T>;
+  };
   /** Called inside the transaction that changes the release. */
   emit: (type: string, workspaceId: string, actor: Actor, revision: number, data: Record<string, unknown>) => void;
   /** Called after that transaction has committed. */
@@ -533,35 +539,37 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
       const parsed = AuthorizeInput.safeParse(raw);
       if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
       const { version, confirm, accept_commits } = parsed.data;
-      const assertNoneActive = () => {
-        const active = list().find((r) => r.workspace_id === workspaceId && !FINISHED.has(r.state));
-        if (active) throw new EngineError('conflict', `${active.id} is still ${active.state}. Finish or cancel it before authorizing another release.`);
-      };
-      assertNoneActive();
-
-      const { seen, versions } = await look(workspaceId, accept_commits);
-      if (seen.hash !== confirm) throw new EngineError('conflict', 'The repositories have changed since you looked at this release. Review it again.');
-      const problem = versionProblem(version, versions);
-      if (problem) throw new EngineError('invalid', problem);
-      if (seen.problems.length > 0) throw new EngineError('policy', seen.problems.join(' '));
-      // Last, so that a refused authorization does not take the workspace from another computer.
-      await options.claim(workspaceId);
-
-      const doc = db.transaction(() => {
-        assertNoneActive();
-        const created: ReleaseDoc = {
-          id: `R-${String(list().length + 1).padStart(4, '0')}`,
-          workspace_id: workspaceId, version, state: 'DRAFT', revision: 0, status: '',
-          iterations: seen.iterations, authorized: seen.components, components: seen.components,
-          accepted_commits: accept_commits, required_jobs: seen.required_jobs, evidence: {}, assets: [], intent: null,
-          authorized_by: { id: actor.id, role: actor.role, at: new Date().toISOString() },
+      return options.guard.during(workspaceId, async () => {
+        const assertNoneActive = () => {
+          const active = list().find((r) => r.workspace_id === workspaceId && !FINISHED.has(r.state));
+          if (active) throw new EngineError('conflict', `${active.id} is still ${active.state}. Finish or cancel it before authorizing another release.`);
         };
-        move(created, 'authorize', actor, ['version_valid_and_unused', 'scope_approved'], 'Authorized.');
-        sql.put.run(created.id, JSON.stringify(created));
-        return created;
-      }).immediate();
-      options.committed?.();
-      return doc;
+        assertNoneActive();
+
+        const { seen, versions } = await look(workspaceId, accept_commits);
+        if (seen.hash !== confirm) throw new EngineError('conflict', 'The repositories have changed since you looked at this release. Review it again.');
+        const problem = versionProblem(version, versions);
+        if (problem) throw new EngineError('invalid', problem);
+        if (seen.problems.length > 0) throw new EngineError('policy', seen.problems.join(' '));
+        // Last, so that a refused authorization does not take the workspace from another computer.
+        await options.claim(workspaceId);
+
+        const doc = db.transaction(() => {
+          assertNoneActive();
+          const created: ReleaseDoc = {
+            id: `R-${String(list().length + 1).padStart(4, '0')}`,
+            workspace_id: workspaceId, version, state: 'DRAFT', revision: 0, status: '',
+            iterations: seen.iterations, authorized: seen.components, components: seen.components,
+            accepted_commits: accept_commits, required_jobs: seen.required_jobs, evidence: {}, assets: [], intent: null,
+            authorized_by: { id: actor.id, role: actor.role, at: new Date().toISOString() },
+          };
+          move(created, 'authorize', actor, ['version_valid_and_unused', 'scope_approved'], 'Authorized.');
+          sql.put.run(created.id, JSON.stringify(created));
+          return created;
+        }).immediate();
+        options.committed?.();
+        return doc;
+      });
     },
 
     command(actor, releaseId, raw) {
@@ -569,6 +577,7 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
       if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
       const doc = db.transaction(() => {
         const current = get(releaseId);
+        options.guard.assertOpen(current.workspace_id);
         if (current.revision !== parsed.data.expected_revision) throw new EngineError('conflict', `this release has changed since you loaded it (expected revision ${parsed.data.expected_revision}, now ${current.revision})`);
         switch (parsed.data.type) {
           case 'cancel':
@@ -600,7 +609,12 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
         for (const doc of list()) {
           if (!ADVANCING.has(doc.state)) continue;
           try {
-            if (await advance(doc)) changed = true;
+            options.guard.assertOpen(doc.workspace_id);
+          } catch {
+            continue; // Not even a note: nothing in the workspace changes while it is handed over.
+          }
+          try {
+            if (await options.guard.during(doc.workspace_id, () => advance(doc))) changed = true;
           } catch (e) {
             // GitLab being unreachable is not a verdict about the release. Say so and try again later.
             if (!(e instanceof GitLabError) && !(e instanceof EngineError)) throw e;

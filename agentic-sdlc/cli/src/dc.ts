@@ -31,7 +31,7 @@ const USAGE = `usage: dc <command> [options]
   gate <iteration> <G1..G5> fix --comment <text> --target <phase>
   gate <iteration> <G1..G5> skip --rationale <text> --risk <text> --control <text>
 
-options: --json  --revision <n>  --data-dir <path>`;
+options: --help  --json  --revision <n>  --data-dir <path>`;
 
 const EXIT = { ok: 0, failure: 1, invalid: 2, awaiting: 10, blocked: 20 } as const;
 
@@ -49,7 +49,7 @@ function parse() {
     return parseArgs({
       allowPositionals: true,
       options: {
-        json: { type: 'boolean', default: false },
+        json: { type: 'boolean', default: false }, help: { type: 'boolean', default: false },
         revision: { type: 'string' },
         'data-dir': { type: 'string', default: fileURLToPath(new URL('../../runtime/mission-control', import.meta.url)) },
         workspace: { type: 'string' }, title: { type: 'string' }, flow: { type: 'string', default: 'feature' },
@@ -89,6 +89,10 @@ function describe(it: Iteration): string {
 async function main(): Promise<number> {
   const { values, positionals } = parse();
   const [command, ...args] = positionals;
+  if (values.help) {
+    console.log(USAGE);
+    return EXIT.ok;
+  }
 
   let server: { port: number; token: string };
   function connect(): void {
