@@ -38,6 +38,7 @@ function machine(withBackend = true): Machine {
     db,
     iterations: () => iterations,
     profileFor: () => ({ jobs: { frontend: ['test'], backend: ['test'], orchestration: ['integration', 'security'] } }),
+    claim: () => Promise.resolve(),
     connect: () => Promise.resolve({
       projects: { frontend: web, ...(withBackend ? { backend: api } : {}), orchestration: ops },
       release: createReleaseClient({ baseUrl: gl.url, token: gl.token }),
@@ -172,6 +173,7 @@ describe('a release from a second computer', () => {
     const b = machine();
     b.releases = releaseService({
       db: b.db, iterations: () => b.iterations, profileFor: () => ({ jobs: {} }), emit: () => undefined,
+      claim: () => Promise.resolve(),
       connect: () => Promise.resolve({
         projects: { frontend: web + 1000, backend: api, orchestration: ops },
         release: createReleaseClient({ baseUrl: gl.url, token: gl.token }), gitlab: createGitLabClient({ baseUrl: gl.url, token: gl.token }),

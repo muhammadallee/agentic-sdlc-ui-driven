@@ -916,3 +916,47 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Letting the planner's dependency choices fail at implementation (found only after approval and a paid agent run); installing at plan time inside the planner's own call (the planner has no shell).
 - Impact: Plan-time install means planning may run npm once or twice per scaffold. The real run never produced an agent dependency request, so that path is verified only by tests and by the earlier manual npm run. The repair loop's real effect was not isolated either. The run did show the engine starting a project from the template with a real lockfile, a pipeline passing on the new project's CI, and the merge request path of the earlier runs.
 - Revisit when: Another real run from an empty repository; or the owner decides what convergence may add.
+
+## AUTO-ADR-080: Convergence has to quote the approved words that require the missing work
+
+- Status: Accepted (auto-default). The owner asked for the open findings to be fixed; this closes fault 6 of AUTO-ADR-079.
+- Date: 2026-12-22 · Milestone: after M6
+- Question: The convergence check kept adding work nobody asked for, so passes did not end. What may it add?
+- Context: It returned free text, and whatever it returned failed verification. It also read its own earlier additions in tasks.md as if a person had approved them.
+- Decision: Each missing item names the exact words of the specification, the plan or the approved part of the tasks that require it. The engine looks the quote up. An item whose quote is not there gets one more agent call to find the right words. What is still unsupported is listed in the verification report under "Suggestions outside the approved scope", does not fail verification and is not sent to the next pass. Text an earlier convergence run appended does not count as approved. If the agent appends work but returns no items, the appended text still fails verification, as before.
+- Alternatives considered: Letting the agent label items as required or optional (it is the same judgement that went wrong). Limiting how often convergence may fail (would pass code with a real gap). Dropping unsupported items silently (a badly quoted real gap would vanish).
+- Impact: Extras no longer cost passes. A real gap that is quoted wrongly twice no longer fails verification by itself, so the person at G5 has to read the suggestions. The check shows that the quoted words exist, not that they really require the item. At most one extra agent call per verification.
+- Revisit when: A real run shows a true gap among the suggestions, or unrequested work that carries a valid quote.
+
+## AUTO-ADR-081: A release holds the workspace's writer lease
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-22 · Milestone: after M6
+- Question: Two computers with separate journals could run a release of the same workspace at the same time. What stops them?
+- Context: The state table required `release_lease_held` before tagging, and the release service reported it as true without checking anything. The lease of AUTO-ADR-049 covered only implementation and merge.
+- Decision: The same lease is taken when a release is authorized, at the start of every step that talks to GitLab, and again before each tag. A release that cannot get it waits and says who holds it. It works without live mode too. A workspace with no repository in its live configuration cannot release, because there is nowhere to keep the lease.
+- Alternatives considered: A second lease for releases only (implementation on one computer could then change main under a release on another). A lock in GitLab's package registry (no atomic create).
+- Impact: Closes the release half of risk R8. The computer that releases keeps the lease afterwards, so a second computer needs a handoff, or a person who deletes the lease branch once the first is certainly not running.
+- Revisit when: Releasing regularly from a computer other than the one that builds is wanted.
+
+## AUTO-ADR-082: An existing tag protection is never removed or replaced
+
+- Status: Accepted (auto-default), replaces the part of AUTO-ADR-061 about existing protections
+- Date: 2026-12-22 · Milestone: after M6
+- Question: What happens when `v*` is already protected in another way?
+- Context: The engine deleted the protection and created its own. GitLab cannot change one in place, so the tags were open in between, and stayed open if the second call failed. A stricter rule, such as "no one", was loosened to Maintainers.
+- Decision: No protection: create one for Maintainers. One that is at least that strict: leave it. One that is wider: stop before any change in any repository and ask a person to narrow it. A grant to a single user or group counts as wider.
+- Alternatives considered: Keep replacing and restore on failure (the restore can fail too). Add a second, narrower rule next to it (GitLab applies the most permissive one).
+- Impact: A release into a project with a wide rule needs one manual change. A rule that allows no one makes GitLab refuse the tag, and the release says so. Only the `v*` rule is looked at, not other patterns that also match.
+- Revisit when: GitLab offers a way to change a protection in one call on the versions we target.
+
+## AUTO-ADR-083: Nothing else moves in a workspace while work is handed over
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-22 · Milestone: after M6
+- Question: An export takes seconds and gives up the lease before the iteration is marked as handed over. What if someone presses Resume in between?
+- Context: The iteration could then run here while its file was already usable on another computer. Two imports of one file could also overlap.
+- Decision: While an export or import runs, commands, new phases, manual-fix actions, release steps and other handoffs in that workspace are refused or wait. An export is also refused while a release of the workspace is unfinished, because the release needs the lease.
+- Alternatives considered: Marking the iteration as handed over first (a failed export would leave it stuck). A database lock for the whole export (it would stop every other workspace during network calls).
+- Impact: A person may be asked to try again in a moment. The guard is in memory: if the service dies during an export, the iteration stays here and the export can be repeated.
+- Revisit when: Exports take long enough to be in people's way.

@@ -57,6 +57,8 @@ export interface EngineOptions {
   oracleCheck?: (workspaceId: string) => Promise<{ passed: boolean; detail: string }>;
   /** Moves iterations between computers. Without it, handoffs are not offered. */
   portable?: Portability;
+  /** Makes this computer the writer of a workspace before a release touches it. Without it, nothing can be released. */
+  claimWriter?: (workspaceId: string) => Promise<void>;
   /** How much the agents of one iteration may spend before a person is asked. */
   iterationBudgetUsd?: number;
   /** How the agent was configured when the service started: the defaults of the settings that govern it. */
@@ -209,6 +211,18 @@ export function openEngine(options: EngineOptions): Engine {
   let closed = false;
   /** Iteration id -> the controller of the phase attempt in progress. */
   const running = new Map<string, AbortController>();
+  /** Workspaces with an export or import in progress. Nothing may start or change in them until it is done. */
+  const handingOver = new Set<string>();
+  const beingHandedOver = () => new EngineError('conflict', 'Work in this workspace is being handed over to or from another computer right now. Try again in a moment.');
+  async function whileHandingOver<T>(workspaceId: string, work: () => Promise<T>): Promise<T> {
+    if (handingOver.has(workspaceId)) throw beingHandedOver();
+    handingOver.add(workspaceId);
+    try {
+      return await work();
+    } finally {
+      handingOver.delete(workspaceId);
+    }
+  }
 
   const sql = {
     getIteration: db.prepare<[string], { doc: string }>('SELECT doc FROM iterations WHERE id = ?'),
@@ -310,6 +324,7 @@ export function openEngine(options: EngineOptions): Engine {
     if (!service) throw new EngineError('invalid', 'fixing by hand in GitLab is not available on this service');
     const doc = load(iterationId);
     if (doc.state !== 'MANUAL_FIX_REQUIRED') throw new EngineError('conflict', `${doc.id} is ${doc.state}, not waiting for a manual fix`);
+    if (handingOver.has(doc.workspace_id)) throw beingHandedOver();
     return { doc, service };
   }
 
@@ -964,6 +979,16 @@ export function openEngine(options: EngineOptions): Engine {
     },
     profileFor: releaseProfileReader(options.dataDir),
     connect: releaseConnector((id) => gitlab.repositories(id), options.gitlab),
+    claim: async (workspaceId) => {
+      if (handingOver.has(workspaceId)) throw beingHandedOver();
+      if (!options.claimWriter) throw new EngineError('policy', 'This service cannot hold the writer lease of a workspace, so it cannot release.');
+      try {
+        await options.claimWriter(workspaceId);
+      } catch (e) {
+        if (e instanceof PhaseBlockedError) throw new EngineError('conflict', e.message);
+        throw e;
+      }
+    },
     emit: (type, workspaceId, actor, revision, data) => emit({ id: null, workspace_id: workspaceId, revision }, type, actor, data, false),
     committed: () => {
       const committed = pending;
@@ -991,18 +1016,23 @@ export function openEngine(options: EngineOptions): Engine {
       // Handing off gives up the workspace's writer lease, which its other iterations are relying on.
       const busy = [...running.keys()].find((id) => load(id).workspace_id === before.workspace_id);
       if (busy) throw new EngineError('conflict', `${busy} is working in the same workspace right now. Pause it and wait for it to stop, then hand off.`);
-      const workspace = JSON.parse(sql.getWorkspace.get(before.workspace_id)?.doc ?? 'null') as Workspace;
-      const bundle = await options.portable.pack(before, workspace, { jobs: sql.jobRows.all(iterationId), agent_runs: sql.runs.all(iterationId) as JournalRows['agent_runs'] });
-      mkdirSync(dirname(saved), { recursive: true });
-      await writeFileAtomic(saved, JSON.stringify(bundle));
-      atomically(() => {
-        const doc = load(iterationId);
-        doc.handed_off_at = now();
-        doc.revision += 1;
-        emit(doc, 'iteration.handed_off', actor);
-        save(doc);
+      const releasing = releases.list().find((r) => r.workspace_id === before.workspace_id && r.state !== 'PUBLISHED' && r.state !== 'CANCELED');
+      if (releasing) throw new EngineError('conflict', `Release ${releasing.id} of this workspace is not finished, and it needs this computer to stay the writer. Finish or cancel it first.`);
+      const portable = options.portable;
+      return whileHandingOver(before.workspace_id, async () => {
+        const workspace = JSON.parse(sql.getWorkspace.get(before.workspace_id)?.doc ?? 'null') as Workspace;
+        const bundle = await portable.pack(before, workspace, { jobs: sql.jobRows.all(iterationId), agent_runs: sql.runs.all(iterationId) as JournalRows['agent_runs'] });
+        mkdirSync(dirname(saved), { recursive: true });
+        await writeFileAtomic(saved, JSON.stringify(bundle));
+        atomically(() => {
+          const doc = load(iterationId);
+          doc.handed_off_at = now();
+          doc.revision += 1;
+          emit(doc, 'iteration.handed_off', actor);
+          save(doc);
+        });
+        return bundle;
       });
-      return bundle;
     },
 
     async importHandoff(actor, value) {
@@ -1019,17 +1049,20 @@ export function openEngine(options: EngineOptions): Engine {
         if (existing.workspace_id !== incoming.workspace_id || !existing.handed_off_at) throw new EngineError('conflict', `This computer already has an iteration ${incoming.id} (${existing.title}), and it is not one that was handed off from here.`);
       };
       assertFree();
-      await options.portable.unpack(bundle);
-      atomically(() => {
-        assertFree();
-        if (!sql.getWorkspace.get(bundle.workspace.id)) sql.putWorkspace.run(bundle.workspace.id, JSON.stringify({ ...bundle.workspace, oracle_profile: null, created_at: now() } satisfies Workspace));
-        for (const j of bundle.jobs) sql.importJob.run(j.id, incoming.id, j.phase, j.generation, j.status, j.error, j.started_at, j.ended_at);
-        for (const r of bundle.agent_runs) sql.importRun.run(r.id, incoming.id, r.phase, r.label, r.status, r.cost_usd, r.error, r.started_at, r.ended_at);
-        const doc: IterationDoc = { ...incoming, handed_off_at: null };
-        emit(doc, 'iteration.imported', actor);
-        save(doc);
+      const portable = options.portable;
+      return whileHandingOver(bundle.workspace.id, async () => {
+        await portable.unpack(bundle);
+        atomically(() => {
+          assertFree();
+          if (!sql.getWorkspace.get(bundle.workspace.id)) sql.putWorkspace.run(bundle.workspace.id, JSON.stringify({ ...bundle.workspace, oracle_profile: null, created_at: now() } satisfies Workspace));
+          for (const j of bundle.jobs) sql.importJob.run(j.id, incoming.id, j.phase, j.generation, j.status, j.error, j.started_at, j.ended_at);
+          for (const r of bundle.agent_runs) sql.importRun.run(r.id, incoming.id, r.phase, r.label, r.status, r.cost_usd, r.error, r.started_at, r.ended_at);
+          const doc: IterationDoc = { ...incoming, handed_off_at: null };
+          emit(doc, 'iteration.imported', actor);
+          save(doc);
+        });
+        return { iteration_id: incoming.id };
       });
-      return { iteration_id: incoming.id };
     },
 
     preferences,
@@ -1196,6 +1229,7 @@ export function openEngine(options: EngineOptions): Engine {
         const doc = load(iterationId);
         if (doc.revision !== expected_revision) throw new EngineError('conflict', `this iteration has changed since you loaded it (expected revision ${expected_revision}, now ${doc.revision})`);
         if (doc.handed_off_at) throw new EngineError('conflict', `${doc.id} was handed off to another computer. Import a handoff from there to work on it here again.`);
+        if (handingOver.has(doc.workspace_id)) throw beingHandedOver();
         apply(actor, doc, parsed.data);
         save(doc);
         return { job_id: randomUUID(), iteration_id: doc.id, revision: doc.revision };
@@ -1244,7 +1278,7 @@ export function openEngine(options: EngineOptions): Engine {
     async step() {
       for (const doc of engine.listIterations()) {
         // Its phase is in progress in another call to step().
-        if (running.has(doc.id)) continue;
+        if (running.has(doc.id) || handingOver.has(doc.workspace_id)) continue;
         const action = nextAction(doc);
         if (action.kind === 'idle') continue;
         if (action.kind === 'run') await runPhase(doc.id, action.phase);

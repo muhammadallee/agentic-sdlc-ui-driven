@@ -97,6 +97,41 @@ export interface LiveService {
   attach(engine: Pick<Engine, 'gitlab' | 'readiness'>): void;
 }
 
+/** Credentials for one remote, as git environment variables. Nothing is returned for a local path or a host with no token. */
+function credentialsFor(tokenFor: LiveServiceOptions['tokenFor']) {
+  return async (remote: string): Promise<NodeJS.ProcessEnv> => {
+    let origin: string;
+    try {
+      origin = new URL(remote).origin;
+    } catch {
+      return {}; // A local path.
+    }
+    if (origin === 'null') return {};
+    const token = await tokenFor(origin);
+    if (!token) return {};
+    // Scoped to the origin, and passed through the environment so it is not in the process list or git config.
+    return {
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: `http.${origin}/.extraHeader`,
+      GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`oauth2:${token}`).toString('base64')}`,
+    };
+  };
+}
+
+/**
+ * Takes the writer lease of a workspace for a release. Releases also run on a service without live mode,
+ * and unlike an iteration they must not go on when no repository is configured to keep the lease in.
+ */
+export function releaseClaim(options: Pick<LiveServiceOptions, 'dataDir' | 'tokenFor'>): (workspaceId: string) => Promise<void> {
+  const configFor = (workspaceId: string) => readConfig(options.dataDir, workspaceId);
+  const portable = portability({ dataDir: options.dataDir, configFor, envFor: credentialsFor(options.tokenFor) });
+  return async (workspaceId) => {
+    const { repositories } = configFor(workspaceId);
+    if (!repositories.backend && !repositories.frontend) throw new PhaseBlockedError(`A release needs to know that no other computer is working on this workspace, and no repository is configured to check that. Add one to config/workspaces/${workspaceId}.json.`);
+    await portable.claim(workspaceId);
+  };
+}
+
 export function createLiveService(options: LiveServiceOptions): LiveService {
   let engine: Pick<Engine, 'gitlab' | 'readiness'> | null = null;
   const attached = () => {
@@ -106,24 +141,7 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
   const configFor = (workspaceId: string) => readConfig(options.dataDir, workspaceId);
   const { dataDir, guidelinesDir, agent, specKitInit } = options;
 
-  /** Credentials for one remote, as git environment variables. Nothing is returned for a local path or a host with no token. */
-  const envFor = async (remote: string): Promise<NodeJS.ProcessEnv> => {
-    let origin: string;
-    try {
-      origin = new URL(remote).origin;
-    } catch {
-      return {}; // A local path.
-    }
-    if (origin === 'null') return {};
-    const token = await options.tokenFor(origin);
-    if (!token) return {};
-    // Scoped to the origin, and passed through the environment so it is not in the process list or git config.
-    return {
-      GIT_CONFIG_COUNT: '1',
-      GIT_CONFIG_KEY_0: `http.${origin}/.extraHeader`,
-      GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`oauth2:${token}`).toString('base64')}`,
-    };
-  };
+  const envFor = credentialsFor(options.tokenFor);
   const portable = portability({ dataDir, configFor, envFor });
   const leased = (runner: PhaseRunner) => withWriterLease(runner, (id) => portable.claim(id));
 

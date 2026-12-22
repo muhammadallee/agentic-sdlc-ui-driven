@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { EngineError } from '../src/engine/errors.ts';
 import type { Actor, IterationDoc } from '../src/engine/types.ts';
 import { createReleaseClient } from '../src/gitlab/release-client.ts';
 import { createGitLabClient } from '../src/gitlab/client.ts';
@@ -28,6 +29,7 @@ let iterations: IterationDoc[];
 let profile: ReleaseProfile | null;
 let service: ReleaseService;
 let events: string[];
+let claim: (workspaceId: string) => Promise<void>;
 /** What each iteration's verification recorded as the commit a person reviewed, per repository. */
 let reviewed: Record<string, Partial<Record<'frontend' | 'backend', string>>>;
 
@@ -37,6 +39,7 @@ function open(): ReleaseService {
     iterations: () => iterations,
     reviewedHeads: (iteration) => reviewed[iteration.id] ?? {},
     profileFor: () => profile,
+    claim: (workspaceId) => claim(workspaceId),
     connect: () => Promise.resolve({
       projects: { frontend: web, backend: api, orchestration: ops },
       release: createReleaseClient({ baseUrl: gl.url, token: gl.token }),
@@ -104,6 +107,7 @@ beforeEach(async () => {
   iterations = [completed('I-0001', 'Saved links')];
   profile = { jobs: { frontend: ['test'], backend: ['test'], orchestration: ['integration', 'security'] } };
   events = [];
+  claim = () => Promise.resolve();
   reviewed = {};
   pipelineId = 0;
   service = open();
@@ -112,6 +116,46 @@ afterEach(async () => {
   db.close();
   await gl.close();
   rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+describe('the writer lease of the workspace', () => {
+  const held = () => Promise.reject(new EngineError('conflict', 'This workspace is being worked on from desktop.'));
+  it('a release cannot be authorized while another computer holds it', async () => {
+    const preview = await service.preview(ws);
+    claim = held;
+    await expect(service.authorize(approver, ws, { version: preview.version, confirm: preview.hash })).rejects.toThrow(/being worked on from desktop/);
+    expect(service.list()).toEqual([]);
+  });
+  it('losing it before the documents are prepared changes nothing in GitLab, and the release says why it waits', async () => {
+    await authorize();
+    claim = held;
+    gl.mutations.length = 0;
+    const doc = await settle();
+    expect(doc.status).toMatch(/being worked on from desktop/);
+    expect(gl.mutations).toEqual([]);
+  });
+  it('losing it once pipelines are green creates no tag, and the release goes on when it is back', async () => {
+    await untilPipelines();
+    pipeline(web);
+    pipeline(ops);
+    claim = held;
+    await settle();
+    expect(tags()).toEqual([]);
+    claim = () => Promise.resolve();
+    expect((await settle()).state).toBe('PUBLISHED');
+  });
+  it('is asked for again before each tag', async () => {
+    await untilPipelines();
+    pipeline(web);
+    pipeline(ops);
+    claim = () => (gl.tags.size > 0 ? held() : Promise.resolve());
+    const doc = await settle();
+    expect(gl.tags.size).toBe(1);
+    expect(doc.state).toBe('PARTIAL_TAG');
+    claim = () => Promise.resolve();
+    service.command(owner, doc.id, { type: 'resume', expected_revision: doc.revision });
+    expect((await settle()).state).toBe('PUBLISHED');
+  });
 });
 
 describe('an iteration is merged when every repository it changed is merged, from the commit that was reviewed', () => {

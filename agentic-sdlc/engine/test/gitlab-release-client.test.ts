@@ -48,11 +48,6 @@ describe('tag protection', () => {
     await client.protectTags(id, 'v*', 40);
     expect(await client.tagProtection(id, 'v*')).toEqual({ create: [40] });
   });
-  it('removing it makes the pattern unprotected again', async () => {
-    await client.protectTags(id, 'v*', 40);
-    await client.unprotectTags(id, 'v*');
-    expect(await client.tagProtection(id, 'v*')).toBeNull();
-  });
 });
 
 describe('tags', () => {

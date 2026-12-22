@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openEngine, type Engine } from '../src/engine/engine.ts';
+import { PhaseBlockedError } from '../src/engine/phase-runner.ts';
 import { PHASES } from '../src/engine/types.ts';
 import { openJournal } from '../src/journal/db.ts';
 import { startFakeGitLab, type FakeGitLab } from './fixtures/fake-gitlab.ts';
@@ -35,9 +36,10 @@ function seed(bound = true) {
   }
   db.close();
 }
-function open(): Engine {
+function open(claimWriter: ((workspaceId: string) => Promise<void>) | null = () => Promise.resolve()): Engine {
   engine = openEngine({
     dataDir,
+    ...(claimWriter ? { claimWriter } : {}),
     gitlab: {
       tokenFor: () => Promise.resolve('provisioning-token'),
       releaseTokenFor: () => Promise.resolve(releaseToken),
@@ -94,6 +96,18 @@ describe('engine.releases', () => {
     seed();
     profile(content);
     await expect(open().releases.preview(ws)).rejects.toMatchObject({ code: 'invalid', message: expect.stringContaining('release profile') });
+  });
+  it('cannot be authorized by a service that has no way to hold the writer lease', async () => {
+    seed();
+    const e = open(null);
+    const preview = await e.releases.preview(ws);
+    await expect(e.releases.authorize({ id: 'sam', role: 'approver' }, ws, { version: preview.version, confirm: preview.hash })).rejects.toMatchObject({ code: 'policy', message: expect.stringContaining('lease') });
+  });
+  it('says who holds the lease when another computer does', async () => {
+    seed();
+    const e = open(() => Promise.reject(new PhaseBlockedError('This workspace is being worked on from desktop.')));
+    const preview = await e.releases.preview(ws);
+    await expect(e.releases.authorize({ id: 'sam', role: 'approver' }, ws, { version: preview.version, confirm: preview.hash })).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('desktop') });
   });
   it('release changes are journal events, delivered to listeners', async () => {
     seed();

@@ -116,6 +116,8 @@ export interface ReleaseServiceOptions {
   reviewedHeads?: (iteration: IterationDoc) => Partial<Record<Role, string>>;
   profileFor: (workspaceId: string) => ReleaseProfile | null;
   connect: (workspaceId: string) => Promise<ReleaseConnection>;
+  /** Makes this computer the writer of the workspace, or throws an EngineError if it cannot be. */
+  claim: (workspaceId: string) => Promise<void>;
   /** Called inside the transaction that changes the release. */
   emit: (type: string, workspaceId: string, actor: Actor, revision: number, data: Record<string, unknown>) => void;
   /** Called after that transaction has committed. */
@@ -391,6 +393,8 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
     if (doc.state === 'AUTHORIZED') return step(doc, 'await_merges', [], 'Checking that every selected iteration is merged.');
     if (doc.state === 'TAGGED') return step(doc, 'begin_publishing', [], 'Publishing.');
 
+    // Every step from here on acts on GitLab, and another computer may have taken the workspace since the last one.
+    await options.claim(doc.workspace_id);
     const connection = await options.connect(doc.workspace_id);
     const orchestration = doc.authorized.find((c) => c.role === 'orchestration');
     if (!orchestration) return block(doc, 'No orchestration project is part of this release.');
@@ -485,6 +489,7 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
         // A resume can come long after the evidence was gathered, and a required pipeline can have been re-run since.
         let evidence = doc.evidence;
         const revalidate = async () => {
+          await options.claim(doc.workspace_id);
           const checks = await judge(connection, doc);
           const reasons = [...checks.failed, ...checks.waiting];
           if (reasons.length) return reasons.join('\n');
@@ -539,6 +544,8 @@ export function releaseService(options: ReleaseServiceOptions): ReleaseService {
       const problem = versionProblem(version, versions);
       if (problem) throw new EngineError('invalid', problem);
       if (seen.problems.length > 0) throw new EngineError('policy', seen.problems.join(' '));
+      // Last, so that a refused authorization does not take the workspace from another computer.
+      await options.claim(workspaceId);
 
       const doc = db.transaction(() => {
         assertNoneActive();

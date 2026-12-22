@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openEngine, type Engine } from '../src/engine/engine.ts';
 import type { PhaseContext, PhaseRunner } from '../src/engine/phase-runner.ts';
 import type { Actor, Command, IterationDoc } from '../src/engine/types.ts';
+import { openJournal } from '../src/journal/db.ts';
 import { openCoordinator } from '../src/artifacts/coordinator.ts';
 import { withWriterLease, writerLease } from '../src/portable/lease.ts';
 import { portability, type HandoffBundle } from '../src/portable/handoff.ts';
@@ -31,9 +32,17 @@ const runner: PhaseRunner = {
 };
 const config = (): WorkspaceLiveConfig => ({ repositories: { frontend: { remote, base: 'main', checks: [] } } });
 
+/** Set by a test that needs an export or import to still be going. */
+let slow: Promise<void> | null = null;
 function machine(name: string) {
   const dataDir = join(tmp, name);
-  const engine = openEngine({ dataDir, liveRunner: runner, portable: portability({ dataDir, configFor: config, envFor: () => Promise.resolve({}) }) });
+  const real = portability({ dataDir, configFor: config, envFor: () => Promise.resolve({}) });
+  const portable: typeof real = {
+    ...real,
+    pack: async (...args) => { const bundle = await real.pack(...args); await slow; return bundle; },
+    unpack: async (bundle) => { await real.unpack(bundle); await slow; },
+  };
+  const engine = openEngine({ dataDir, liveRunner: runner, portable });
   engines.push(engine);
   return { dataDir, engine };
 }
@@ -182,6 +191,62 @@ describe('handing an iteration over', () => {
       hold = null;
       await working;
     }
+  });
+  describe('while the file is being made', () => {
+    /** Runs `during` after the export has given up the lease and before it has finished. */
+    async function exporting(a: Machine, during: () => Promise<void> | void) {
+      let finish = () => {};
+      slow = new Promise<void>((resolve) => void (finish = resolve));
+      const going = a.engine.exportHandoff(owner, 'I-0001');
+      try {
+        await during();
+      } finally {
+        finish();
+        slow = null;
+      }
+      return going;
+    }
+    it('the iteration cannot be resumed here, so two computers never both have it running', async () => {
+      const { a } = await workOnA();
+      await exporting(a, () => expect(() => command(a, { type: 'resume' })).toThrow(/being handed over/));
+      expect(a.engine.getIteration('I-0001')).toMatchObject({ state: 'PAUSED', handed_off_at: expect.any(String) });
+    });
+    it('no other iteration of the workspace starts a phase', async () => {
+      const { a } = await workOnA();
+      const other = a.engine.createIteration(owner, { workspace_id: ws, title: 'Other', flow: 'feature', requirements: 'x', mode: 'live' }, key());
+      a.engine.execute(owner, other.iteration_id, { type: 'start' }, { ...key(), expected_revision: other.revision });
+      await exporting(a, async () => expect(await a.engine.step()).toBe(false));
+      expect(await a.engine.step()).toBe(true);
+    });
+    it('a second export of the workspace is refused', async () => {
+      const { a } = await workOnA();
+      await exporting(a, () => expect(a.engine.exportHandoff(owner, 'I-0001')).rejects.toThrow(/being handed over/));
+    });
+    it('a failed export leaves the workspace usable', async () => {
+      const { a } = await workOnA();
+      const kept = remote;
+      remote = join(tmp, 'gone.git');
+      await expect(a.engine.exportHandoff(owner, 'I-0001')).rejects.toThrow(/could not be pushed/);
+      remote = kept;
+      command(a, { type: 'resume' });
+      expect(a.engine.getIteration('I-0001').state).not.toBe('PAUSED');
+    });
+  });
+  it('the same file cannot be imported twice at the same moment', async () => {
+    const { a } = await workOnA();
+    const bundle = await a.engine.exportHandoff(owner, 'I-0001');
+    const b = machine('b');
+    const results = await Promise.allSettled([b.engine.importHandoff(owner, bundle), b.engine.importHandoff(owner, bundle)]);
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+  });
+  it('not while a release of the workspace is unfinished, since it needs the lease', async () => {
+    const { a } = await workOnA();
+    a.engine.close();
+    engines.splice(0);
+    const db = openJournal(a.dataDir);
+    db.prepare('INSERT INTO releases (id, doc) VALUES (?, ?)').run('R-0001', JSON.stringify({ id: 'R-0001', workspace_id: ws, state: 'WAITING_PIPELINES' }));
+    db.close();
+    await expect(machine('a').engine.exportHandoff(owner, 'I-0001')).rejects.toThrow(/R-0001/);
   });
   it.each(['approver', 'viewer'] as const)('%s cannot export', async (role) => {
     const { a } = await workOnA();

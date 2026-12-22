@@ -7,7 +7,7 @@ export type { GitLabOptions, Repositories, WorkspaceGitLab } from './gitlab/serv
 export type { ProvisionPlan, PlanItem } from './gitlab/provision.ts';
 export type { ArtifactVersion } from './engine/engine.ts';
 export { claudeAgent } from './live/runner.ts';
-export { createLiveService, type LiveService } from './live/service.ts';
+export { createLiveService, releaseClaim, type LiveService } from './live/service.ts';
 export type { RepositoryChange } from './live/changes.ts';
 export type { ManualFixImport, ManualFixRepository } from './live/manual-fix.ts';
 export type { GateViews, Preferences, SettingBounds } from './engine/preferences.ts';

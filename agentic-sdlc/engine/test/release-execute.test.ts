@@ -60,10 +60,17 @@ describe('protected tags (plan 7.3 step 6)', () => {
       expect(mine.findIndex((m) => m.includes('/protected_tags'))).toBeLessThan(mine.findIndex((m) => m.includes('/repository/tags')));
     }
   });
-  it('a pattern protected for a wider group is narrowed to Maintainers, not left as it was', async () => {
-    gl.tagProtections.set(`${web}/v*`, 30);
+  it('a pattern open to a wider group stops the release before any change, and is never removed', async () => {
+    gl.tagProtections.set(`${ops}/v*`, 30);
+    expect(await tagRelease(client, intent)).toMatchObject({ status: 'failed', reason: expect.stringMatching(/orchestration.*v\*.*Maintainers/s) });
+    expect(gl.mutations).toEqual([]);
+    expect(gl.tagProtections.get(`${ops}/v*`)).toBe(30);
+  });
+  it.each([0, 60])('a stricter protection (level %i) is left as it is', async (level) => {
+    gl.tagProtections.set(`${web}/v*`, level);
     await tagRelease(client, intent);
-    expect(gl.tagProtections.get(`${web}/v*`)).toBe(40);
+    expect(gl.tagProtections.get(`${web}/v*`)).toBe(level);
+    expect(gl.mutations.filter((m) => m.includes(`/projects/${web}/protected_tags`))).toEqual([]);
   });
   it('a repository that cannot be protected gets no tag, and the release says why', async () => {
     gl.failOn('POST', new RegExp(`/projects/${api}/protected_tags`));

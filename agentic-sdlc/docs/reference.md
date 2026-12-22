@@ -1,0 +1,283 @@
+# Reference
+
+Look things up here. For step-by-step help, use the [how-to guide](how-to-guide.md). Commands run from the `agentic-sdlc` folder.
+
+## Contents
+
+- [Words used](#words-used)
+- [Start options](#start-options)
+- [Settings](#settings)
+- [Workspace file](#workspace-file)
+- [Release file](#release-file)
+- [Roles](#roles)
+- [Stages and approvals](#stages-and-approvals)
+- [Iteration states](#iteration-states)
+- [Release states](#release-states)
+- [Terminal commands](#terminal-commands)
+- [Scripts](#scripts)
+- [HTTP API](#http-api)
+- [Files and folders](#files-and-folders)
+- [Safety rules](#safety-rules)
+- [For developers](#for-developers)
+
+## Words used
+
+| Word | Meaning |
+|---|---|
+| Workspace | One product, with its GitLab projects and configuration |
+| Iteration | One piece of work: a feature, a defect fix or a change to an existing system |
+| Phase | A step the tool performs, such as planning |
+| Gate | A point where a person must decide (G0 to G5) |
+| Work package | A part of the plan given to one agent, with the files it may change |
+| Pass | One round of implementation followed by verification |
+| Convergence | The last check, which asks whether approved work is still missing |
+| Lease | The lock that lets one computer at a time change a workspace |
+| Handoff | A file that moves an iteration to another computer |
+| Orchestration project | The GitLab project that keeps release documents |
+
+## Start options
+
+Add these after `node scripts/launch.mjs`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--live` | off | Allow live iterations. They call Claude and cost money |
+| `--live-model <name>` | `sonnet` | Starting model for agents |
+| `--live-budget <usd>` | `2` | Most that one agent run may spend |
+| `--live-timeout-minutes <n>` | `30` | Longest time for one agent run |
+| `--iteration-budget <usd>` | `10` | What an iteration may spend before a person is asked |
+| `--max-iterations <n>` | `3` | How many iterations may work at once |
+| `--role <name>` | `owner` | `owner`, `approver`, `operator` or `viewer` |
+| `--port <n>` | `4317` | Port on this computer. The service is never open to the network |
+| `--data-dir <path>` | `runtime/mission-control` | Where everything is stored |
+| `--no-open` | off | Print the link without opening a browser |
+| `--release-poll-seconds <n>` | `15` | How often releases check GitLab |
+| `--phase-delay <ms>` | `1200` | Length of each simulated phase |
+| `--check` | off | Test the installation and exit |
+
+## Settings
+
+The owner changes the defaults on the **Settings** page or with `dc settings`. Anyone who creates an iteration can choose different values for it, within the same bounds. Later changes to the defaults do not affect iterations that already exist.
+
+| Setting | Allowed values |
+|---|---|
+| Spending per iteration | $0.50 to $1,000 |
+| Implementation passes | 1 up to `max_implementation_passes` in `policy.yaml` (3) |
+| Attempts at a failing phase | 1 up to `max_job_attempts` in `policy.yaml` (3) |
+| Claude model | `haiku`, `sonnet`, `opus`, or the one given at start |
+| Spending per agent run | $0.10 to $50 |
+| Time per agent run | 1 to 120 minutes |
+| Wait for the pipeline after a merge | 0 to 30 minutes |
+| Read every document before approving | on or off |
+
+Reported spending can go slightly over a limit, because Claude reports the cost after a run.
+
+## Workspace file
+
+`<data folder>/config/workspaces/<workspace id>.json`. A person writes it, and agents cannot change it. Unknown fields are refused.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `repositories.frontend`, `repositories.backend` | at least one | One block for each repository |
+| `remote` | yes | Address of the repository, without a token |
+| `base` | no, `main` | Branch that work starts from and merges into |
+| `checks` | yes, for work to pass | Commands that must succeed. Each is a list: the program, then its arguments. No shell is used |
+| `quick_checks` | no | Cheap commands run on each agent's work before it is committed. Each must work on its own, so install dependencies first |
+| `repair_attempts` | no, `2` | How often an agent may repair a failed quick check (0 to 5). Each repair counts towards spending |
+| `timeout_minutes` | no, `15` | Time limit for each check (up to 120). Allow about 40 for tests that start Oracle |
+| `container` | no | Run the checks in a container. See below |
+| `db_path` | no, `src/main/resources/db` | Where a backend keeps its migrations |
+| `oracle_check` (top level) | for backends | Command that proves Oracle is ready. Exit code 0 means yes. Limit: 20 minutes |
+
+| Container field | Default | Meaning |
+|---|---|---|
+| `runtime` | `docker` | `docker` or `podman` |
+| `image` | none | For example `node:22` |
+| `network` | `none` | Use `bridge` if a check downloads dependencies |
+
+Only the checked-out code is visible in the container, at `/work`. If the container cannot start, the work stops. It never falls back to your PC. Podman on Linux has been tested; Docker Desktop on Windows has not.
+
+## Release file
+
+`<data folder>/config/releases/<workspace id>.json`. It names the GitLab jobs that must pass. A release cannot continue without it. It is frozen when a release is authorized, so to correct it you cancel the release and authorize a new one.
+
+```json
+{
+  "jobs": {
+    "frontend": ["test"],
+    "backend": ["test"],
+    "orchestration": ["integration", "security"]
+  }
+}
+```
+
+Versions have four numbers, such as `1.0.0.0`, and tags look like `v1.0.0.0`.
+
+## Roles
+
+The role is chosen with `--role` when the service starts. It is a guard against mistakes on one PC, not a login system.
+
+| Action | Owner | Approver | Operator | Viewer |
+|---|---|---|---|---|
+| Look at everything | yes | yes | yes | yes |
+| Approve gates, raise a spending limit | yes | yes | no | no |
+| Authorize, resume or cancel a release | yes | yes | no | no |
+| Run the Oracle check, export a handoff | yes | no | yes | no |
+| Change default settings, import a handoff | yes | no | no | no |
+
+## Stages and approvals
+
+| Gate | Comes after | Can be skipped | Used in |
+|---|---|---|---|
+| G0 Existing system baseline | Discovery | no | Brownfield only |
+| G1 Requirements | Requirements | yes | All |
+| G2 Specification | Specification and questions | yes | All |
+| G3 Architecture | Architecture design | **no** | All, unless a defect fix is confirmed not to need it |
+| G4 Planning | Planning | yes | All |
+| G5 Final implementation | Verification | **no** | All |
+
+To skip a gate you give a reason, the risk and what you will do instead. The rules are in `policy.yaml`. The service refuses a policy that makes G3 or G5 skippable.
+
+Verification runs in this order, and stops at the first group that fails:
+
+1. Fixed rules: secrets, databases other than Oracle, Oracle 19c compatibility, coding rules.
+2. Your `checks`.
+3. Convergence. An agent looks for missing work. Each item must quote the approved specification, plan or tasks. Items it cannot support with a quote appear as **Suggestions outside the approved scope** in the report and do not fail the work.
+
+The same code cannot pass convergence after failing it. Something in the code has to change first.
+
+## Iteration states
+
+| State | Meaning |
+|---|---|
+| `DRAFT`, `PROVISIONING`, `READY` | Being created, or ready to start |
+| `RUNNING`, `VERIFYING` | The tool is working |
+| `WAITING_CLARIFICATION` | Waiting for answers or an architecture choice |
+| `WAITING_GATE` | Waiting for approval |
+| `FIX_REQUESTED` | A person asked for changes |
+| `REAPPROVAL_REQUIRED` | Something approved has changed |
+| `PAUSED` | A person paused it |
+| `BLOCKED` | Needs a person. The message says why |
+| `MANUAL_FIX_REQUIRED` | The agents used all their passes |
+| `MR_OPEN`, `MERGING`, `MERGED` | Going into the main branch |
+| `COMPLETED`, `CANCELED` | Finished |
+
+## Release states
+
+| State | Meaning |
+|---|---|
+| `AUTHORIZED` | Approved by a person |
+| `WAITING_MERGES` | Waiting for every changed repository to be merged |
+| `PREPARING_DOCS` | Waiting for the release documents to be merged |
+| `WAITING_PIPELINES`, `READY_TO_TAG` | Checking the required jobs |
+| `TAGGING`, `TAGGED` | Creating tags |
+| `PUBLISHING`, `PUBLISHED` | Uploading files, or finished |
+| `BLOCKED` | Stopped before any tag was made. Fix the cause and unblock |
+| `PARTIAL_TAG`, `PARTIAL_PUBLISH` | Stopped partway. Fix the cause and resume. Do not delete tags |
+| `CANCELED` | Cancelled before any tag was made |
+
+A release needs the workspace lease when it is authorized and at each step that reads or changes GitLab. If another computer holds the lease, the release waits and says so.
+
+## Terminal commands
+
+Mission Control must be running. Start each command with `node cli/src/dc.ts`.
+
+| Command | Purpose |
+|---|---|
+| `status [iteration]` | Show all iterations, or one |
+| `new-workspace <name>` | Create a workspace and print its ID |
+| `new-iteration --workspace <id> --title <t> --requirements <text>` | Create a simulated iteration. Use `--requirements-file <path>` for longer text and `--flow feature\|defect_fix\|brownfield` for the type. Live work is chosen on the page |
+| `start`, `pause`, `resume`, `cancel`, `reapprove <iteration>` | Control an iteration |
+| `unblock <iteration> --note <answer>` | Continue, with an optional answer for the agents |
+| `answer <iteration> <question> --text <answer>` | Answer a question |
+| `defer <iteration> <question> --reason <text>` | Stop until the question can be answered |
+| `select <iteration> --file <selection.json>` | Choose the architecture |
+| `read <iteration>` | Print the documents at the current gate |
+| `gate <iteration> <gate> approve` | Approve |
+| `gate <iteration> <gate> fix --comment <text> --target <phase>` | Ask for changes |
+| `gate <iteration> <gate> skip --rationale <text> --risk <text> --control <text>` | Skip, where allowed |
+| `settings` | Show defaults, or change them (owner) |
+
+Limits for `settings` and `new-iteration`: `--budget`, `--passes`, `--attempts`, `--require-read yes|no`, `--model`, `--call-budget`, `--call-timeout`, `--pipeline-wait`.
+
+A defect fix also takes `--defect-id`, `--reproduction` and `--expected`. Every command accepts `--json`, `--revision <n>` and `--data-dir <path>`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | OK |
+| 1 | Failed |
+| 2 | The command was not valid |
+| 10 | Waiting for a person |
+| 20 | Blocked, or Mission Control is not running |
+
+## Scripts
+
+| Script | Purpose |
+|---|---|
+| `scripts/launch.mjs` | Start Mission Control |
+| `scripts/setup-speckit.mjs` | Install the pinned Spec Kit, only for this tool |
+| `scripts/gitlab-token.mjs <address>` | Store the everyday token. Add `--release` for the release token, or `--delete` to remove one |
+| `scripts/build-decisions.mjs` | Rebuild the decision page. `--check` only tests that it is current |
+| `scripts/smoke-live.mjs`, `scripts/smoke-slice.mjs` | Development tests that call Claude and **cost money** |
+
+## HTTP API
+
+The API is at `http://127.0.0.1:<port>/api/v1` and serves only this computer. The page signs in with the one-time link. The terminal client uses a token in `server.json`, which stops working when the service stops.
+
+Requests that change an iteration need an `idempotency-key` header and the `expected_revision` you last saw. If something changed in between, the request is refused.
+
+| Path | Purpose |
+|---|---|
+| `GET /policy`, `/capabilities`, `/settings` | Rules, features and versions |
+| `GET, PUT /preferences` | Default settings |
+| `GET, POST /workspaces` | List or create workspaces |
+| `GET /workspaces/:id/database/readiness`, `POST …/check` | Oracle status, or run the check |
+| `POST /workspaces/:id/gitlab/preview`, `…/apply` | Set up GitLab |
+| `POST /workspaces/:id/releases/preview`, `…/releases` | Review or authorize a release |
+| `GET, POST /iterations` | List or create iterations |
+| `GET /iterations/:id` and `/artifacts`, `/work`, `/changes`, `/gate-views`, `/manual-fix` | Details of an iteration |
+| `POST /iterations/:id/handoff`, `POST /handoffs` | Export or import work |
+| `GET /releases`, `/releases/:id` | Releases |
+| `GET /events` | Live updates |
+
+The routes are defined in `api/src/server.ts`.
+
+## Files and folders
+
+| Path | Contents |
+|---|---|
+| `api/`, `cli/`, `ui/`, `engine/` | Service, terminal client, web page and the core logic |
+| `guidelines/` | Rules the agents follow. A change can reopen approvals |
+| `templates/frontend-react/` | Starter project for a new frontend |
+| `policy.yaml` | Gate rules and upper limits |
+| `toolchain.lock.json` | Tested versions of every tool |
+| `runtime/mission-control/` | Your data: journal, documents, configuration and local copies of code. Not in git |
+| `docs/decisions/` | Decisions. Open `auto-adrs.html` in a browser |
+| `docs/threat-model.md`, `docs/m6/risk-assessment.md` | Security and risks |
+
+## Safety rules
+
+These cannot be switched off in Settings:
+
+- Architecture (G3) and final implementation (G5) always need a person, except where a defect fix is confirmed not to touch the architecture.
+- The tool never merges into `main`, and never moves or deletes a release tag.
+- It never removes tag protection. If `v*` is open to anyone below Maintainer, the release stops.
+- Agents have no shell. They can change only the files their work package names.
+- Oracle is the only database allowed in generated backends.
+- Every required pipeline job must pass on the exact commit being released.
+- Tokens stay in the operating system's password store.
+
+## For developers
+
+```sh
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm schemas:check
+pnpm --filter @agentic-sdlc/ui e2e
+node scripts/build-decisions.mjs --check
+```
+
+Browser tests need Chrome. Tests need several hundred megabytes of temporary space.
+
+To record a new decision, add it to `docs/decisions/auto-adrs.md`, add a plain-language summary to `docs/decisions/summaries.txt`, and run `node scripts/build-decisions.mjs`. Current development status is in [m7/handoff.md](m7/handoff.md).

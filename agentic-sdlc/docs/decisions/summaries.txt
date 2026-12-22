@@ -1,0 +1,362 @@
+# Plain-language summaries for auto-adrs.html, one decision per block, in the order a person should read them.
+# Fields: number | importance (first, useful, background) | impact (high, medium, low) | topic | title
+# then: "= what was decided", "> what it means for you", optional "! what you may need to do", optional "~ number that replaced it"
+# Run `node scripts/build-decisions.mjs` after editing. A decision without a summary makes `--check` fail.
+
+058 | first | high | Security | Build checks can run in a container, but only if you turn it on
+= Tests and builds run code written by agents. You can make them run inside Docker or Podman, separately for each repository.
+> Until you turn it on, that code runs on your PC with your user account. If the container cannot start, work stops; it never falls back to your PC.
+! Add a container to every repository you do not fully trust.
+
+009 | first | high | GitLab | GitLab Free cannot enforce every safety rule
+= The tool makes up for the missing rules with its own final approval, protected branches and required pipelines. Production mode stays blocked.
+> Someone with the Maintainer role in GitLab can still merge around the process.
+! Before production, accept these substitutes in writing or move to a GitLab tier that has the missing rules.
+
+060 | first | high | Security | The sandbox run used one GitLab token for two jobs
+= The single test token you supplied was stored both as the everyday token and as the release token.
+> That run did not prove the two permissions are really separate.
+! Replace that token, and use two different ones for anything beyond the sandbox.
+
+024 | first | high | Ways of working | Work continues between milestones without waiting for you
+= You asked for non-stop work, so each milestone ends with tests and a written report instead of a pause.
+> You review afterwards rather than before. Anything that could not be verified is still marked as blocked.
+! Say so if you want an approval stop back.
+
+076 | first | high | Database | Your targets are GitLab 16.8 and Oracle 19c
+= You confirmed both versions and approved the current screens for now.
+> Neither version has been tested for real: runs so far used gitlab.com and a newer Oracle. GitLab 16.8 also no longer gets security fixes.
+! Arrange a test against a real GitLab 16.8 server and an Oracle 19c database.
+
+080 | first | high | Quality checks | The final "is anything missing?" check must point to something you approved
+= When the reviewing agent says work is missing, it must quote the approved specification, plan or tasks. Anything it cannot tie to them is listed as a suggestion and does not hold up the work.
+> The tool stops spending passes on extras nobody asked for. You see those suggestions in the verification report before the final approval.
+! Read the suggestions at the final approval. A real gap that was quoted badly would be listed there.
+
+047 | first | high | Cost | One piece of work can spend $10 before the tool asks you
+= Every agent run is counted. At the limit the work stops until an owner or approver raises it.
+> A normal limit applies by default. Runs already in progress can take the total slightly over.
+! Set your own default limit in Settings.
+
+037 | first | high | Releases | The tool opens merge requests but never merges them
+= After final approval it pushes the exact code that was checked and opens a merge request. A person merges it.
+> Nothing reaches your main branch without a human action in GitLab.
+
+036 | first | high | Quality checks | You choose the commands that prove the code works
+= Build and test commands come from a file a person writes. Agents cannot choose or change them.
+> A repository without commands cannot pass. Weak commands give weak proof.
+! Write the check commands for each workspace.
+
+025 | first | high | Approvals | Architecture and final approval can never be skipped
+= Requirements, specification and planning approvals can be skipped with a written reason. Architecture (G3) and the final check (G5) cannot.
+> No code is written before a person approves the architecture, and none is merged before the final approval.
+
+081 | first | high | Releases | Only one computer can release a workspace at a time
+= Before it authorizes a release, and before each step that changes GitLab, the tool now takes the same lock that protects code changes.
+> Two computers can no longer publish competing releases. A computer that cannot read the lock waits instead of guessing.
+! If a computer is lost while holding the lock, delete the lock branch in GitLab. The how-to guide explains it.
+
+078 | first | high | Releases | A release waits for every repository and for the exact reviewed code
+= If a feature changed both backend and frontend, both must be merged, and each must contain the commit that was reviewed.
+> A half-merged feature can no longer be tagged as a release.
+
+041 | first | high | Security | Releases use a separate GitLab token
+= The everyday token cannot tag or publish. A second token does that, and nothing falls back to the first one.
+> A leaked everyday token cannot publish a release through this tool.
+! Store the second token before your first release.
+
+050 | first | high | Security | Only the owner can import work from another computer
+= Work moves as a file plus a code branch. The file includes approvals and is not signed.
+> The file cannot prove who gave those approvals, so importing it means trusting its sender.
+! Only import files from people you trust.
+
+077 | first | high | Agents | Agents still have no command line, but get three safe helpers
+= The tool can start a project from a reviewed template, run quick checks and hand failures back, and install a library an agent asks for.
+> New frontends no longer need a hand-made start. Each added library is listed with its version and reason, but nobody has vetted the library itself.
+! Look at "Dependencies added by agents" when you review.
+
+079 | first | high | Agents | A real run from an empty repository found six problems
+= Five were fixed at once, including testing that a plan's libraries install before you approve it. The sixth, a reviewer that kept adding work, is handled by decision 080.
+> Starting from an empty repository is better tested, but that run cost about $13 and did not finish.
+! Try another real run from an empty repository before relying on it.
+
+034 | first | high | Cost | Paid agent runs are off unless you turn them on twice
+= You must start the service with --live and also choose Live for the piece of work.
+> A demo or a stray click costs nothing.
+
+068 | first | high | Database | Oracle counts as ready only after your own check has passed
+= You supply a command that tests the database. The tool never sees the password.
+> Backend work stays blocked until that check passes for the current database profile.
+! Configure the Oracle check command for workspaces with a backend.
+
+065 | first | high | Quality checks | The tool checks generated code against fixed coding rules
+= It reads the code itself for API lists, security, logging, database access and frontend structure.
+> Code that breaks a rule fails, whatever the agent says. Some rules may raise false alarms on unusual projects.
+
+038 | useful | medium | Recovery | You can repair the code yourself when agents run out of attempts
+= You push a fix to the work's branch and tell the tool, and it checks everything again.
+> Saying "I fixed it" is never enough by itself. The checks still have to pass.
+
+083 | useful | high | Recovery | Nothing else in the workspace moves while work is handed over
+= During an export or import, the tool pauses that workspace and refuses changes to it. Work cannot be handed over while a release is unfinished.
+> Work can no longer restart here in the moment it is being sent to another computer.
+
+082 | useful | high | Releases | Existing tag protection is never removed
+= If release tags are already protected at least as strictly as needed, that is left alone. If the protection is too loose, the release stops and asks you to change it.
+> There is no longer a moment when release tags are unprotected, and a stricter rule is not loosened.
+! If a release stops for this reason, restrict v* tags to Maintainers in GitLab, then unblock or resume it.
+
+049 | useful | high | Recovery | One computer at a time may change a workspace
+= A lock stored in GitLab says which computer is working. It does not expire by itself.
+> Two computers cannot overwrite each other. A lost computer leaves a lock that a person must remove.
+
+055 | useful | high | Releases | "Merged" means the checked code was really merged
+= The tool looks for the exact approved commit in the merge request, not only a matching branch name.
+> An older merge request with the same name cannot count by mistake.
+
+053 | useful | high | Security | Instructions hidden in a repository cannot steer the agents
+= Files such as CLAUDE.md are renamed before an agent starts, then put back.
+> Your team's own agent instructions are not followed automatically either.
+! Put rules you want agents to follow in the guidelines folder.
+
+018 | useful | high | Security | Agents can only touch files in their own work folder
+= File access is limited to that folder. This was tested with attempts to read and write outside it.
+> It is a real safety boundary and must be tested again whenever Claude Code is upgraded.
+
+054 | useful | high | Releases | The last release is looked up in GitLab
+= A computer with no history reads the previous release's record from GitLab.
+> You can release from another computer. If the record is missing, the release stops.
+
+042 | useful | high | Releases | The list of required pipeline jobs is frozen when you approve a release
+= You write the list. Changes made later only affect later releases.
+> Nobody can turn a failing release green by editing the list halfway through.
+! Create a release profile before your first release.
+
+039 | useful | high | Quality checks | Unchanged code cannot pass a check it already failed
+= The tool remembers code that was found incomplete and does not ask the agent again until the code changes.
+> Asking repeatedly cannot turn a no into a yes.
+
+061 | useful | medium | Releases | Release tags are protected before they are created
+= The tool protects v* tags just before the first tag. How it treats a protection that already exists has changed.
+> Only Maintainers can create release tags.
+~ 082
+
+052 | useful | medium | Approvals | Existing systems get an extra first approval
+= For an existing application, agents first describe what is there and you approve that picture (G0).
+> Requirements are not written on top of a wrong understanding of the old system.
+
+051 | useful | medium | Approvals | A bug fix can skip design steps that it does not affect
+= You can leave out specification or architecture only if the assessment says they are unaffected.
+> Small fixes move faster. The final approval always stays.
+
+033 | useful | medium | Approvals | Changing a guideline can reopen approvals
+= Only the approvals affected by the changed guideline are reopened. Changes to global guidelines affect all of them.
+> Editing a global rule in the middle of work means approving again.
+
+071 | useful | medium | Cost | Limits can be set for everyone or for one piece of work
+= Owners set defaults, and whoever starts a piece of work can change them within fixed bounds.
+> An operator can choose a spending limit of up to $1,000 for one piece of work.
+! Check that you are comfortable with operators choosing the limit.
+
+072 | useful | medium | Cost | You can choose the model, time and cost of each agent run
+= These became settings, with the same two levels as the other limits.
+> Use a cheaper model for exploration and a stronger one for difficult work.
+
+070 | useful | medium | Approvals | You can require people to open every document before approving
+= It is an owner setting and is off by default. A changed document has to be opened again.
+> It records that a document was shown, not that someone understood it.
+! Turn it on if you need a record of reading.
+
+048 | useful | medium | Cost | The same failure twice in a row stops the retries
+= Different failures still get three attempts. The same one twice stops and shows you the message.
+> You do not pay a third time for a failure that is unlikely to change.
+
+046 | useful | medium | Agents | Agents work side by side only when their files cannot overlap
+= Up to three agents can work at once if their folders are clearly separate. Otherwise they take turns.
+> Plans that divide work by folder finish faster.
+
+028 | useful | medium | Approvals | You cannot ask for another fix when no attempts are left
+= The tool refuses straight away and tells you why.
+> You can approve, cancel, or make the fix yourself.
+
+059 | useful | medium | Recovery | You can answer the question that stopped the work
+= Write your answer when you press Continue, and the agents receive it.
+> A small missing decision no longer means starting over.
+
+063 | useful | medium | Recovery | You can make a manual fix in GitLab's web editor
+= Publish the branch, edit it in GitLab, then bring the change back for checking.
+> You do not need the code on your PC. Conflicting histories are never merged silently.
+
+066 | useful | medium | Releases | The tool waits for the pipeline after you merge
+= It checks for up to three minutes by default before asking you to continue.
+> Most merges need no second click. You can change the waiting time.
+
+031 | useful | medium | GitLab | Existing GitLab projects are never reconfigured
+= Branch rules are set only on projects the tool created. For your own projects it shows suggestions.
+> Connecting an old project may leave you a few settings to change by hand.
+
+030 | useful | medium | GitLab | GitLab changes are previewed, then checked again
+= If GitLab changed after the preview, the tool stops and shows a new one.
+> Nothing is created that you did not see.
+
+021 | useful | medium | Releases | A stopped release checks everything again
+= After you unblock it, merges, documents and pipelines are all checked again.
+> It takes a little longer, but a release never relies on old results.
+
+067 | useful | medium | Releases | Clashing version tags are found before you approve
+= The preview lists any tag that already uses the proposed version.
+> You find out before release documents are merged. Existing tags are never moved.
+
+074 | useful | medium | Releases | You can add a repository after earlier releases
+= The new repository starts from its master branch in the next release.
+> A repository with a long history will list many commits for you to accept.
+
+044 | useful | medium | Releases | The first release is compared with the master branch
+= Later releases are compared with the previous published release.
+> For an existing project, master must point at the approved starting version.
+! Check this before the first release of an existing project.
+
+064 | useful | medium | Agents | Planning agents can see your existing code
+= They receive a file list and the contents of small text files. Files that look like secrets are left out.
+> Fewer needless questions. Very large repositories are shown only in part.
+
+035 | useful | medium | Approvals | The split of work is part of the plan you approve
+= The plan lists each package of work and the files it may change.
+> Changing that split needs a new plan and a new approval.
+
+056 | useful | medium | GitLab | Agent instruction files arrive in the merge request
+= The tool adds CLAUDE.md and AGENTS.md only if they are missing.
+> You review them like any other change. If you delete them, the next piece of work adds them again.
+
+069 | useful | medium | Database | Backend checks can be given more time
+= Oracle can take minutes to start, so each repository can set its own time limit.
+> Use about 30 to 40 minutes for backend tests that start Oracle.
+! Set timeout_minutes for backend repositories.
+
+062 | useful | medium | Quality checks | The reviewer is told which files are new
+= It gets the list of changed files, so it does not blame the work for older ones.
+> Fewer wasted attempts, but problems in old files are not raised.
+
+073 | useful | low | Quality checks | The reviewer accepts the libraries the tool itself requires
+= Health checks and tracing are mandatory in backends, so they no longer count as unrequested.
+> One less false alarm on backend work.
+
+075 | useful | medium | Agents | A new frontend needed a starting project made by a person
+= Agents could not create the locked library list that the rules require.
+> The tool can now create the starting project from a reviewed template.
+~ 077
+
+057 | useful | low | Quality checks | The requirements checklist appears with the plan
+= Up to 15 questions are shown at planning approval. Unticked items do not block you.
+> Use it as a last look before code is written.
+
+040 | background | medium | Agents | Planning may add interface documents
+= Those files are accepted only in one folder and only as document types.
+> Plans that define interfaces are no longer rejected.
+
+032 | background | medium | Security | GitLab tokens are entered in the terminal
+= A command stores the token in your operating system's password store.
+> The token never passes through the browser or a settings file.
+
+027 | background | medium | Security | You sign in with a link that works once
+= The service prints a new link each time it starts. There is no password.
+> Restarting signs everyone out. This is for one person on one PC, not a shared server.
+
+008 | background | medium | GitLab | GitLab 16.11 was the first assumed version
+= It was a guess until the real version was known.
+> The target is now 16.8.
+~ 076
+
+043 | background | low | Releases | Each release has its own documents branch
+= A cancelled release does not get in the way of the next one with the same version.
+> You may need to close a leftover merge request by hand.
+
+045 | background | low | Releases | Word documents are kept simple
+= The tool writes release documents itself, so the same facts always give the same file.
+> Release documents have no tables or images for now.
+
+011 | background | medium | Agents | Missing Spec Kit features are reported, never faked
+= Questions are collected, answered on screen and then applied.
+> You answer in Mission Control rather than in a chat.
+
+012 | background | medium | Agents | Spec Kit runs away from your repositories
+= It works in a temporary folder and cannot create branches in your code.
+> Your branch names stay under the tool's control.
+
+005 | background | medium | Product design | The plan wins over the prototype
+= The prototype sets the look. The plan sets the rules, such as no skipping of the final approval.
+> Some screens ask for more than the original mockup did.
+
+023 | background | medium | Technology | Spec Kit is fixed at version 1.5.1
+= It passed all 14 checks and is installed separately for this tool.
+> Your own Spec Kit installation is not changed.
+
+019 | background | medium | Technology | The tool runs Claude through its command line program
+= It stopped faster than the SDK when cancelled.
+> Runs are limited by money and time, not by number of turns.
+
+003 | background | medium | Database | Early tests used the free Oracle database
+= Oracle Database Free runs in a local container.
+> Passing there does not prove that your Oracle 19c works.
+
+002 | background | medium | GitLab | Early GitLab tests used gitlab.com
+= A throwaway group was used because your own server could not be reached.
+> A test on your own server is still needed.
+
+010 | background | low | Technology | The tool was built in a local folder first
+= It had no remote repository during the early milestones.
+> This is history: the code is now also kept on GitHub.
+
+013 | background | low | Technology | Generated backends use Java 21
+= The plan recommends it, and no reason was found to use a newer version.
+> It is one setting if you want to change it.
+
+015 | background | low | Ways of working | Screens come before commands
+= The interface and its API were built first, and the command line uses the same API.
+> Most daily actions work in either place.
+
+026 | background | low | Product design | Waiting for your architecture choice is shown as "waiting clarification"
+= The fixed list of states has no separate name for it.
+> The screen still shows the architecture choices clearly.
+
+001 | background | low | Product design | The React prototype is the main design
+= The other mockup is used only for screens the prototype does not have.
+> The look can change later without changing how the tool works.
+
+006 | background | low | Product design | Gemini and outside font services were removed
+= Mission Control serves its own fonts and needs no Gemini key.
+> The interface loads without outside services.
+
+007 | background | low | Product design | The Dubai font is not included
+= Its licence was not confirmed. Plus Jakarta Sans is used unless Dubai is installed on your PC.
+> Text may look slightly different from the mockup.
+! Confirm the licence only if you want Dubai included.
+
+016 | background | low | Technology | TypeScript 6 is used instead of 7
+= The code-checking tool does not support version 7 yet.
+> You will not notice a difference.
+
+017 | background | low | Technology | Data is stored with better-sqlite3
+= The version built into Node is still experimental.
+> It installs with the rest of the packages.
+
+014 | background | low | Technology | Library versions were to be chosen by testing
+= SQLite and TypeScript were left open until they had been tried.
+> Settled by decisions 016 and 017.
+~ 017
+
+020 | background | low | Technology | Docker was left alone when it stopped responding
+= Restarting it could have interrupted your other work.
+> The Linux and Oracle checks were delayed at the time.
+
+022 | background | low | Product design | The design package was copied, not moved
+= A tracked copy sits with the interface code.
+> You can delete the original at the top of the folder.
+
+029 | background | low | Technology | Browser tests use the Chrome you already have
+= This avoids a large download.
+> Chrome must be installed to run them.
+
+004 | background | low | Cost | Early tests could make a few paid Claude calls
+= Only short, cheap and limited runs were allowed.
+> This applied to the first milestone only.

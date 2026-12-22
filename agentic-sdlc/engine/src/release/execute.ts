@@ -44,12 +44,16 @@ async function inspectTag(client: ReleaseClient, intent: ReleaseIntent, componen
   return 'ours';
 }
 
-/** Makes the release tags protected before the first one is created. Idempotent; a wider group is narrowed. */
-async function protectReleaseTags(client: ReleaseClient, projectId: number): Promise<void> {
-  const current = await client.tagProtection(projectId, TAG_PATTERN);
-  if (current && current.create.length === 1 && current.create[0] === MAINTAINER) return;
-  if (current) await client.unprotectTags(projectId, TAG_PATTERN);
-  await client.protectTags(projectId, TAG_PATTERN, MAINTAINER);
+/**
+ * Whether the release tags are protected well enough. GitLab cannot change a protection in place, and removing
+ * one to replace it would leave the tags open in between, so one that is too wide is for a person to narrow.
+ */
+async function protection(client: ReleaseClient, component: Component): Promise<'strict' | 'none' | { tooWide: string }> {
+  const current = await client.tagProtection(component.project_id, TAG_PATTERN);
+  if (!current) return 'none';
+  // Level 0 is "no one". Anything that is not a plain level, such as a single user, counts as too wide.
+  if (current.create.every((level) => level === 0 || level >= MAINTAINER)) return 'strict';
+  return { tooWide: `${component.role}: the ${TAG_PATTERN} tags in GitLab can be created by people below Maintainer. Restrict them to Maintainers under Settings > Repository > Protected tags, then continue the release.` };
 }
 
 export async function tagRelease(client: ReleaseClient, intent: ReleaseIntent, beforeCreate?: () => Promise<string | null>): Promise<TagResult> {
@@ -63,6 +67,12 @@ export async function tagRelease(client: ReleaseClient, intent: ReleaseIntent, b
       else if (state === 'missing') missing.push(component);
       else return { status: 'conflict', reason: state.conflict };
     }
+    for (const component of missing) {
+      const found = await protection(client, component);
+      if (typeof found === 'object') return done.length === 0
+        ? { status: 'failed', reason: found.tooWide }
+        : { status: 'partial', reason: found.tooWide, done, missing: missing.map((c) => c.role) };
+    }
   } catch (error) {
     return { status: 'failed', reason: messageOf(error) };
   }
@@ -70,7 +80,9 @@ export async function tagRelease(client: ReleaseClient, intent: ReleaseIntent, b
   for (const [index, component] of missing.entries()) {
     let failure: string | null = null;
     try {
-      await protectReleaseTags(client, component.project_id);
+      const found = await protection(client, component);
+      if (typeof found === 'object') throw new Error(found.tooWide);
+      if (found === 'none') await client.protectTags(component.project_id, TAG_PATTERN, MAINTAINER);
       // Tag protection and earlier repositories may have taken time. Check again before each write.
       const blocked = await beforeCreate?.();
       if (blocked) return done.length === 0

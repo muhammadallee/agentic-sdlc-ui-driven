@@ -32,10 +32,9 @@ export interface ReleaseClient {
   mergedCommits(projectId: number, source: string, target: string): Promise<string[] | null>;
   tag(projectId: number, name: string): Promise<{ sha: string; message: string } | null>;
   createTag(projectId: number, name: string, commit: string, message: string): Promise<void>;
-  /** Who may create tags that match `pattern`, or null if the pattern is not protected. */
+  /** Who may create tags that match `pattern` (-1 for a grant that is not a plain access level), or null if the pattern is not protected. */
   tagProtection(projectId: number, pattern: string): Promise<{ create: number[] } | null>;
   protectTags(projectId: number, pattern: string, createLevel: number): Promise<void>;
-  unprotectTags(projectId: number, pattern: string): Promise<void>;
   release(projectId: number, tag: string): Promise<{ description: string; links: ReleaseLink[] } | null>;
   /** The tag names of every GitLab release in the project. */
   releaseTags(projectId: number): Promise<string[]>;
@@ -127,13 +126,10 @@ export function createReleaseClient(options: { baseUrl: string; token: string; t
     },
     async tagProtection(projectId, pattern) {
       const found = await get(TagProtection, `/projects/${projectId}/protected_tags/${enc(pattern)}`);
-      return found ? { create: found.create_access_levels.map((l) => l.access_level ?? 0) } : null;
+      return found ? { create: found.create_access_levels.map((l) => l.access_level ?? -1) } : null;
     },
     async protectTags(projectId, pattern, createLevel) {
       await request('POST', `/projects/${projectId}/protected_tags`, { json: { name: pattern, create_access_level: createLevel } });
-    },
-    async unprotectTags(projectId, pattern) {
-      await request('DELETE', `/projects/${projectId}/protected_tags/${enc(pattern)}`);
     },
     async release(projectId, tag) {
       const found = await get(Release, `/projects/${projectId}/releases/${enc(tag)}`);

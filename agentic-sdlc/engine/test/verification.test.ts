@@ -21,13 +21,16 @@ let dataDir: string;
 let config: WorkspaceLiveConfig;
 let requests: AgentRequest<unknown>[];
 let converge: (dir: string) => void;
-let remaining: string[];
+let remaining: { missing: string; quote: string }[];
+/** What the agent answers when it is asked a second time. */
+let corrected: typeof remaining | null;
 let oracle: { ready: boolean; reason: string };
 
 const agent: Agent = <T>(request: AgentRequest<T>): Promise<T> => {
   requests.push(request);
   converge(request.cwd);
-  return Promise.resolve((request.schema ? request.schema.parse({ remaining }) : undefined) as T);
+  const answer = corrected && requests.length > 1 ? corrected : remaining;
+  return Promise.resolve((request.schema ? request.schema.parse({ remaining: answer }) : undefined) as T);
 };
 let passes = 1;
 const ctx = (): PhaseContext => ({
@@ -80,13 +83,14 @@ beforeEach(async () => {
   const root = join(dataDir, 'projects/ws-1');
   mkdirSync(root, { recursive: true });
   const coordinator = openCoordinator(root);
-  for (const [kind, name, content] of [['SPEC', 'spec', '# Spec\n'], ['PLAN', 'plan', '# Plan\n'], ['TASKS', 'tasks', TASKS]] as const) {
+  for (const [kind, name, content] of [['SPEC', 'spec', '# Spec\n\n- **REQ-009**: Every screen MUST have an automated\n  test.\n- A person can delete a bookmark.\n'], ['PLAN', 'plan', '# Plan\n'], ['TASKS', 'tasks', TASKS]] as const) {
     await coordinator.register({ artifact_id: `${kind}-I-0001`, kind: name, canonical_path: `artifacts/iterations/I-0001/${name}.md`, owner: 'spec-kit', scope: { type: 'iteration', iteration_id: 'I-0001' }, base_commit: '0'.repeat(40) }, content);
   }
   requests = [];
   passes = 1;
   converge = () => undefined;
   remaining = [];
+  corrected = null;
   oracle = { ready: true, reason: '' };
 });
 afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
@@ -381,10 +385,56 @@ describe('convergence', () => {
   it('work it reports as missing fails verification, also when an earlier run already listed it', async () => {
     implemented('frontend', {});
     configure([node('process.exit(0)')]);
-    remaining = ['The test file required by REQ-009 does not exist.'];
+    remaining = [{ missing: 'The test file required by REQ-009 does not exist.', quote: 'Every screen MUST have an automated test.' }];
     const output = await run();
     expect(output.verification?.passed).toBe(false);
     expect(output.verification?.findings).toContain('The test file required by REQ-009 does not exist.');
+  });
+  describe('work the approved documents do not ask for', () => {
+    const extra = { missing: 'Add Firefox and WebKit projects.', quote: 'The page must work in every browser.' };
+    beforeEach(() => {
+      implemented('frontend', { 'src/app.js': 'export {}\n' });
+      configure([node('process.exit(0)')]);
+    });
+    it('does not fail verification, and is shown to the reviewer as a suggestion', async () => {
+      remaining = [extra];
+      const output = await run();
+      expect(output.verification).toEqual({ passed: true, findings: '' });
+      expect(output.content).toMatch(/## Suggestions outside the approved scope[\s\S]*Add Firefox and WebKit projects\./);
+    });
+    it('is only set aside after the agent was asked once more for the exact words', async () => {
+      remaining = [{ missing: 'Deleting does nothing.', quote: 'bookmarks can be deleted' }];
+      corrected = [{ missing: 'Deleting does nothing.', quote: 'A person can delete a bookmark.' }];
+      const output = await run();
+      expect(requests).toHaveLength(2);
+      expect(requests[1]?.prompt).toContain('bookmarks can be deleted');
+      expect(output.verification?.passed).toBe(false);
+      expect(output.verification?.findings).toContain('Deleting does nothing.');
+    });
+    it('an item the second answer leaves out is still shown as a suggestion', async () => {
+      remaining = [extra];
+      corrected = [];
+      const output = await run();
+      expect(output.verification?.passed).toBe(true);
+      expect(output.content).toContain('Add Firefox and WebKit projects.');
+    });
+    it('does not travel to the next pass with the work that is missing', async () => {
+      remaining = [extra, { missing: 'Deleting does nothing.', quote: 'A person can delete a bookmark.' }];
+      const output = await run();
+      expect(output.verification?.findings).toContain('Deleting does nothing.');
+      expect(output.verification?.findings).not.toContain('Firefox');
+      expect(output.content).toContain('Firefox');
+    });
+    it('cannot be justified with a task an earlier convergence run added', async () => {
+      const coordinator = openCoordinator(join(dataDir, 'projects/ws-1'));
+      await coordinator.replace('TASKS-I-0001', coordinator.get('TASKS-I-0001').content_hash, `${TASKS}\n## Phase 2: Convergence\n\n- [ ] T002 The page must work in every browser.\n`);
+      remaining = [extra];
+      expect((await run()).verification?.passed).toBe(true);
+    });
+    it('a quote of a word or two proves nothing', async () => {
+      remaining = [{ ...extra, quote: 'Spec' }];
+      expect((await run()).verification?.passed).toBe(true);
+    });
   });
   describe('after it found work missing', () => {
     function commitOnBranch(contents: Record<string, string>) {
@@ -398,7 +448,7 @@ describe('convergence', () => {
     beforeEach(async () => {
       implemented('frontend', { 'src/app.js': 'export {}\n' });
       configure([node('process.exit(0)')]);
-      remaining = ['There are no tests.'];
+      remaining = [{ missing: 'There are no tests.', quote: 'Every screen MUST have an automated test.' }];
       expect((await run()).verification?.passed).toBe(false);
       requests = [];
       remaining = [];

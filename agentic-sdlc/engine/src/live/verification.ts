@@ -38,7 +38,18 @@ export interface VerificationOptions {
 
 const ROLES: readonly RepositoryRole[] = ['backend', 'frontend'];
 
-const Verdict = z.object({ remaining: z.array(z.string().trim().min(1)) });
+const Verdict = z.object({ remaining: z.array(z.object({ missing: z.string().trim().min(1), quote: z.string() })) });
+type Missing = z.output<typeof Verdict>['remaining'][number];
+
+/** Text without markdown emphasis, line breaks or letter case, so that a faithful quote is recognised. */
+const plain = (text: string) => text.replace(/[*_`]/g, '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
+/** The tasks a person approved, without what earlier convergence runs appended: those would justify themselves. */
+const approvedTasks = (tasks: string) => tasks.split(/^#+ .*\bconvergence\b.*$/im)[0] ?? '';
+/** Whether the quote is in an approved document. A word or two would match anything. */
+function isQuoted(quote: string, approved: string): boolean {
+  const wanted = plain(quote);
+  return wanted.split(' ').length >= 3 && approved.includes(wanted);
+}
 /** What converge last found missing, and the code it found it in. */
 const Unconverged = z.object({ code: z.string(), findings: z.string() });
 
@@ -212,12 +223,13 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
     return found;
   }
 
-  async function converge(ctx: PhaseContext, all: Target[], scratch: string): Promise<string> {
+  async function converge(ctx: PhaseContext, all: Target[], scratch: string): Promise<{ missing: string; suggestions: string[] }> {
     const root = resolveInside(join(options.dataDir, 'projects'), ctx.doc.workspace_id);
     const coordinator = openCoordinator(root);
     const id = `TASKS-${ctx.doc.id}`;
     const before = coordinator.read(id);
-    let missing: string[] = [];
+    let missing: Missing[] = [];
+    const suggestions: string[] = [];
     // Without this the reviewer sees a whole checkout and blames the iteration for files that were already there.
     const changed: string[] = [];
     for (const target of all) {
@@ -239,6 +251,8 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
       },
       invoke: async ({ dir, featureDir }) => {
         const at = (file: string) => join(dir, featureDir, file);
+        // Read before the agent can append anything.
+        const approved = plain([readFileSync(at('spec.md'), 'utf8'), readFileSync(at('plan.md'), 'utf8'), approvedTasks(readFileSync(at('tasks.md'), 'utf8'))].join('\n\n'));
         const verdict = await agentFor(options.agent, ctx, 'converge')({
           cwd: dir, access: 'edit', schema: Verdict, signal: ctx.signal,
           prompt: [
@@ -252,13 +266,30 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
             `The implemented code is under code/ (${all.map((t) => `code/${t.role}`).join(', ')}). Read it, change none of it. If work remains, append it to tasks.md as the skill describes. If nothing remains, change nothing.`,
             'The engine has already run the owner\'s build and test commands, and they passed. You have no shell and neither does the implementation agent. Running a command, or recording that one ran, is never missing work: do not append it or return it. Judge only what is in the files.',
             'Then return in `remaining` every piece of work the specification still needs from this code. Include work that an earlier convergence section already lists, unless the code now does it. Return an empty list only if nothing is missing.',
+            'For each item give `missing`, what is missing and where, and `quote`, the exact words of spec.md, plan.md or tasks.md that require it: a whole sentence, copied and not paraphrased. A section that an earlier convergence run added to tasks.md is not a requirement. If no approved words require something, it is an improvement and not missing work.',
           ].join('\n\n'),
         });
-        missing = verdict.remaining;
+        missing = verdict.remaining.filter((item) => isQuoted(item.quote, approved));
+        const unsupported = verdict.remaining.filter((item) => !missing.includes(item));
+        if (unsupported.length === 0) return;
+        // A real gap can be quoted badly, so the agent gets one chance to find the words before an item is set aside.
+        const second = await agentFor(options.agent, ctx, 'converge quotes')({
+          cwd: dir, access: 'read', schema: Verdict, signal: ctx.signal,
+          prompt: [
+            `A review of the code under code/ listed work as missing, but the words it quoted are not in ${at('spec.md')}, ${at('plan.md')} or the approved part of ${at('tasks.md')}.`,
+            data('unsupported', JSON.stringify(unsupported, null, 2)),
+            'For each item, look for the sentence in those files that requires it. Return in `remaining` only the items that have one, with `missing` unchanged and `quote` copied exactly. Leave out the others. Add nothing new. A section about convergence in tasks.md is not a requirement. Change no file.',
+          ].join('\n\n'),
+        });
+        const supported = second.remaining.filter((item) => isQuoted(item.quote, approved));
+        missing.push(...supported);
+        for (const item of unsupported) if (!supported.some((s) => plain(s.missing) === plain(item.missing))) suggestions.push(item.missing);
       },
     });
     const appended = coordinator.read(id).slice(before.length).trim();
-    return [appended, ...missing.map((item) => `- ${item}`)].filter(Boolean).join('\n');
+    // An agent that appended work but returned none contradicts itself, so its own words stand.
+    const unexplained = missing.length + suggestions.length === 0 ? appended : '';
+    return { missing: unexplained || missing.map((item) => `- ${item.missing} (required by: "${item.quote.replace(/\s+/g, ' ').trim()}")`).join('\n'), suggestions };
   }
 
   /** Identifies the content of all targets. An empty commit does not change it. */
@@ -301,6 +332,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
       mkdirSync(join(options.dataDir, 'work'), { recursive: true });
       const scratch = mkdtempSync(join(options.dataDir, 'work', `${ctx.doc.id}-verify-`));
       let remaining = '';
+      let suggestions: string[] = [];
       try {
         for (const target of all) {
           const dir = join(scratch, target.role);
@@ -323,7 +355,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
           if (last?.code === code) {
             findings.push(`The code has not changed since the convergence check found work missing:\n${last.findings}`);
           } else {
-            remaining = await converge(ctx, all, scratch);
+            ({ missing: remaining, suggestions } = await converge(ctx, all, scratch));
             if (remaining) writeFileSync(memo, JSON.stringify({ code, findings: remaining }));
             else rmSync(memo, { force: true });
           }
@@ -339,7 +371,8 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
         `# Verification, pass ${ctx.doc.passes.used}: ${passed ? 'passed' : 'failed'}`,
         `## Commits\n\n${all.map((t) => `- ${t.role}: \`${t.head}\``).join('\n')}`,
         `## Checks\n\n${lines.join('\n')}`,
-        ...(passed ? ['## Convergence\n\nNo remaining work was found.'] : [`## Findings\n\n${data('findings', findings.join('\n\n'))}`]),
+        ...(passed ? ['## Convergence\n\nNo approved work is missing.'] : [`## Findings\n\n${data('findings', findings.join('\n\n'))}`]),
+        ...(suggestions.length > 0 ? [`## Suggestions outside the approved scope\n\nThe reviewing agent named these but could not quote approved words that require them. They did not fail verification. If one is really needed, request a fix.\n\n${data('suggestions', suggestions.map((s) => `- ${s}`).join('\n'))}`] : []),
       ].join('\n\n');
       return { content: `${content}\n`, verification: { passed, findings: findings.join('\n\n') } };
     },

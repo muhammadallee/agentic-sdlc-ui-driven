@@ -86,7 +86,7 @@ await new Promise<void>((resolve) => control.listen(0, '127.0.0.1', resolve));
 const controlAddress = control.address();
 const controlPort = typeof controlAddress === 'object' && controlAddress ? controlAddress.port : 0;
 
-const engine = openEngine({ dataDir, gitlab: { tokenFor: () => Promise.resolve(null), releaseTokenFor: () => Promise.resolve(gl.token) } });
+const engine = openEngine({ dataDir, claimWriter: () => Promise.resolve(), gitlab: { tokenFor: () => Promise.resolve(null), releaseTokenFor: () => Promise.resolve(gl.token) } });
 const auth = createAuth();
 let port = 0;
 const app = buildServer({ engine, auth, port: () => port, uiDir: fileURLToPath(new URL('../../../ui/dist', import.meta.url)) });
