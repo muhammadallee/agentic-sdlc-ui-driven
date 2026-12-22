@@ -133,18 +133,18 @@ function Attempts({ work }: { work: IterationWork }) {
 function Handoff({ iteration, role, act }: { iteration: Iteration; role: Role; act: Act }) {
   const allowed = role === 'owner' || role === 'operator';
   const atRest = iteration.state === 'PAUSED' || iteration.state === 'BLOCKED';
-  const download = () => act(async () => save(`${iteration.id}-handoff.json`, new Blob([JSON.stringify(await api.exportHandoff(iteration.id), null, 2)], { type: 'application/json' })));
+  const download = () => act(async () => { await api.exportHandoff(iteration.id); const { name, content } = await api.downloadPackage(iteration.id); save(name, content); });
   return (
     <section aria-labelledby="handoff-heading" className={`${card} flex flex-col gap-md`}>
       <h2 id="handoff-heading" className="font-h3 text-h3 text-foreground">Continue on another computer</h2>
       {iteration.mode !== 'live' ? <p className={note}>Simulated iterations cannot be handed off.</p> : iteration.handed_off_at ? (
         <>
-          <p className="font-body text-body-sm text-foreground">If the download did not arrive, you can get the same file again.</p>
-          <div><button type="button" className={button.secondary} disabled={!allowed} onClick={download}>Download the file again</button></div>
+          <p className="font-body text-body-sm text-foreground">If the download did not arrive, you can get the package again.</p>
+          <div><button type="button" className={button.secondary} disabled={!allowed} onClick={download}>Download the package again</button></div>
         </>
       ) : (
         <>
-          <p className="font-body text-body-sm text-foreground">The code is pushed to a handoff branch and you get a file with the state, the documents and what has been spent. After that this computer stops working on {iteration.id}. On the other computer, open Workspaces and import the file there.</p>
+          <p className="font-body text-body-sm text-foreground">The code is pushed to a handoff branch and you get the package of this iteration. After that this computer stops working on {iteration.id}. On the other computer, choose Import package and pick the zip.</p>
           <div><button type="button" className={button.secondary} disabled={!allowed || !atRest} onClick={download}>Hand off to another computer</button></div>
           {!atRest && <p className={note}>Pause the iteration first.</p>}
         </>

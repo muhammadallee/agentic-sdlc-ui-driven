@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { answer, approve, button, describe, firstIteration, putAway, review } from './helpers.ts';
+import { answer, approve, button, describe, firstIteration, newIteration, putAway, review } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m6/evidence/screens', import.meta.url));
@@ -64,7 +64,7 @@ test('a defect fix leaves out what the assessment allows and keeps the delivered
   await page.goto(url);
   await deliverAFeature(page);
 
-  await button(page, 'New iteration').click();
+  await newIteration(page);
   await page.getByRole('radio', { name: /^Defect fix/ }).check();
   await button(page, 'Continue').click();
   await page.getByLabel('Title').fill('Deleting twice shows an error');

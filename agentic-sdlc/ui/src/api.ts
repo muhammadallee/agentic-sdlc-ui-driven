@@ -68,8 +68,17 @@ async function downloadPackage(id: string): Promise<{ name: string; content: Blo
   return { name, content: await res.blob() };
 }
 
+async function importPackage(file: Blob): Promise<{ iteration_id: string }> {
+  const res = await fetch('/api/v1/packages', { method: 'POST', headers: { 'content-type': 'application/zip', 'x-csrf-token': csrfToken, 'idempotency-key': crypto.randomUUID() }, body: file });
+  const json = (await res.json()) as { iteration_id: string; error?: { message?: string } };
+  if (!res.ok) throw new ApiError(res.status, json.error?.message ?? res.statusText);
+  return json;
+}
+
 export const api = {
   downloadPackage,
+  importPackage,
+  iteration: (id: string) => request<Iteration>('GET', iterationPath(id)),
   iterations: () => request<Iteration[]>('GET', '/iterations'),
   workspaces: () => request<Workspace[]>('GET', '/workspaces'),
   policy: () => request<Policy>('GET', '/policy'),

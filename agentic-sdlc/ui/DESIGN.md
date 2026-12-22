@@ -95,7 +95,12 @@ Named animations (flow dashes, pulses, icon bob/tilt, slow spin) live in `src/in
 - IDs, counters, hashes and durations are monospace with tabular numbers.
 - Violet (accent) means "a human is needed". Blue means the machine is working. Do not use violet for anything else.
 - Pages use the full width of the window (`page` in `ui.ts`). Long text is held to a readable line length inside its card, and grids gain columns from 1700px. Desktop first; on narrow windows the top nav becomes a horizontal tab strip.
-- Navigation: the tabs on the left (Live Flow, Details, Documents, Code) belong to the open iteration; Workspaces, Releases and Settings are on the right (AUTO-ADR-087).
+- Navigation: the tabs on the left (Live Flow, Details) belong to the open iteration; Workspaces, Releases and Settings are on the right. Overview, Documents and Code are pages inside Details (AUTO-ADR-090).
+- The work queue is folded on the live flow each time a person arrives there. The event log is closed until someone opens it.
+- Focus: one rule in `index.css`, a 1px slate outline for keyboard focus. Fields darken their border instead. Do not add rings to single controls. Hover styles and tooltips depend on the mouse only, never on focus.
+- Errors of an action appear in one notice fixed under the top bar, above dialogs. Problems with a form stay beside the form.
+- Something that cannot be undone asks first, in a dialog, and says what is kept.
+- The live flow is drawn in pixels: lines are level at both ends with rounded corners, and arrowheads are shapes, not stretched markers.
 - A review or question opens by itself once, for someone who may decide it. Closing it leaves its button on the page.
 - Reviews are wide: the document or code on the left, the decision on the right.
 - Every list of choices uses `Select.tsx`, never a native `<select>`.

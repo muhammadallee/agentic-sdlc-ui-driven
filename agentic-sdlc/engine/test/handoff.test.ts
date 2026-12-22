@@ -43,7 +43,7 @@ function machine(name: string) {
   const portable: typeof real = {
     ...real,
     pack: async (...args) => { const bundle = await real.pack(...args); reached(); await slow; return bundle; },
-    unpack: async (bundle) => { unpacked += 1; await real.unpack(bundle); reached(); await slow; },
+    unpack: async (bundle, code) => { unpacked += 1; await real.unpack(bundle, code); reached(); await slow; },
   };
   const engine = openEngine({ dataDir, liveRunner: runner, portable });
   engines.push(engine);
@@ -300,6 +300,56 @@ describe('handing an iteration over', () => {
     const { a } = await workOnA();
     const bundle = await a.engine.exportHandoff(owner, 'I-0001');
     expect(bundle.jobs).toEqual([expect.objectContaining({ phase: 'requirements', status: 'succeeded' })]);
+  });
+});
+
+describe('a package of a live iteration', () => {
+  const head = (m: Machine) => git(['rev-parse', branch], { gitDir: repositoryPath(m.dataDir, ws, 'I-0001', 'frontend') }).then((c) => c.trim());
+  it('brings a canceled iteration back with its commits, even if the branch was changed since', async () => {
+    const { a, commit } = await workOnA();
+    const { bytes } = await a.engine.exportPackage(owner, 'I-0001');
+    command(a, { type: 'cancel' });
+    await git(['update-ref', branch, 'refs/heads/main'], { gitDir: repositoryPath(a.dataDir, ws, 'I-0001', 'frontend') });
+    await a.engine.importPackage(owner, bytes);
+    expect(await head(a)).toBe(commit);
+    expect(a.engine.getIteration('I-0001').state).toBe('PAUSED');
+    command(a, { type: 'resume' });
+    await a.engine.step();
+  });
+  it('exporting one publishes nothing and keeps the lease', async () => {
+    const { a } = await workOnA();
+    const before = await git(['ls-remote', '--', remote]);
+    await a.engine.exportPackage(owner, 'I-0001');
+    expect(await git(['ls-remote', '--', remote])).toBe(before);
+    expect(a.engine.getIteration('I-0001').handed_off_at ?? null).toBeNull();
+  });
+  it('after a handoff it carries on elsewhere without needing the handoff branch', async () => {
+    const { a, commit } = await workOnA();
+    await a.engine.exportHandoff(owner, 'I-0001');
+    const { bytes } = await a.engine.exportPackage(owner, 'I-0001');
+    await git(['update-ref', '-d', 'refs/heads/agentic-handoff/i-0001'], { gitDir: remote });
+    const b = machine('b');
+    await b.engine.importPackage(owner, bytes);
+    expect(await head(b)).toBe(commit);
+    expect(b.engine.getIteration('I-0001')).toMatchObject({ state: 'PAUSED', handed_off_at: null });
+  });
+  it('is refused elsewhere while the first computer still writes to the workspace', async () => {
+    const { a } = await workOnA();
+    await portability({ dataDir: a.dataDir, configFor: config, envFor: () => Promise.resolve({}) }).claim(ws);
+    const { bytes } = await a.engine.exportPackage(owner, 'I-0001');
+    const b = machine('b');
+    await expect(b.engine.importPackage(owner, bytes)).rejects.toThrow(/being worked on from/);
+    expect(b.engine.listIterations()).toEqual([]);
+  });
+  it('needs no commits in it when the branch is still at the base', async () => {
+    const { a } = await workOnA();
+    const gitDir = repositoryPath(a.dataDir, ws, 'I-0001', 'frontend');
+    const base = (await git(['rev-parse', 'refs/heads/main'], { gitDir })).trim();
+    await git(['update-ref', branch, base], { gitDir });
+    await a.engine.exportHandoff(owner, 'I-0001');
+    const b = machine('b');
+    await b.engine.importPackage(owner, (await a.engine.exportPackage(owner, 'I-0001')).bytes);
+    expect(await head(b)).toBe(base);
   });
 });
 

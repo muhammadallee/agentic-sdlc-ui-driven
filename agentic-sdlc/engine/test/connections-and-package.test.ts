@@ -4,10 +4,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inflateRawSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openEngine, type Actor, type Engine } from '../src/index.ts';
 import { repositoryPath } from '../src/live/repositories.ts';
+import { unzip as read, zip } from '../src/platform/zip.ts';
 import { startFakeGitLab, type FakeGitLab } from './fixtures/fake-gitlab.ts';
 
 const owner: Actor = { id: 'ali', role: 'owner' };
@@ -128,15 +128,10 @@ describe('the projects of a workspace', () => {
 
 function unzip(bytes: Uint8Array): Map<string, { data: Buffer; mode: number }> {
   const buffer = Buffer.from(bytes);
-  const end = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   const found = new Map<string, { data: Buffer; mode: number }>();
-  let at = buffer.readUInt32LE(end + 16);
-  for (let n = buffer.readUInt16LE(end + 10); n > 0; n--) {
-    const [packed, name, extra, comment] = [buffer.readUInt32LE(at + 20), buffer.readUInt16LE(at + 28), buffer.readUInt16LE(at + 30), buffer.readUInt16LE(at + 32)];
-    const local = buffer.readUInt32LE(at + 42);
-    const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
-    found.set(buffer.subarray(at + 46, at + 46 + name).toString('utf8'), { data: inflateRawSync(buffer.subarray(start, start + packed)), mode: buffer.readUInt32LE(at + 38) >>> 16 });
-    at += 46 + name + extra + comment;
+  for (const [path, data] of read(bytes, () => true, 1e8)) {
+    const central = buffer.lastIndexOf(Buffer.from(path, 'utf8')) - 46;
+    found.set(path, { data, mode: buffer.readUInt32LE(central + 38) >>> 16 });
   }
   return found;
 }
@@ -154,7 +149,7 @@ describe('exporting a package', () => {
     const { name, bytes } = await engine.exportPackage(owner, id);
     expect(name).toBe('I-0001-saved-links-v2.zip');
     const files = unzip(bytes);
-    expect([...files.keys()]).toEqual(['README.md', 'documents/01-requirements.md', 'manifest.json']);
+    expect([...files.keys()]).toEqual(['README.md', 'documents/01-requirements.md', 'iteration.json', 'manifest.json']);
     expect(files.get('documents/01-requirements.md')?.data.toString()).toBe(engine.readArtifact(id, 'requirements', 1));
     expect(files.get('README.md')?.data.toString()).toContain('simulated run');
     const manifest = JSON.parse(files.get('manifest.json')?.data.toString() ?? '') as { files: { path: string; sha256: string }[] };
@@ -183,5 +178,104 @@ describe('exporting a package', () => {
     expect((files.get('code/frontend/run.sh')?.mode ?? 0) & 0o111).toBe(0o111);
     expect(files.has('code/frontend/link')).toBe(false);
     expect(JSON.parse(files.get('manifest.json')?.data.toString() ?? '')).toMatchObject({ repositories: [{ role: 'frontend', commit: git('rev-parse', 'HEAD'), left_out: ['link'] }] });
+  });
+});
+
+describe('importing a package', () => {
+  let other: { dataDir: string; engine: Engine } | null = null;
+  afterEach(() => {
+    other?.engine.close();
+    if (other) rmSync(other.dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    other = null;
+  });
+  const elsewhere = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentic-other-'));
+    other = { dataDir: dir, engine: openEngine({ dataDir: dir }) };
+    return other.engine;
+  };
+  const run = (e: Engine, id: string, command: Parameters<Engine['execute']>[2]) => e.execute(owner, id, command, { ...key(), expected_revision: e.getIteration(id).revision });
+  async function atG1(): Promise<string> {
+    const { iteration_id: id } = engine.createIteration(owner, { workspace_id: workspace(), title: 'Saved links', flow: 'feature', requirements: 'Save links.' }, key());
+    run(engine, id, { type: 'start' });
+    await engine.runUntilIdle();
+    return id;
+  }
+  it('an empty computer gets the workspace, the documents and the open gate, and goes on from there', async () => {
+    const id = await atG1();
+    const { bytes } = await engine.exportPackage(operator, id);
+    const target = elsewhere();
+    expect(await target.importPackage(owner, bytes)).toEqual({ iteration_id: id });
+    expect(target.listWorkspaces().map((w) => w.name)).toEqual(['Links']);
+    expect(target.getIteration(id)).toMatchObject({ state: 'WAITING_GATE', gate: { id: 'G1' }, title: 'Saved links' });
+    expect(target.readArtifact(id, 'requirements', 1)).toBe(engine.readArtifact(id, 'requirements', 1));
+    run(target, id, { type: 'decide_gate', gate_id: 'G1', decision: { action: 'APPROVE' } });
+    await target.runUntilIdle();
+    expect(target.getIteration(id).gates.G1?.status).toBe('APPROVED');
+  });
+  it('a canceled iteration comes back as it was, and an open one is never overwritten', async () => {
+    const id = await atG1();
+    const { bytes } = await engine.exportPackage(owner, id);
+    await expect(engine.importPackage(owner, bytes)).rejects.toThrow(/still open.*Cancel it first/);
+    run(engine, id, { type: 'cancel' });
+    const { revision } = engine.getIteration(id);
+    await engine.importPackage(owner, bytes);
+    expect(engine.getIteration(id)).toMatchObject({ state: 'WAITING_GATE', gate: { id: 'G1' } });
+    expect(engine.getIteration(id).revision).toBeGreaterThan(revision);
+  });
+  it('work that was under way waits for a person to resume it', async () => {
+    const { iteration_id: id } = engine.createIteration(owner, { workspace_id: workspace(), title: 'Saved links', flow: 'feature', requirements: 'Save links.' }, key());
+    run(engine, id, { type: 'start' });
+    const { bytes } = await engine.exportPackage(owner, id);
+    const target = elsewhere();
+    await target.importPackage(owner, bytes);
+    expect(target.getIteration(id).state).toBe('PAUSED');
+    await target.runUntilIdle();
+    expect(target.getIteration(id).state).toBe('PAUSED');
+    run(target, id, { type: 'resume' });
+    await target.runUntilIdle();
+    expect(target.getIteration(id).state).toBe('WAITING_GATE');
+  });
+  it('is for an owner, because the package says what was approved', async () => {
+    const { bytes } = await engine.exportPackage(owner, await atG1());
+    await expect(elsewhere().importPackage(operator, bytes)).rejects.toThrow(/may not import/);
+  });
+  it('an id that is another iteration here is refused', async () => {
+    const { bytes } = await engine.exportPackage(owner, await atG1());
+    const target = elsewhere();
+    const ws = target.createWorkspace(owner, { name: 'Other' }, key()).id;
+    target.createIteration(owner, { workspace_id: ws, title: 'Mine', flow: 'feature', requirements: 'x' }, key());
+    await expect(target.importPackage(owner, bytes)).rejects.toThrow(/already has an iteration I-0001 \(Mine\)/);
+  });
+  it('one that was unpacked and packed again as a folder still works, and an edited or older one does not', async () => {
+    const { bytes } = await engine.exportPackage(owner, await atG1());
+    const entries = [...read(bytes, () => true, 1e8)].map(([path, data]) => ({ path, data }));
+    const target = elsewhere();
+    await expect(target.importPackage(owner, zip(entries.filter((e) => e.path !== 'iteration.json')))).rejects.toThrow(/Export it again/);
+    const edited = entries.map((e) => (e.path === 'iteration.json' ? { ...e, data: Buffer.from(e.data.toString().replace('Save links.', 'Drop links.')) } : e));
+    await expect(target.importPackage(owner, zip(edited))).rejects.toThrow(/changed after it was exported/);
+    await target.importPackage(owner, zip(entries.map((e) => ({ ...e, path: `my package/${e.path}` }))));
+    expect(target.listIterations()).toHaveLength(1);
+  });
+});
+
+describe('reading a zip', () => {
+  const some = zip([{ path: 'a.txt', data: Buffer.from('hello '.repeat(100)) }, { path: 'empty', data: Buffer.alloc(0) }]);
+  it('gives back what was packed, and only what was asked for', () => {
+    expect([...read(some, () => true, 1000)].map(([p, d]) => [p, d.length])).toEqual([['a.txt', 600], ['empty', 0]]);
+    expect([...read(some, (p) => p === 'empty', 1000).keys()]).toEqual(['empty']);
+  });
+  it('refuses what is too large, cut off, damaged or not a zip', () => {
+    expect(() => read(some, () => true, 599)).toThrow(/more than is allowed/);
+    expect(() => read(some.subarray(0, 60), () => true, 1000)).toThrow(/damaged/);
+    expect(() => read(Buffer.from('not a zip'), () => true, 1000)).toThrow(/damaged/);
+    const flipped = Buffer.from(some);
+    flipped.writeUInt8((flipped.at(40) ?? 0) ^ 0xff, 40);
+    expect(() => read(flipped, () => true, 1000)).toThrow(/damaged/);
+  });
+  it('refuses a file that claims to be smaller than it is', () => {
+    const lying = Buffer.from(some);
+    const central = lying.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    lying.writeUInt32LE(5, central + 24);
+    expect(() => read(lying, () => true, 1000)).toThrow(/damaged/);
   });
 });

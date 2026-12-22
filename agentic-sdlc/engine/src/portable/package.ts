@@ -1,7 +1,8 @@
 /**
  * What an iteration produced, as one zip a person can keep, share or unpack: the current documents, the code on the
  * iteration branch of each repository, a readable summary and a manifest with checksums.
- * It is a copy. Unlike a handoff, it changes nothing here and cannot be imported.
+ * It is a copy: exporting changes nothing here. `iteration.json` and `git/` hold the state and the commits, and make
+ * that the package can be imported again.
  */
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -9,10 +10,15 @@ import { existsSync } from 'node:fs';
 import { EngineError } from '../engine/errors.ts';
 import type { IterationDoc, PhaseName } from '../engine/types.ts';
 import { git, iterationBranch, repositoryPath, type RepositoryRole } from '../live/repositories.ts';
-import { zip, type ZipEntry } from '../platform/zip.ts';
+import { unzip, zip, type ZipEntry } from '../platform/zip.ts';
+import type { CodeBundles, HandoffBundle } from './handoff.ts';
 
 /** Past this a person should clone the repository instead. */
 export const MAX_PACKAGE_BYTES = 200 * 1024 * 1024;
+/** What the state and the commits in a package may take together once they are unpacked. */
+const MAX_IMPORT_BYTES = 512 * 1024 * 1024;
+const STATE = 'iteration.json';
+const bundlePath = (role: RepositoryRole) => `git/${role}.bundle`;
 /** The zip format used here counts files in 16 bits. */
 const MAX_PACKAGE_FILES = 60_000;
 
@@ -84,11 +90,14 @@ function readme(doc: IterationDoc, workspace: string, documents: string[], repos
     '## Documents', '', ...(documents.length > 0 ? documents.map((d) => `- ${d}`) : ['None yet.']), '',
     '## Code', '', ...(code.length > 0 ? code : ['No code on this computer for this iteration.']), '',
     '## Decisions', '', ...(gates.length > 0 ? gates : ['No gate has been decided yet.']), '',
+    '## Going on with it', '',
+    'Import this zip in Mission Control with Import package. It puts the iteration back as it was when this was exported.',
+    'iteration.json holds its state and git/ its commits. Leave both as they are.', '',
     'manifest.json lists every file with its SHA-256 checksum.', '',
   ].join('\n');
 }
 
-export async function buildPackage(input: { dataDir: string; doc: IterationDoc; workspace: string; documents: PackageDocument[] }): Promise<{ name: string; bytes: Uint8Array }> {
+export async function buildPackage(input: { dataDir: string; doc: IterationDoc; workspace: string; documents: PackageDocument[]; state: HandoffBundle; code: CodeBundles }): Promise<{ name: string; bytes: Uint8Array }> {
   const { dataDir, doc } = input;
   const repositories: PackagedRepository[] = [];
   for (const role of ROLES) {
@@ -102,6 +111,8 @@ export async function buildPackage(input: { dataDir: string; doc: IterationDoc; 
     { path: 'README.md', data: Buffer.from(readme(doc, input.workspace, documents.map((d) => d.path), repositories), 'utf8') },
     ...documents,
     ...repositories.flatMap((r) => r.files),
+    { path: STATE, data: Buffer.from(JSON.stringify(input.state), 'utf8') },
+    ...ROLES.flatMap((role) => { const data = input.code[role]; return data ? [{ path: bundlePath(role), data }] : []; }),
   ];
   const manifest = {
     schema_version: 1, iteration_id: doc.id, title: doc.title, workspace: input.workspace, state: doc.state, simulated: doc.mode !== 'live',
@@ -110,4 +121,28 @@ export async function buildPackage(input: { dataDir: string; doc: IterationDoc; 
   };
   const slug = doc.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
   return { name: `${doc.id}${slug ? `-${slug}` : ''}.zip`, bytes: zip([...content, { path: 'manifest.json', data: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8') }]) };
+}
+
+/** The state and the commits in a package. The state still has to be verified; the commits are checked against it. */
+export function openPackage(bytes: Uint8Array): { state: unknown; code: CodeBundles } {
+  // Someone who unpacked it and packed the folder again has one folder around everything.
+  const inPackage = (path: string) => /^(?:[^/]+\/)?(iteration\.json|git\/(?:backend|frontend)\.bundle)$/.exec(path)?.[1];
+  let files: Map<string, Buffer>;
+  try {
+    files = new Map([...unzip(bytes, (path) => inPackage(path) !== undefined, MAX_IMPORT_BYTES)].map(([path, data]) => [inPackage(path) ?? path, data]));
+  } catch (e) {
+    throw new EngineError('invalid', `This package cannot be read: ${e instanceof Error ? e.message : String(e)}.`);
+  }
+  const state = files.get(STATE);
+  if (!state) throw new EngineError('invalid', 'This zip is not a package that can be imported. A package exported by an older version holds no state. Export it again.');
+  const code: CodeBundles = {};
+  for (const role of ROLES) {
+    const data = files.get(bundlePath(role));
+    if (data) code[role] = data;
+  }
+  try {
+    return { state: JSON.parse(state.toString('utf8')) as unknown, code };
+  } catch {
+    throw new EngineError('invalid', 'The state in this package cannot be read. Export it again.');
+  }
 }

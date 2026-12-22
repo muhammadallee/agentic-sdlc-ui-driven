@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openEngine, type Engine } from '../src/engine/engine.ts';
 import { PhaseBlockedError } from '../src/engine/phase-runner.ts';
-import { PHASES } from '../src/engine/types.ts';
+import { PHASES, phasesOf } from '../src/engine/types.ts';
 import { openJournal } from '../src/journal/db.ts';
 import type { HandoffBundle, Portability } from '../src/portable/handoff.ts';
 import { startFakeGitLab, type FakeGitLab } from './fixtures/fake-gitlab.ts';
@@ -119,11 +119,11 @@ describe('engine.releases', () => {
       const waiting = new Promise<void>((resolve) => void (finish = resolve));
       let unpacked = 0;
       const portable = {
-        claim: () => Promise.resolve(), pack: () => Promise.reject(new Error('not used')),
+        claim: () => Promise.resolve(), pack: () => Promise.reject(new Error('not used')), snapshot: () => Promise.reject(new Error('not used')),
         read: (value: unknown) => value as HandoffBundle,
         unpack: () => { unpacked += 1; return waiting; },
       } satisfies Portability;
-      const start = (e: Engine) => e.importHandoff(owner, { workspace: { id: ws, name: 'Links' }, iteration: { id: 'I-0002', workspace_id: ws, policy_hash: e.policy.hash, revision: 1 }, jobs: [], agent_runs: [] });
+      const start = (e: Engine) => e.importHandoff(owner, { workspace: { id: ws, name: 'Links' }, iteration: { id: 'I-0002', workspace_id: ws, policy_hash: e.policy.hash, revision: 1, flow: 'feature', state: 'PAUSED', phases: Object.fromEntries(phasesOf('feature').map((p) => [p, { status: 'PENDING' }])) }, jobs: [], agent_runs: [] });
       return { portable, start, finish, count: () => unpacked };
     }
     it('an import waits its turn while a release is being authorized', async () => {

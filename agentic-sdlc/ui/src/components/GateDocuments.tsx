@@ -58,7 +58,7 @@ export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<I
     <div className="flex flex-col gap-sm">
       <div role="tablist" aria-label="Documents in this gate" className="flex flex-wrap gap-xs border-b border-border">
         {covered.map((v) => (
-          <button key={v.path} type="button" role="tab" aria-selected={v.path === open?.path} className={`font-label text-label px-md py-sm -mb-px border-b-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${v.path === open?.path ? 'border-primary text-foreground' : 'border-transparent text-foreground-muted hover:text-foreground'}`}
+          <button key={v.path} type="button" role="tab" aria-selected={v.path === open?.path} className={`font-label text-label px-md py-sm -mb-px border-b-2 cursor-pointer ${v.path === open?.path ? 'border-primary text-foreground' : 'border-transparent text-foreground-muted hover:text-foreground'}`}
             onClick={() => { setSelected(v.path); setShowChanges(false); }}>
             {phaseLabels[v.phase] ?? v.phase}{viewed.has(v.path) && <span aria-hidden="true"> ✓</span>}{viewed.has(v.path) && <span className="sr-only"> (viewed)</span>}
           </button>

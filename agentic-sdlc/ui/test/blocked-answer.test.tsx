@@ -16,7 +16,7 @@ const iteration = {
 } as unknown as Iteration;
 const show = () => {
   vi.spyOn(api, 'work').mockResolvedValue({ budget: { limit_usd: 10, spent_usd: 0 }, runs: [], attempts: [] } as never);
-  return render(<IterationView view="live-flow" onView={() => undefined} iteration={iteration} policy={{ gates: {} } as unknown as Policy} events={[]} role="owner" act={(fn) => void fn()} onReviewGate={() => undefined} onAnswerQuestion={() => undefined} />);
+  return render(<IterationView view="live-flow" onView={() => undefined} onCancel={() => undefined} iteration={iteration} policy={{ gates: {} } as unknown as Policy} events={[]} role="owner" act={(fn) => void fn()} onReviewGate={() => undefined} onAnswerQuestion={() => undefined} />);
 };
 
 it('a blocked iteration can be continued with an answer for the agents', () => {

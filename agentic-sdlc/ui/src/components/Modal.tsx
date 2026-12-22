@@ -45,7 +45,7 @@ export function Modal({ eyebrow, title, onClose, children, footer, size = 'narro
             <span className="font-mono text-mono text-accent tabular-nums">{eyebrow}</span>
             <h2 id={titleId} className="font-h2 text-h2 text-foreground mt-xs break-words">{title}</h2>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close dialog" className="inline-flex items-center justify-center w-8 h-8 rounded-md bg-surface hover:bg-border text-foreground-muted hover:text-foreground border border-border transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <button type="button" onClick={onClose} aria-label="Close dialog" className="inline-flex items-center justify-center w-8 h-8 rounded-md bg-surface hover:bg-border text-foreground-muted hover:text-foreground border border-border transition-colors cursor-pointer shrink-0">
             <X size={16} aria-hidden="true" />
           </button>
         </header>

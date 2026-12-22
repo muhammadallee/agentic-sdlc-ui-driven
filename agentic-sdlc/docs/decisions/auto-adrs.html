@@ -49,14 +49,14 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 <body>
 <header>
 <h1>Decisions made for you</h1>
-<p>While this project was being built, open questions were settled with sensible defaults instead of stopping to ask. There are 88 of them. The ones that matter most come first, and you can overturn any default. A thicker line on the left means a bigger impact on you.</p>
+<p>While this project was being built, open questions were settled with sensible defaults instead of stopping to ask. There are 90 of them. The ones that matter most come first, and you can overturn any default. A thicker line on the left means a bigger impact on you.</p>
 </header>
 <main>
 <form id="filters">
 <label class="wide">Search<input type="search" id="search" placeholder="For example: token"></label>
 <label>Impact<select id="impact"><option value="">All</option><option value="high">High impact</option><option value="medium">Medium impact</option><option value="low">Low impact</option></select></label>
 <label>Importance<select id="importance"><option value="">All</option><option value="first">Read first</option><option value="useful">Good to know</option><option value="background">Background</option></select></label>
-<label>Topic<select id="topic"><option value="">All</option><option value="Agents">Agents</option><option value="Approvals">Approvals</option><option value="Cost">Cost</option><option value="Database">Database</option><option value="GitLab">GitLab</option><option value="Product design">Product design</option><option value="Quality checks">Quality checks</option><option value="Recovery">Recovery</option><option value="Releases">Releases</option><option value="Security">Security</option><option value="Technology">Technology</option><option value="Ways of working">Ways of working</option></select></label>
+<label>Topic<select id="topic"><option value="">All</option><option value="Agents">Agents</option><option value="Approvals">Approvals</option><option value="Cost">Cost</option><option value="Database">Database</option><option value="GitLab">GitLab</option><option value="Moving work">Moving work</option><option value="Product design">Product design</option><option value="Quality checks">Quality checks</option><option value="Recovery">Recovery</option><option value="Releases">Releases</option><option value="Security">Security</option><option value="Technology">Technology</option><option value="Ways of working">Ways of working</option></select></label>
 <label>Order<select id="order"><option value="importance">Importance, then impact</option><option value="impact">Impact, then importance</option><option value="newest">Newest first</option></select></label>
 <label class="check wide"><input type="checkbox" id="action">Only show ones I may need to act on</label>
 <label class="check wide"><input type="checkbox" id="replaced">Include replaced decisions</label>
@@ -928,7 +928,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 <p class="tags"><span class="impact">Medium impact</span><span>Product design</span><span>Involved you</span><span>No. 087, 2026-12-22</span></p>
 
 <dl><div><dt>What was decided</dt><dd>One set of tabs belongs to the iteration you are looking at. The other covers workspaces, releases and settings. A review opens once when it needs you.</dd></div><div><dt>What it means for you</dt><dd>If you close a review, its button stays on the page. The old &quot;Home&quot; and &quot;Agents &amp; recovery&quot; pages are gone.</dd></div></dl>
-<details><summary>Full technical record</summary><pre>- Status: Accepted (owner's request)
+<details><summary>Full technical record</summary><pre>- Status: Accepted (owner's request). Where Documents and Code are is replaced by AUTO-ADR-090
 - Date: 2026-12-22 · Milestone: after M7
 - Question: How should the pages be arranged so that they match the supplied sample and the natural order of the work?
 - Context: The owner found the page unlike the sample, disorganised and narrow, with no document preview and no review that opens on its own.
@@ -937,7 +937,21 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: &quot;Home&quot; and &quot;Agents &amp; recovery&quot; are gone. Their contents are in Workspaces, Settings and Details. The flow graph shows only what the journal records, unlike the sample's invented timings.
 - Revisit when: People work on many iterations at once and need an inbox.</pre></details>
 </article>
-<article id="d073" class="low" data-order="57" data-number="073" data-impact="low" data-importance="useful" data-topic="Quality checks" data-action="no" data-replaced="no">
+<article id="d089" class="medium" data-order="57" data-number="089" data-impact="medium" data-importance="useful" data-topic="Moving work" data-action="yes" data-replaced="no">
+<h3>The zip you export is the zip you import</h3>
+<p class="tags"><span class="impact">Medium impact</span><span>Moving work</span><span>Involved you</span><span>No. 089, 2026-12-22</span></p>
+
+<dl><div><dt>What was decided</dt><dd>The package holds the state and the commits too. Importing it brings everything back, with no workspace or iteration needed first.</dd></div><div><dt>What it means for you</dt><dd>An open or completed iteration is never overwritten. A canceled one comes back as it was, and running work waits for Resume. To move live work to another computer, use the hand off button.</dd></div><div class="action"><dt>What you may need to do</dt><dd>Import packages only from people you trust. They carry approvals and are not signed.</dd></div></dl>
+<details><summary>Full technical record</summary><pre>- Status: Accepted (owner's request)
+- Date: 2026-12-22 · Milestone: after M7
+- Question: Export gave a zip and import took a JSON file. How do they become one thing, and what does an import do?
+- Context: The owner expects to import what was exported, without creating anything first, and to export while canceling so that the work can be picked up again.
+- Decision: The zip also carries the state (the same record as a handoff, with its integrity hash) and the commits of the iteration branch as git bundles. A handoff now downloads this zip too. Importing brings the workspace, documents, commits, approvals, attempts and costs. What waited for a person still waits; what was running is paused. It takes the place only of the same iteration when that one was canceled or handed off, never of an open or completed one. Owner only. A live import takes the writer lease, so it is refused while another computer holds it. Canceling asks first, with &quot;export the package first&quot; ticked, and cancels nothing if the export fails.
+- Alternatives considered: Overwriting an open iteration (loses work silently). Giving a clashing iteration a new number (the number is in branch names and documents). Resuming at once after an import (it would spend money unasked). Releasing the lease when an iteration is canceled (others in the workspace may need it).
+- Impact: Everyone who may export now gets the state too, which they can already see on the page. The hash finds damage, not forgery. A live iteration that was canceled can be picked up on the same computer; to move it, hand it off instead of canceling.
+- Revisit when: Packages come from people the owner does not know, or numbers clash often between computers.</pre></details>
+</article>
+<article id="d073" class="low" data-order="58" data-number="073" data-impact="low" data-importance="useful" data-topic="Quality checks" data-action="no" data-replaced="no">
 <h3>The reviewer accepts the libraries the tool itself requires</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Quality checks</span><span>Chosen by default</span><span>No. 073, 2026-12-19</span></p>
 
@@ -953,7 +967,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: One fewer false finding for every backend. The memo that stops the check running again on unchanged code is not keyed by the prompt, so an iteration that was already stopped by this finding needs a changed commit before the check runs again.
 - Revisit when: Other mandatory dependencies appear (for example the scanner plugins) and the list in the prompt should come from the conformance rules themselves.</pre></details>
 </article>
-<article id="d057" class="low" data-order="58" data-number="057" data-impact="low" data-importance="useful" data-topic="Quality checks" data-action="no" data-replaced="no">
+<article id="d057" class="low" data-order="59" data-number="057" data-impact="low" data-importance="useful" data-topic="Quality checks" data-action="no" data-replaced="no">
 <h3>The requirements checklist appears with the plan</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Quality checks</span><span>Chosen by default</span><span>No. 057, 2026-12-17</span></p>
 
@@ -969,12 +983,12 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: One more agent call per planning run, about one US cent on the cheapest model.
 - Revisit when: Reviewers routinely ignore the list.</pre></details>
 </article>
-<article id="d088" class="low" data-order="59" data-number="088" data-impact="low" data-importance="useful" data-topic="Product design" data-action="no" data-replaced="no">
+<article id="d088" class="low" data-order="60" data-number="088" data-impact="low" data-importance="useful" data-topic="Product design" data-action="no" data-replaced="no">
 <h3>You can export an iteration as a zip</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Product design</span><span>Involved you</span><span>No. 088, 2026-12-22</span></p>
 
-<dl><div><dt>What was decided</dt><dd>The zip holds the documents, the code and a fingerprint of each file.</dd></div><div><dt>What it means for you</dt><dd>It is for reading and sharing. To continue the work on another computer, use a handoff instead.</dd></div></dl>
-<details><summary>Full technical record</summary><pre>- Status: Accepted (owner's request)
+<dl><div><dt>What was decided</dt><dd>The zip holds the documents, the code and a fingerprint of each file.</dd></div><div><dt>What it means for you</dt><dd>It can also be imported again, see decision 089.</dd></div></dl>
+<details><summary>Full technical record</summary><pre>- Status: Accepted (owner's request). &quot;Cannot be imported&quot; is replaced by AUTO-ADR-089
 - Date: 2026-12-22 · Milestone: after M7
 - Question: What is in an exported package, and how does it differ from a handoff?
 - Context: Documents and code could only be read on the page or in GitLab. A handoff file moves the work and stops it here.
@@ -983,7 +997,21 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: The package cannot be imported. It contains everything on the branch, so it deserves the same care as the repository.
 - Revisit when: Someone needs a signed package, or one for a whole release.</pre></details>
 </article>
-<article id="d086" class="low" data-order="60" data-number="086" data-impact="low" data-importance="useful" data-topic="GitLab" data-action="yes" data-replaced="no">
+<article id="d090" class="low" data-order="61" data-number="090" data-impact="low" data-importance="useful" data-topic="Product design" data-action="no" data-replaced="no">
+<h3>A calmer page</h3>
+<p class="tags"><span class="impact">Low impact</span><span>Product design</span><span>Involved you</span><span>No. 090, 2026-12-22</span></p>
+
+<dl><div><dt>What was decided</dt><dd>Documents and Code moved into Details. The list of iterations folds on the live flow, events are in a closed log, and focus borders are thin.</dd></div><div><dt>What it means for you</dt><dd>Errors now appear in one notice above everything, even above a dialog.</dd></div></dl>
+<details><summary>Full technical record</summary><pre>- Status: Accepted (owner's request)
+- Date: 2026-12-22 · Milestone: after M7
+- Question: How to read the owner's remarks about the top menu, side bar, focus borders, events and errors?
+- Context: Documents and Code stood beside Live Flow although they are details of the iteration. Every control showed a thick blue ring when focused, and tooltips stayed open after a click.
+- Decision: The top menu keeps Live Flow and Details; Documents and Code are pages inside Details. The queue is folded each time a person arrives on the live flow and stays open there once they open it, until they leave. Keyboard focus is a thin slate outline, fields darken their border. Tooltips and hover styles follow the mouse only. Events are in a closed &quot;Log&quot;. &quot;Error messages are displayed on top&quot; was read as: errors of an action appear above everything, dialogs included, wherever the page is scrolled.
+- Alternatives considered: No focus mark at all (keyboard users would be lost). Remembering the open queue on the live flow for ever (the owner asked for it to fold on arrival).
+- Impact: The lists of documents and code are one click further away. Tooltips in the flow are not shown for keyboard focus; the same text is in the panel below the graph.
+- Revisit when: Errors are wanted beside the control that caused them instead.</pre></details>
+</article>
+<article id="d086" class="low" data-order="62" data-number="086" data-impact="low" data-importance="useful" data-topic="GitLab" data-action="yes" data-replaced="no">
 <h3>GitLab descriptions are readable</h3>
 <p class="tags"><span class="impact">Low impact</span><span>GitLab</span><span>Chosen by default</span><span>No. 086, 2026-12-22</span></p>
 
@@ -997,7 +1025,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: If the journal is lost, projects are no longer recognised as ours. They can still be connected, with their settings left alone.
 - Revisit when: Two installations have to share the setup of one product.</pre></details>
 </article>
-<article id="d040" class="medium" data-order="61" data-number="040" data-impact="medium" data-importance="background" data-topic="Agents" data-action="no" data-replaced="no">
+<article id="d040" class="medium" data-order="63" data-number="040" data-impact="medium" data-importance="background" data-topic="Agents" data-action="no" data-replaced="no">
 <h3>Planning may add interface documents</h3>
 <p class="tags"><span class="impact">Medium impact</span><span>Agents</span><span>Chosen by default</span><span>No. 040, 2026-12-17</span></p>
 
@@ -1011,7 +1039,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: New Spec Kit outputs still have to be added deliberately.
 - Revisit when: The pinned Spec Kit version changes.</pre></details>
 </article>
-<article id="d032" class="medium" data-order="62" data-number="032" data-impact="medium" data-importance="background" data-topic="Security" data-action="no" data-replaced="no">
+<article id="d032" class="medium" data-order="64" data-number="032" data-impact="medium" data-importance="background" data-topic="Security" data-action="no" data-replaced="no">
 <h3>GitLab tokens are entered in the terminal</h3>
 <p class="tags"><span class="impact">Medium impact</span><span>Security</span><span>Chosen by default</span><span>No. 032, 2026-12-17</span></p>
 
@@ -1025,7 +1053,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: One terminal command, once per GitLab instance.
 - Revisit when: A settings screen is built in M6.</pre></details>
 </article>
-<article id="d027" class="medium" data-order="63" data-number="027" data-impact="medium" data-importance="background" data-topic="Security" data-action="no" data-replaced="no">
+<article id="d027" class="medium" data-order="65" data-number="027" data-impact="medium" data-importance="background" data-topic="Security" data-action="no" data-replaced="no">
 <h3>You sign in with a link that works once</h3>
 <p class="tags"><span class="impact">Medium impact</span><span>Security</span><span>Chosen by default</span><span>No. 027, 2026-12-17</span></p>
 
@@ -1039,7 +1067,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: After restarting the service you use the new link. Anything that can read your files as your OS user can act as you; this is already a stated limit of local mode.
 - Revisit when: Anyone wants to run Mission Control for more than one person.</pre></details>
 </article>
-<article id="d008" class="medium" data-order="64" data-number="008" data-impact="medium" data-importance="background" data-topic="GitLab" data-action="no" data-replaced="yes">
+<article id="d008" class="medium" data-order="66" data-number="008" data-impact="medium" data-importance="background" data-topic="GitLab" data-action="no" data-replaced="yes">
 <h3>GitLab 16.11 was the first assumed version</h3>
 <p class="tags"><span class="impact">Medium impact</span><span>GitLab</span><span>Chosen by default</span><span>No. 008, 2026-12-17</span></p>
 <p class="replaced">Replaced or settled by <a href="#d076">decision 076</a>.</p>
@@ -1053,7 +1081,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: Safe on 16.11 and later. If the instance is actually 17.x nothing breaks. Upgrading the instance is worth raising with its administrator.
 - Revisit when: The exact version from `GET /api/v4/version` is known.</pre></details>
 </article>
-<article id="d011" class="medium" data-order="65" data-number="011" data-impact="medium" data-importance="background" data-topic="Agents" data-action="no" data-replaced="no">
+<article id="d011" class="medium" data-order="67" data-number="011" data-impact="medium" data-importance="background" data-topic="Agents" data-action="no" data-replaced="no">
 <h3>Missing Spec Kit features are reported, never faked</h3>
 <p class="tags"><span class="impact">Medium impact</span><span>Agents</span><span>Chosen by default</span><span>No. 011, 2026-12-17</span></p>
 
@@ -1067,7 +1095,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: The compatibility report carries the verdict per command.
 - Revisit when: The Spec Kit version changes.</pre></details>
 </article>
-<article id="d012" class="medium" data-order="66" data-number="012" data-impact="medium" data-importance="background" data-topic="Agents" data-action="no" data-replaced="no">
+<article id="d012" class="medium" data-order="68" data-number="012" data-impact="medium" data-importance="background" data-topic="Agents" data-action="no" data-replaced="no">
 <h3>Spec Kit runs away from your repositories</h3>
 <p class="tags"><span class="impact">Medium impact</span><span>Agents</span><span>Chosen by default</span><span>No. 012, 2026-12-17</span></p>
 
@@ -1081,7 +1109,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: Spec Kit never touches delivery branches.
 - Revisit when: Spec Kit requires a git repository to function.</pre></details>
 </article>
-<article id="d005" class="medium" data-order="67" data-number="005" data-impact="medium" data-importance="background" data-topic="Product design" data-action="no" data-replaced="no">
+<article id="d005" class="medium" data-order="69" data-number="005" data-impact="medium" data-importance="background" data-topic="Product design" data-action="no" data-replaced="no">
 <h3>The plan wins over the prototype</h3>
 <p class="tags"><span class="impact">Medium impact</span><span>Product design</span><span>Chosen by default</span><span>No. 005, 2026-12-17</span></p>
 
@@ -1095,7 +1123,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: A few dialogs get extra fields compared with the mockup. Nothing to reverse.
 - Revisit when: Never for G5. The rest only if the plan changes.</pre></details>
 </article>
-<article id="d023" class="medium" data-order="68" data-number="023" data-impact="medium" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
+<article id="d023" class="medium" data-order="70" data-number="023" data-impact="medium" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
 <h3>Spec Kit is fixed at version 1.5.1</h3>
 <p class="tags"><span class="impact">Medium impact</span><span>Technology</span><span>Involved you</span><span>No. 023, 2026-12-17</span></p>
 
@@ -1109,7 +1137,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: Nothing to migrate, because nothing was built on Spec Kit yet. If you run `specify` by hand you will still get 0.15.0.
 - Revisit when: A later release has something we need. Re-run S2 first.</pre></details>
 </article>
-<article id="d019" class="medium" data-order="69" data-number="019" data-impact="medium" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
+<article id="d019" class="medium" data-order="71" data-number="019" data-impact="medium" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
 <h3>The tool runs Claude through its command line program</h3>
 <p class="tags"><span class="impact">Medium impact</span><span>Technology</span><span>Chosen by default</span><span>No. 019, 2026-12-17</span></p>
 
@@ -1123,7 +1151,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: Runs are bounded by dollars and wall-clock time, not by turn count.
 - Revisit when: We need a hard turn limit, or the CLI's stream format changes.</pre></details>
 </article>
-<article id="d003" class="medium" data-order="70" data-number="003" data-impact="medium" data-importance="background" data-topic="Database" data-action="no" data-replaced="no">
+<article id="d003" class="medium" data-order="72" data-number="003" data-impact="medium" data-importance="background" data-topic="Database" data-action="no" data-replaced="no">
 <h3>Early tests used the free Oracle database</h3>
 <p class="tags"><span class="impact">Medium impact</span><span>Database</span><span>Involved you</span><span>No. 003, 2026-12-17</span></p>
 
@@ -1137,7 +1165,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: Needs Docker running and a few GB of disk. Results prove compatibility with Oracle Database Free, not with a specific production Oracle release.
 - Revisit when: The organisation names its production Oracle version.</pre></details>
 </article>
-<article id="d002" class="medium" data-order="71" data-number="002" data-impact="medium" data-importance="background" data-topic="GitLab" data-action="no" data-replaced="no">
+<article id="d002" class="medium" data-order="73" data-number="002" data-impact="medium" data-importance="background" data-topic="GitLab" data-action="no" data-replaced="no">
 <h3>Early GitLab tests used gitlab.com</h3>
 <p class="tags"><span class="impact">Medium impact</span><span>GitLab</span><span>Involved you</span><span>No. 002, 2026-12-17</span></p>
 
@@ -1151,7 +1179,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: A green result on gitlab.com is necessary but not sufficient. The same spike must be re-run on the self-hosted instance before M2 is called done.
 - Revisit when: Access to the self-hosted instance is available.</pre></details>
 </article>
-<article id="d043" class="low" data-order="72" data-number="043" data-impact="low" data-importance="background" data-topic="Releases" data-action="no" data-replaced="no">
+<article id="d043" class="low" data-order="74" data-number="043" data-impact="low" data-importance="background" data-topic="Releases" data-action="no" data-replaced="no">
 <h3>Each release has its own documents branch</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Releases</span><span>Chosen by default</span><span>No. 043, 2026-12-17</span></p>
 
@@ -1165,7 +1193,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: A canceled release can leave an open merge request behind for a person to close.
 - Revisit when: Cancellation grows a step that closes the merge requests it opened.</pre></details>
 </article>
-<article id="d045" class="low" data-order="73" data-number="045" data-impact="low" data-importance="background" data-topic="Releases" data-action="no" data-replaced="no">
+<article id="d045" class="low" data-order="75" data-number="045" data-impact="low" data-importance="background" data-topic="Releases" data-action="no" data-replaced="no">
 <h3>Word documents are kept simple</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Releases</span><span>Chosen by default</span><span>No. 045, 2026-12-17</span></p>
 
@@ -1179,7 +1207,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: No tables or images in release documents for now.
 - Revisit when: A document needs formatting the writer does not have.</pre></details>
 </article>
-<article id="d010" class="low" data-order="74" data-number="010" data-impact="low" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
+<article id="d010" class="low" data-order="76" data-number="010" data-impact="low" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
 <h3>The tool was built in a local folder first</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Technology</span><span>Chosen by default</span><span>No. 010, 2026-12-17</span></p>
 
@@ -1193,7 +1221,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: None on M0/M1. M2 owns the distribution decision.
 - Revisit when: M2 starts provisioning real projects.</pre></details>
 </article>
-<article id="d013" class="low" data-order="75" data-number="013" data-impact="low" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
+<article id="d013" class="low" data-order="77" data-number="013" data-impact="low" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
 <h3>Generated backends use Java 21</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Technology</span><span>Chosen by default</span><span>No. 013, 2026-12-17</span></p>
 
@@ -1207,7 +1235,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: One compiler setting. Easy to change before M3.
 - Revisit when: S4 completes, and again when M3 generates the first backend.</pre></details>
 </article>
-<article id="d015" class="low" data-order="76" data-number="015" data-impact="low" data-importance="background" data-topic="Ways of working" data-action="no" data-replaced="no">
+<article id="d015" class="low" data-order="78" data-number="015" data-impact="low" data-importance="background" data-topic="Ways of working" data-action="no" data-replaced="no">
 <h3>Screens come before commands</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Ways of working</span><span>Chosen by default</span><span>No. 015, 2026-12-17</span></p>
 
@@ -1221,7 +1249,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: Every capability is reachable from the UI the day it exists.
 - Revisit when: Not expected to change.</pre></details>
 </article>
-<article id="d026" class="low" data-order="77" data-number="026" data-impact="low" data-importance="background" data-topic="Product design" data-action="no" data-replaced="no">
+<article id="d026" class="low" data-order="79" data-number="026" data-impact="low" data-importance="background" data-topic="Product design" data-action="no" data-replaced="no">
 <h3>Waiting for your architecture choice is shown as &quot;waiting clarification&quot;</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Product design</span><span>Chosen by default</span><span>No. 026, 2026-12-17</span></p>
 
@@ -1235,7 +1263,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: CLI and UI show &quot;waiting clarification&quot; at that point, and the UI shows the selection screen.
 - Revisit when: It proves confusing in use.</pre></details>
 </article>
-<article id="d001" class="low" data-order="78" data-number="001" data-impact="low" data-importance="background" data-topic="Product design" data-action="no" data-replaced="no">
+<article id="d001" class="low" data-order="80" data-number="001" data-impact="low" data-importance="background" data-topic="Product design" data-action="no" data-replaced="no">
 <h3>The React prototype is the main design</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Product design</span><span>Involved you</span><span>No. 001, 2026-12-17</span></p>
 
@@ -1249,7 +1277,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: M1 ports the existing components with little redesign. If you later prefer the right rail, gate and clarification screens need re-layout; the engine and API are unaffected.
 - Revisit when: A new design package is supplied.</pre></details>
 </article>
-<article id="d006" class="low" data-order="79" data-number="006" data-impact="low" data-importance="background" data-topic="Product design" data-action="no" data-replaced="no">
+<article id="d006" class="low" data-order="81" data-number="006" data-impact="low" data-importance="background" data-topic="Product design" data-action="no" data-replaced="no">
 <h3>Gemini and outside font services were removed</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Product design</span><span>Chosen by default</span><span>No. 006, 2026-12-17</span></p>
 
@@ -1263,7 +1291,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: Mission Control works offline and needs no Gemini key.
 - Revisit when: A feature genuinely needs an external service.</pre></details>
 </article>
-<article id="d007" class="low" data-order="80" data-number="007" data-impact="low" data-importance="background" data-topic="Product design" data-action="yes" data-replaced="no">
+<article id="d007" class="low" data-order="82" data-number="007" data-impact="low" data-importance="background" data-topic="Product design" data-action="yes" data-replaced="no">
 <h3>The Dubai font is not included</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Product design</span><span>Chosen by default</span><span>No. 007, 2026-12-17</span></p>
 
@@ -1277,7 +1305,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: On most machines text renders in Plus Jakarta Sans, so line lengths differ slightly from a Dubai rendering. Reversible by adding the font files.
 - Revisit when: You confirm the Dubai licence covers this use.</pre></details>
 </article>
-<article id="d016" class="low" data-order="81" data-number="016" data-impact="low" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
+<article id="d016" class="low" data-order="83" data-number="016" data-impact="low" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
 <h3>TypeScript 6 is used instead of 7</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Technology</span><span>Chosen by default</span><span>No. 016, 2026-12-17</span></p>
 
@@ -1291,7 +1319,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: Nothing visible. The ported UI code compiles under 6.0.3 instead of 7.
 - Revisit when: typescript-eslint supports TypeScript 7.</pre></details>
 </article>
-<article id="d017" class="low" data-order="82" data-number="017" data-impact="low" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
+<article id="d017" class="low" data-order="84" data-number="017" data-impact="low" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
 <h3>Data is stored with better-sqlite3</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Technology</span><span>Chosen by default</span><span>No. 017, 2026-12-17</span></p>
 
@@ -1305,7 +1333,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: One native dependency.
 - Revisit when: `node:sqlite` is stable on the Node version we pin.</pre></details>
 </article>
-<article id="d014" class="low" data-order="83" data-number="014" data-impact="low" data-importance="background" data-topic="Technology" data-action="no" data-replaced="yes">
+<article id="d014" class="low" data-order="85" data-number="014" data-impact="low" data-importance="background" data-topic="Technology" data-action="no" data-replaced="yes">
 <h3>Library versions were to be chosen by testing</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Technology</span><span>Chosen by default</span><span>No. 014, 2026-12-17</span></p>
 <p class="replaced">Replaced or settled by <a href="#d017">decision 017</a>.</p>
@@ -1319,7 +1347,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: Recorded in `toolchain.lock.json`, which you approve at the M0 review.
 - Revisit when: S0 completes.</pre></details>
 </article>
-<article id="d020" class="low" data-order="84" data-number="020" data-impact="low" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
+<article id="d020" class="low" data-order="86" data-number="020" data-impact="low" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
 <h3>Docker was left alone when it stopped responding</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Technology</span><span>Chosen by default</span><span>No. 020, 2026-12-17</span></p>
 
@@ -1333,7 +1361,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: &quot;Runs against real Oracle&quot; and &quot;runs on Linux&quot; are unproven at the M0 review.
 - Revisit when: Docker is working.</pre></details>
 </article>
-<article id="d022" class="low" data-order="85" data-number="022" data-impact="low" data-importance="background" data-topic="Product design" data-action="no" data-replaced="no">
+<article id="d022" class="low" data-order="87" data-number="022" data-impact="low" data-importance="background" data-topic="Product design" data-action="no" data-replaced="no">
 <h3>The design package was copied, not moved</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Product design</span><span>Chosen by default</span><span>No. 022, 2026-12-17</span></p>
 
@@ -1347,7 +1375,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: One tracked copy. You can delete the root one whenever you like.
 - Revisit when: Never.</pre></details>
 </article>
-<article id="d029" class="low" data-order="86" data-number="029" data-impact="low" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
+<article id="d029" class="low" data-order="88" data-number="029" data-impact="low" data-importance="background" data-topic="Technology" data-action="no" data-replaced="no">
 <h3>Browser tests use the Chrome you already have</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Technology</span><span>Chosen by default</span><span>No. 029, 2026-12-17</span></p>
 
@@ -1361,7 +1389,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.86rem/1.6 inherit;font-fam
 - Impact: E2E needs Chrome present. CI would install it or switch the channel.
 - Revisit when: We set up CI, or need Firefox or WebKit coverage.</pre></details>
 </article>
-<article id="d004" class="low" data-order="87" data-number="004" data-impact="low" data-importance="background" data-topic="Cost" data-action="no" data-replaced="no">
+<article id="d004" class="low" data-order="89" data-number="004" data-impact="low" data-importance="background" data-topic="Cost" data-action="no" data-replaced="no">
 <h3>Early tests could make a few paid Claude calls</h3>
 <p class="tags"><span class="impact">Low impact</span><span>Cost</span><span>Involved you</span><span>No. 004, 2026-12-17</span></p>
 

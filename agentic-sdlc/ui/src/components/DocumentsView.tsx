@@ -82,7 +82,7 @@ export function DocumentsView({ iteration, role, first, onReview }: { iteration:
             return (
               <li key={v.phase}>
                 <button type="button" aria-current={on || undefined} onClick={() => select(v.path)}
-                  className={`w-full flex items-start gap-md px-lg py-md text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${on ? 'bg-primary-muted' : 'hover:bg-surface-sunken'}`}>
+                  className={`w-full flex items-start gap-md px-lg py-md text-left cursor-pointer -outline-offset-2 ${on ? 'bg-primary-muted' : 'hover:bg-surface-sunken'}`}>
                   <span className={`material-symbols-outlined text-[18px] mt-px shrink-0 ${s.tone}`} aria-hidden="true">{s.icon}</span>
                   <span className="min-w-0">
                     <span className="block font-h3 text-h3 text-foreground">{phaseLabels[v.phase]}</span>

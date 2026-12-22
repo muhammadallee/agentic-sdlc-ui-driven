@@ -19,6 +19,7 @@ import { button, card, field, page, sunken } from './ui.ts';
 interface Props {
   view: IterationTab;
   onView: (view: IterationTab) => void;
+  onCancel: () => void;
   workspaceName?: string;
   iteration: Iteration;
   policy: Policy;
@@ -31,9 +32,9 @@ interface Props {
 
 const runnable = new Set(['RUNNING', 'WAITING_CLARIFICATION', 'WAITING_GATE', 'VERIFYING']);
 
-function Controls({ iteration, role, act }: Pick<Props, 'iteration' | 'role' | 'act'>) {
+function Controls({ iteration, role, act, onCancel }: Pick<Props, 'iteration' | 'role' | 'act' | 'onCancel'>) {
   const can = role === 'owner' || role === 'operator';
-  const send = (action: 'start' | 'pause' | 'resume' | 'cancel') => act(() => api.control(iteration.id, action, iteration.revision));
+  const send = (action: 'start' | 'pause' | 'resume') => act(() => api.control(iteration.id, action, iteration.revision));
   const s = iteration.state;
   if (s === 'COMPLETED' || s === 'CANCELED') return null;
   return (
@@ -41,7 +42,7 @@ function Controls({ iteration, role, act }: Pick<Props, 'iteration' | 'role' | '
       {s === 'READY' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('start')}>Start</button>}
       {runnable.has(s) && <button type="button" className={button.secondary} disabled={!can} onClick={() => send('pause')}>Pause</button>}
       {s === 'PAUSED' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('resume')}>Resume</button>}
-      <button type="button" className={button.secondary} disabled={!can} onClick={() => send('cancel')}>Cancel iteration</button>
+      <button type="button" className={button.secondary} disabled={!can} onClick={onCancel}>Cancel iteration</button>
     </div>
   );
 }
@@ -109,6 +110,8 @@ function Chip({ iteration }: { iteration: Iteration }) {
   return <span className={`inline-flex items-center gap-xs font-label text-label px-sm py-xs rounded-full ${tone}`}><span className={`w-2 h-2 rounded-full ${dot}`} aria-hidden="true" />{text}</span>;
 }
 
+const pages: [IterationTab, string][] = [['details', 'Overview'], ['documents', 'Documents'], ['code', 'Code']];
+
 export function IterationView(props: Props) {
   const { iteration, policy, events, view, role, act, onReviewGate, onAnswerQuestion } = props;
   const work = useWork(iteration);
@@ -136,16 +139,16 @@ export function IterationView(props: Props) {
           <h1 className="font-display text-display text-foreground text-balance break-words mt-sm">{iteration.title}</h1>
         </div>
         <div className="flex flex-wrap gap-sm">
-          <button type="button" className={button.secondary} title="The documents and the code of this iteration, as one zip file" onClick={() => act(async () => { const { name, content } = await api.downloadPackage(iteration.id); save(name, content); })}>
+          <button type="button" className={button.secondary} title="The documents, the code and the state of this iteration, as one zip file. It can be imported again." onClick={() => act(async () => { const { name, content } = await api.downloadPackage(iteration.id); save(name, content); })}>
             <span className="material-symbols-outlined text-[16px]" aria-hidden="true">download</span>Export package
           </button>
-          {!iteration.handed_off_at && <Controls iteration={iteration} role={role} act={act} />}
+          {!iteration.handed_off_at && <Controls iteration={iteration} role={role} act={act} onCancel={props.onCancel} />}
         </div>
       </header>
 
       {iteration.handed_off_at ? (
         <div role="status" data-testid="handed-off" className="bg-warning-muted text-on-warning-muted rounded-lg p-lg font-body text-body">
-          This iteration was handed off to another computer on {new Date(iteration.handed_off_at).toLocaleString()}. It will not change here unless you import a handoff back.
+          This iteration was handed off to another computer on {new Date(iteration.handed_off_at).toLocaleString()}. It will not change here unless you import its package back.
         </div>
       ) : (
         <>
@@ -165,6 +168,14 @@ export function IterationView(props: Props) {
         </>
       )}
 
+      {view !== 'live-flow' && (
+        <nav aria-label="Details" className="flex gap-xs border-b border-border -mb-sm">
+          {pages.map(([id, label]) => (
+            <button key={id} type="button" aria-current={view === id ? 'page' : undefined} onClick={() => props.onView(id)}
+              className={`font-label text-label px-md py-sm -mb-px border-b-2 cursor-pointer ${view === id ? 'border-primary text-foreground font-semibold' : 'border-transparent text-foreground-muted hover:text-foreground'}`}>{label}</button>
+          ))}
+        </nav>
+      )}
       {view === 'live-flow' && <LiveFlow iteration={iteration} work={work} events={events} onReviewGate={() => onReviewGate()} onAnswer={() => { if (openQuestion) onAnswerQuestion(openQuestion.id); }} />}
       {view === 'details' && <DetailsView iteration={iteration} work={work} role={role} act={act} onOpenDocument={(path) => { setDocument(path); props.onView('documents'); }} />}
       {view === 'documents' && <DocumentsView iteration={iteration} role={role} first={document} onReview={onReviewGate} />}

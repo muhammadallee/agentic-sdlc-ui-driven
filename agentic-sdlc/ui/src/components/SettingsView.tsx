@@ -85,7 +85,7 @@ export function SettingsView({ actor, policy, section, onSection }: { actor: Act
             {sections.map((s) => (
               <li key={s.id}>
                 <button type="button" aria-current={section === s.id || undefined} onClick={() => onSection(s.id)}
-                  className={`w-full inline-flex items-center gap-sm px-md py-sm rounded-md font-label text-label text-left cursor-pointer border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${section === s.id ? 'bg-primary-muted text-on-primary-muted border-primary/30' : 'border-transparent text-foreground-muted hover:text-foreground hover:bg-surface-sunken'}`}>
+                  className={`w-full inline-flex items-center gap-sm px-md py-sm rounded-md font-label text-label text-left cursor-pointer border ${section === s.id ? 'bg-primary-muted text-on-primary-muted border-primary/30' : 'border-transparent text-foreground-muted hover:text-foreground hover:bg-surface-sunken'}`}>
                   <span className="material-symbols-outlined text-[18px]" aria-hidden="true">{s.icon}</span>{s.label}
                 </button>
               </li>

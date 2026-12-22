@@ -21,6 +21,17 @@ export async function describe(page: Page, title: string, requirements: string):
   await page.getByLabel('Requirements', { exact: true }).fill(requirements);
 }
 
+/** The live flow folds the work queue away. */
+export async function newIteration(page: Page): Promise<void> {
+  await button(page, 'Show the work queue').click();
+  await button(page, 'New iteration').click();
+}
+/** Documents and code are pages inside Details. */
+export async function details(page: Page, tab: 'Overview' | 'Documents' | 'Code'): Promise<void> {
+  await button(page, 'Details').click();
+  await page.getByRole('navigation', { name: 'Details' }).getByRole('button', { name: tab }).click();
+}
+
 /** A dialog opens by itself when something starts to wait. After it was closed, or for a second look, there is the button. */
 async function opened(page: Page, dialog: Locator, open: string): Promise<Locator> {
   await expect(dialog.or(button(page, open)).first()).toBeAttached({ timeout: 30_000 });

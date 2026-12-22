@@ -364,7 +364,16 @@
 
 088 | useful | low | Product design | You can export an iteration as a zip
 = The zip holds the documents, the code and a fingerprint of each file.
-> It is for reading and sharing. To continue the work on another computer, use a handoff instead.
+> It can also be imported again, see decision 089.
+
+089 | useful | medium | Moving work | The zip you export is the zip you import
+= The package holds the state and the commits too. Importing it brings everything back, with no workspace or iteration needed first.
+> An open or completed iteration is never overwritten. A canceled one comes back as it was, and running work waits for Resume. To move live work to another computer, use the hand off button.
+! Import packages only from people you trust. They carry approvals and are not signed.
+
+090 | useful | low | Product design | A calmer page
+= Documents and Code moved into Details. The list of iterations folds on the live flow, events are in a closed log, and focus borders are thin.
+> Errors now appear in one notice above everything, even above a dialog.
 
 086 | useful | low | GitLab | GitLab descriptions are readable
 = The long code beside each project was a workspace ID in the description. It now says what the project is for.

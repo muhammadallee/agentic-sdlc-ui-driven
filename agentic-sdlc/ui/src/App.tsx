@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, connectSession } from './api.ts';
+import { CancelDialog, ImportDialog } from './components/PackageDialogs.tsx';
 import { ClarifyDialog } from './components/ClarifyDialog.tsx';
 import { GateDialog } from './components/GateDialog.tsx';
 import { IterationView } from './components/IterationView.tsx';
@@ -13,6 +14,7 @@ import { TopBar, isIterationTab, type View } from './components/TopBar.tsx';
 import { WorkQueueSidebar } from './components/WorkQueueSidebar.tsx';
 import { WorkspacesView } from './components/WorkspacesView.tsx';
 import { card } from './components/ui.ts';
+import { save } from './download.ts';
 import { needsPerson } from './flow.ts';
 import { useLiveData, type LiveData } from './useLiveData.ts';
 import type { Actor, GateId, Iteration } from './types.ts';
@@ -80,6 +82,8 @@ type DialogState =
   | { kind: 'question'; iterationId: string; id: string }
   | { kind: 'iteration'; workspaceId?: string }
   | { kind: 'workspace' }
+  | { kind: 'import' }
+  | { kind: 'cancel'; iterationId: string }
   | null;
 
 /** What an iteration asks of a person right now that has a dialog, with a key that changes for every new request. */
@@ -111,7 +115,7 @@ function Console({ actor, data, events, connected, failure, refresh, onSessionLo
 
   const act = useCallback((fn: () => Promise<unknown>) => {
     setNotice(null);
-    fn().then(
+    return fn().then(
       () => { setDialog(null); void refresh(); },
       (e: unknown) => {
         if (e instanceof ApiError && e.status === 401) return onSessionLost();
@@ -149,17 +153,30 @@ function Console({ actor, data, events, connected, failure, refresh, onSessionLo
   const dialogIteration = dialog && 'iterationId' in dialog ? data.iterations.find((i) => i.id === dialog.iterationId) : undefined;
   const question = dialog?.kind === 'question' ? dialogIteration?.questions?.items.find((q) => q.id === dialog.id) : undefined;
   const importFile = (file: File) => act(async () => {
+    // A package is a zip. An older version handed iterations over as JSON, and those files still work.
     let bundle: unknown;
-    try {
-      bundle = JSON.parse(await file.text());
-    } catch {
-      throw new Error(`${file.name} is not a handoff file.`);
+    if (/\.json$/i.test(file.name)) {
+      try {
+        bundle = JSON.parse(await file.text());
+      } catch {
+        throw new Error(`${file.name} cannot be read. Choose the zip that Export package saved.`);
+      }
     }
-    const { iteration_id } = await api.importHandoff(bundle);
+    const { iteration_id } = bundle === undefined ? await api.importPackage(file) : await api.importHandoff(bundle);
     await refresh();
     setSelectedId(iteration_id);
     setView('live-flow');
   });
+  const cancel = (id: string, exportFirst: boolean) => act(async () => {
+    // If the export fails, nothing is canceled.
+    if (exportFirst) {
+      const { name, content } = await api.downloadPackage(id);
+      save(name, content);
+    }
+    // Asked again: running work may have moved on while the package was made.
+    await api.control(id, 'cancel', (await api.iteration(id)).revision);
+  });
+  const startImport = () => setDialog({ kind: 'import' });
   const changeView = (next: View) => {
     // Once an iteration is on screen it stays there, even if a newer one arrives.
     if (isIterationTab(next) && iteration) setSelectedId(iteration.id);
@@ -172,18 +189,12 @@ function Console({ actor, data, events, connected, failure, refresh, onSessionLo
     <div className="min-h-screen flex flex-col animate-page-enter">
       <TopBar actor={actor} view={view} onView={changeView} connected={connected} simulated={onIteration && iteration.mode !== 'live'} hasIterations={data.iterations.length > 0} />
       <div className="flex-1 flex flex-col md:flex-row">
-        {onIteration && <WorkQueueSidebar iterations={data.iterations} workspaces={data.workspaces} selectedId={iteration.id} onSelect={open} onNew={() => setDialog({ kind: 'iteration', workspaceId: iteration.workspace_id })} canCreate={canCreate} />}
+        {onIteration && <WorkQueueSidebar key={view === 'live-flow' ? 'flow' : 'pages'} folded={view === 'live-flow'} onImport={actor.role === 'owner' ? startImport : undefined} iterations={data.iterations} workspaces={data.workspaces} selectedId={iteration.id} onSelect={open} onNew={() => setDialog({ kind: 'iteration', workspaceId: iteration.workspace_id })} canCreate={canCreate} />}
         <main className="flex-1 min-w-0">
-          {(notice || failure) && (
-            <div role="alert" className="m-lg bg-warning-muted text-on-warning-muted rounded-md p-md font-body text-body-sm flex items-start justify-between gap-md">
-              <span>{notice ?? `The latest state could not be loaded: ${failure}`}</span>
-              {notice && <button type="button" className="font-label text-label underline cursor-pointer" onClick={() => setNotice(null)}>Dismiss</button>}
-            </div>
-          )}
           {onIteration ? (
             <>
               {view !== 'live-flow' && <PhaseTimeline iteration={iteration} />}
-              <IterationView key={iteration.id} view={view} onView={changeView} iteration={iteration} workspaceName={data.workspaces.find((w) => w.id === iteration.workspace_id)?.name} policy={data.policy} events={events} role={actor.role} act={act}
+              <IterationView key={iteration.id} view={view} onView={changeView} onCancel={() => setDialog({ kind: 'cancel', iterationId: iteration.id })} iteration={iteration} workspaceName={data.workspaces.find((w) => w.id === iteration.workspace_id)?.name} policy={data.policy} events={events} role={actor.role} act={act}
                 onReviewGate={(start = 'review') => { if (iteration.gate) setDialog({ kind: 'gate', iterationId: iteration.id, gateId: iteration.gate.id, start }); }}
                 onAnswerQuestion={(id) => setDialog({ kind: 'question', iterationId: iteration.id, id })} />
             </>
@@ -193,10 +204,20 @@ function Console({ actor, data, events, connected, failure, refresh, onSessionLo
             <SettingsView actor={actor} policy={data.policy} section={section} onSection={setSection} />
           ) : (
             <WorkspacesView workspaces={data.workspaces} iterations={data.iterations} selectedId={workspaceId} role={actor.role} canCreate={canCreate} onSelect={setWorkspaceId}
-              onNewWorkspace={() => setDialog({ kind: 'workspace' })} onNewIteration={(id) => setDialog({ kind: 'iteration', workspaceId: id })} onOpenIteration={open} onOpenSettings={openSettings} onImport={importFile} />
+              onNewWorkspace={() => setDialog({ kind: 'workspace' })} onNewIteration={(id) => setDialog({ kind: 'iteration', workspaceId: id })} onOpenIteration={open} onOpenSettings={openSettings} onImport={startImport} />
           )}
         </main>
       </div>
+      {(notice || failure) && (
+        // Above everything, dialogs included, and in view wherever the page is scrolled to.
+        <div role="alert" className="fixed top-[68px] inset-x-lg z-[70] mx-auto max-w-[720px] bg-danger-muted text-on-danger-muted border border-danger/40 rounded-lg shadow-lg px-lg py-md font-body text-body flex items-start gap-md">
+          <span className="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">error</span>
+          <span className="flex-1 min-w-0 break-words max-h-[40vh] overflow-y-auto">{notice ?? `The latest state could not be loaded: ${failure}`}</span>
+          {notice && <button type="button" className="font-label text-label underline cursor-pointer shrink-0 py-0.5" onClick={() => setNotice(null)}>Dismiss</button>}
+        </div>
+      )}
+      {dialog?.kind === 'import' && <ImportDialog onClose={() => setDialog(null)} onImport={importFile} />}
+      {dialog?.kind === 'cancel' && dialogIteration && <CancelDialog iteration={dialogIteration} onClose={() => setDialog(null)} onConfirm={(exportFirst) => cancel(dialogIteration.id, exportFirst)} />}
       {dialog?.kind === 'workspace' && (
         <NewWorkspaceDialog onClose={() => setDialog(null)} onCreated={(w) => { setWorkspaceId(w.id); setView('workspaces'); setDialog(null); void refresh(); }} />
       )}

@@ -996,7 +996,7 @@ A default never changes an immutable control from the implementation plan: Oracl
 
 ## AUTO-ADR-087: The pages follow the work, and a review opens by itself
 
-- Status: Accepted (owner's request)
+- Status: Accepted (owner's request). Where Documents and Code are is replaced by AUTO-ADR-090
 - Date: 2026-12-22 · Milestone: after M7
 - Question: How should the pages be arranged so that they match the supplied sample and the natural order of the work?
 - Context: The owner found the page unlike the sample, disorganised and narrow, with no document preview and no review that opens on its own.
@@ -1007,7 +1007,7 @@ A default never changes an immutable control from the implementation plan: Oracl
 
 ## AUTO-ADR-088: An iteration can be exported as a zip of documents and code
 
-- Status: Accepted (owner's request)
+- Status: Accepted (owner's request). "Cannot be imported" is replaced by AUTO-ADR-089
 - Date: 2026-12-22 · Milestone: after M7
 - Question: What is in an exported package, and how does it differ from a handoff?
 - Context: Documents and code could only be read on the page or in GitLab. A handoff file moves the work and stops it here.
@@ -1015,3 +1015,25 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Including the git history (large, and GitLab has it). Reusing the handoff file (it carries approvals and state).
 - Impact: The package cannot be imported. It contains everything on the branch, so it deserves the same care as the repository.
 - Revisit when: Someone needs a signed package, or one for a whole release.
+
+## AUTO-ADR-089: The exported package can be imported, and it is the only file to know about
+
+- Status: Accepted (owner's request)
+- Date: 2026-12-22 · Milestone: after M7
+- Question: Export gave a zip and import took a JSON file. How do they become one thing, and what does an import do?
+- Context: The owner expects to import what was exported, without creating anything first, and to export while canceling so that the work can be picked up again.
+- Decision: The zip also carries the state (the same record as a handoff, with its integrity hash) and the commits of the iteration branch as git bundles. A handoff now downloads this zip too. Importing brings the workspace, documents, commits, approvals, attempts and costs. What waited for a person still waits; what was running is paused. It takes the place only of the same iteration when that one was canceled or handed off, never of an open or completed one. Owner only. A live import takes the writer lease, so it is refused while another computer holds it. Canceling asks first, with "export the package first" ticked, and cancels nothing if the export fails.
+- Alternatives considered: Overwriting an open iteration (loses work silently). Giving a clashing iteration a new number (the number is in branch names and documents). Resuming at once after an import (it would spend money unasked). Releasing the lease when an iteration is canceled (others in the workspace may need it).
+- Impact: Everyone who may export now gets the state too, which they can already see on the page. The hash finds damage, not forgery. A live iteration that was canceled can be picked up on the same computer; to move it, hand it off instead of canceling.
+- Revisit when: Packages come from people the owner does not know, or numbers clash often between computers.
+
+## AUTO-ADR-090: A calmer page: fewer tabs, a folded queue, quiet focus, errors on top
+
+- Status: Accepted (owner's request)
+- Date: 2026-12-22 · Milestone: after M7
+- Question: How to read the owner's remarks about the top menu, side bar, focus borders, events and errors?
+- Context: Documents and Code stood beside Live Flow although they are details of the iteration. Every control showed a thick blue ring when focused, and tooltips stayed open after a click.
+- Decision: The top menu keeps Live Flow and Details; Documents and Code are pages inside Details. The queue is folded each time a person arrives on the live flow and stays open there once they open it, until they leave. Keyboard focus is a thin slate outline, fields darken their border. Tooltips and hover styles follow the mouse only. Events are in a closed "Log". "Error messages are displayed on top" was read as: errors of an action appear above everything, dialogs included, wherever the page is scrolled.
+- Alternatives considered: No focus mark at all (keyboard users would be lost). Remembering the open queue on the live flow for ever (the owner asked for it to fold on arrival).
+- Impact: The lists of documents and code are one click further away. Tooltips in the flow are not shown for keyboard focus; the same text is in the panel below the graph.
+- Revisit when: Errors are wanted beside the control that caused them instead.

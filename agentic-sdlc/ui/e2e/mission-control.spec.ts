@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { approve, button, describe, firstIteration, putAway, question, review } from './helpers.ts';
+import { approve, button, describe, details, firstIteration, newIteration, putAway, question, review } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m1/evidence/screens', import.meta.url));
@@ -115,7 +115,7 @@ test('a feature goes from intake to completed, surviving a killed service while 
 
   await expect(page.getByTestId('spending')).toBeVisible();
 
-  await button(page, 'Documents').click();
+  await details(page, 'Documents');
   await expect(page.getByRole('navigation', { name: 'Documents' }).getByRole('button')).not.toHaveCount(0);
   await page.getByRole('navigation', { name: 'Documents' }).getByRole('button', { name: /^Requirements/ }).click();
   await expect(page.getByRole('article')).toContainText('Approved at G1');
@@ -161,14 +161,15 @@ test('an approval goes to the iteration the person was looking at, even if a new
   await reviewer.goto(new URL('/', url).href);
   await review(reviewer, 'G1');
 
-  await button(page, 'New iteration').click();
+  await newIteration(page);
   await button(page, 'Continue').click();
   await page.getByLabel('Title').fill('Something else entirely');
   await page.getByLabel('Requirements', { exact: true }).fill('Unrelated work.');
   await button(page, 'Create iteration').click();
   await button(page, 'Start').click();
   await review(page, 'G1');
-  await expect(reviewer.getByRole('complementary').getByText('Something else entirely')).toBeAttached();
+  // The reviewer's page knows about the newer one by now. The queue behind the dialog is folded away on the live flow.
+  await expect(reviewer.getByText('Work queue, 2 items')).toBeAttached();
 
   await reviewer.getByRole('dialog').getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(reviewer.getByRole('dialog')).toBeHidden();
@@ -197,4 +198,38 @@ test('without a session there is no access, and a launch link works once', async
   await expect(secondPage.getByRole('heading', { name: 'You are not signed in' })).toBeVisible();
   await first.close();
   await second.close();
+});
+
+test('a canceled iteration comes back from the package that was exported with it', async ({ page }) => {
+  await page.goto(await start());
+  await createAndStart(page);
+  await putAway(page, 'G1');
+
+  // The log is there, but closed.
+  await expect(page.getByLabel('Event log')).toBeHidden();
+  await page.getByText('Log', { exact: true }).click();
+  await expect(page.getByLabel('Event log')).toContainText('gate.opened');
+
+  await button(page, 'Cancel iteration').click();
+  await expect(page.getByRole('checkbox', { name: /Export the package first/ })).toBeChecked();
+  await noAxeViolations(page, 'cancel dialog');
+  const downloading = page.waitForEvent('download');
+  await button(page, 'Export and cancel').click();
+  const file = await (await downloading).path();
+  await expect(page.getByRole('main').getByTestId('state-pill')).toHaveText('CANCELED');
+
+  const importing = async (from: { name: string; mimeType: string; buffer: Buffer }) => {
+    await button(page, 'Workspaces').click();
+    await button(page, 'Import package').click();
+    await page.getByLabel('Package file').setInputFiles(from);
+    await button(page, 'Import').click();
+  };
+  await importing({ name: 'notes.zip', mimeType: 'application/zip', buffer: Buffer.from('not a zip') });
+  await expect(page.getByRole('alert')).toContainText('cannot be read');
+  await expect(page.getByRole('alert')).toBeInViewport();
+  await noAxeViolations(page, 'error notice');
+
+  await importing({ name: 'I-0001.zip', mimeType: 'application/zip', buffer: readFileSync(file) });
+  await approve(page, 'G1');
+  await question(page, 'Q1');
 });

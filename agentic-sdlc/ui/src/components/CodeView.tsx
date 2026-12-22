@@ -42,7 +42,7 @@ function Repository({ change, remote }: { change: RepositoryChange; remote: Manu
               {files.map((f) => (
                 <li key={f.path}>
                   <button type="button" aria-current={f.path === open?.path || undefined} onClick={() => setPicked(f.path)}
-                    className={`w-full flex items-baseline gap-sm rounded-sm px-sm py-xs text-left font-mono text-mono cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${f.path === open?.path ? 'bg-primary-muted' : 'hover:bg-surface-sunken'}`}>
+                    className={`w-full flex items-baseline gap-sm rounded-sm px-sm py-xs text-left font-mono text-mono cursor-pointer -outline-offset-2 ${f.path === open?.path ? 'bg-primary-muted' : 'hover:bg-surface-sunken'}`}>
                     <span className={`w-[7ch] shrink-0 ${STATUS[f.status]?.tone ?? 'text-foreground-muted'}`}>{STATUS[f.status]?.name ?? f.status}</span>
                     <span className="text-foreground break-all">{f.path}</span>
                   </button>

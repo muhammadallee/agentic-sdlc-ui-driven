@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { answer, approve, button, createWorkspace, describe, question, review } from './helpers.ts';
+import { answer, approve, button, createWorkspace, describe, details, question, review } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m6/evidence/screens', import.meta.url));
@@ -132,8 +132,14 @@ test('every screen fits a phone without sideways scrolling and stays accessible'
   await answer(page, 'Q1');
   await question(page, 'Q2');
   await page.keyboard.press('Escape');
-  for (const view of ['Live Flow', 'Details', 'Documents', 'Code', 'Workspaces', 'Releases', 'Settings']) {
+  for (const view of ['Live Flow', 'Details', 'Workspaces', 'Releases', 'Settings']) {
     await button(page, view).click();
     await fits(view);
   }
+  for (const tab of ['Documents', 'Code'] as const) {
+    await details(page, tab);
+    await fits(tab);
+  }
+  await button(page, 'Cancel iteration').click();
+  await fits('cancel dialog');
 });

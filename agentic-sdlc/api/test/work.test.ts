@@ -123,6 +123,14 @@ describe('handoff', () => {
   it('a handoff file larger than the ordinary request limit is accepted', async () => {
     expect((await post('/api/v1/handoffs', { iteration: { id: 'I-0008' }, padding: 'x'.repeat(3 * 1024 * 1024) })).statusCode).toBe(201);
   });
+  it('a package goes in as a zip, for the owner only, and one that cannot be read says so', async () => {
+    const send = (who: keyof typeof tokens, type = 'application/zip') => app.inject({ method: 'POST', url: '/api/v1/packages', payload: Buffer.from('not a zip'), headers: { host, authorization: `Bearer ${tokens[who]}`, 'idempotency-key': randomUUID(), 'content-type': type } });
+    expect((await send('operator')).statusCode).toBe(403);
+    const refused = await send('owner');
+    expect(refused.statusCode).toBe(422);
+    expect(refused.json<{ error: { message: string } }>().error.message).toContain('cannot be read');
+    expect((await app.inject({ method: 'POST', url: '/api/v1/packages', headers: { host, 'content-type': 'application/zip' }, payload: 'x' })).statusCode).toBe(401);
+  });
   it('needs authentication', async () => {
     expect((await app.inject({ method: 'POST', url: '/api/v1/handoffs', headers: { host }, payload: {} })).statusCode).toBe(401);
   });

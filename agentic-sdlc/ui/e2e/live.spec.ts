@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { approve, button, describe, firstIteration, review } from './helpers.ts';
+import { approve, button, describe, details, firstIteration, review } from './helpers.ts';
 
 const script = fileURLToPath(new URL('../../api/test/fixtures/e2e-live-service.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m3/evidence/screens', import.meta.url));
@@ -80,7 +80,7 @@ test('a live feature: chosen at intake, fixed by hand after three failed passes,
   // The code is on its own page too, file by file, with the way to GitLab.
   await review(page, 'G5');
   await page.keyboard.press('Escape');
-  await button(page, 'Code').click();
+  await details(page, 'Code');
   await expect(page.getByRole('main').getByLabel(/^Changes in /)).toContainText('LinkList');
   await noAxeViolations(page, 'code');
   await page.screenshot({ path: join(screens, '08-code.png') });

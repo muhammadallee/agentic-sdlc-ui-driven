@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { answer, approve, button, createWorkspace, describe, firstIteration, question, review } from './helpers.ts';
+import { answer, approve, button, createWorkspace, describe, details, firstIteration, question, review } from './helpers.ts';
 
 const script = fileURLToPath(new URL('../../api/test/fixtures/e2e-service.ts', import.meta.url));
 const shipped = fileURLToPath(new URL('../../guidelines', import.meta.url));
@@ -93,7 +93,7 @@ test('after a Fix, both versions of the document can be compared', async ({ page
 
   await review(page, 'G1');
   await page.keyboard.press('Escape');
-  await button(page, 'Documents').click();
+  await details(page, 'Documents');
   await button(page, 'Compare with version 1').click();
   await expect(page.getByRole('heading', { name: 'Changes from version 1' })).toBeVisible();
   await expect(page.getByTestId('diff').getByText('Generation 1')).toBeVisible();

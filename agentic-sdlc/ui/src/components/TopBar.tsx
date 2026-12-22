@@ -1,24 +1,24 @@
 import type { Actor } from '../types.ts';
 
+/** Overview, documents and code are the pages inside Details. */
 export type IterationTab = 'live-flow' | 'details' | 'documents' | 'code';
 export type View = IterationTab | 'workspaces' | 'releases' | 'settings';
 const work: { id: View; label: string; icon: string }[] = [
   { id: 'live-flow', label: 'Live Flow', icon: 'account_tree' },
   { id: 'details', label: 'Details', icon: 'dashboard' },
-  { id: 'documents', label: 'Documents', icon: 'description' },
-  { id: 'code', label: 'Code', icon: 'code' },
 ];
 const manage: { id: View; label: string; icon: string }[] = [
   { id: 'workspaces', label: 'Workspaces', icon: 'deployed_code' },
   { id: 'releases', label: 'Releases', icon: 'rocket_launch' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
-export const isIterationTab = (view: View): view is IterationTab => work.some((w) => w.id === view);
+export const isIterationTab = (view: View): view is IterationTab => ['live-flow', 'details', 'documents', 'code'].includes(view);
 
 export function TopBar({ actor, view, onView, connected, simulated, hasIterations }: { actor: Actor; view: View; onView: (v: View) => void; connected: boolean; simulated: boolean; hasIterations: boolean }) {
+  const shown = view === 'documents' || view === 'code' ? 'details' : view;
   const item = ({ id, label, icon }: (typeof work)[number]) => (
-    <button key={id} type="button" aria-current={view === id ? 'page' : undefined} onClick={() => onView(id)}
-      className={`inline-flex items-center gap-xs px-md py-sm rounded-md font-label text-label transition-colors duration-state-change whitespace-nowrap shrink-0 cursor-pointer border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${view === id ? 'bg-surface-sunken text-foreground border-border-strong' : 'bg-transparent text-foreground-muted hover:text-foreground hover:bg-surface-sunken border-transparent'}`}>
+    <button key={id} type="button" aria-current={shown === id ? 'page' : undefined} onClick={() => onView(id)}
+      className={`inline-flex items-center gap-xs px-md py-sm rounded-md font-label text-label transition-colors duration-state-change whitespace-nowrap shrink-0 cursor-pointer border ${shown === id ? 'bg-surface-sunken text-foreground border-border-strong' : 'bg-transparent text-foreground-muted hover:text-foreground hover:bg-surface-sunken border-transparent'}`}>
       <span className="material-symbols-outlined text-[16px]" aria-hidden="true">{icon}</span>
       <span>{label}</span>
     </button>

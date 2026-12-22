@@ -240,6 +240,13 @@ export function buildServer(options: ServerOptions) {
     keyOf(req);
     return engine.exportHandoff(actorOf(req), req.params.id);
   });
+  // The same zip that the package download gives. It holds the code too, so it may be large.
+  app.addContentTypeParser('application/zip', { parseAs: 'buffer', bodyLimit: 512 * 1024 * 1024 }, (_req, body, done) => done(null, body));
+  app.post('/api/v1/packages', { bodyLimit: 512 * 1024 * 1024 }, async (req, reply) => {
+    keyOf(req);
+    if (!Buffer.isBuffer(req.body)) throw new EngineError('invalid', 'send the package as application/zip');
+    return reply.code(201).send(await engine.importPackage(actorOf(req), req.body));
+  });
   // A handoff file carries an iteration's documents, so it is allowed to be much larger than a command.
   app.post('/api/v1/handoffs', { bodyLimit: 50 * 1024 * 1024 }, async (req, reply) => {
     keyOf(req);

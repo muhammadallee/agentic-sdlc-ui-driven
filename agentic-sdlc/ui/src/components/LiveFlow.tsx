@@ -1,5 +1,5 @@
 import { Check, ChevronLeft, ChevronRight, Minus, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { between, buildFlow, duration, isMoving, needsPerson, type Edge, type Stage, type StageState } from '../flow.ts';
 import type { EngineEvent, Iteration, IterationWork } from '../types.ts';
 import { button, card, note, phaseLabels } from './ui.ts';
@@ -38,12 +38,23 @@ const traceSteps = (stages: Stage[]): string[][] => {
   return steps;
 };
 
-/** In the 1200 by 360 canvas. Ends stop at the edge of the round nodes. */
-function path(from: Stage, to: Stage): string {
-  const [x1, y1, x2, y2] = [from.left * 12 + 27, from.top * 3.6, to.left * 12 - 33, to.top * 3.6];
-  if (Math.abs(y1 - y2) < 1) return `M ${x1} ${y1} L ${x2} ${y2}`;
-  const bend = x1 + (x2 - x1) * 0.58;
-  return `M ${x1} ${y1} C ${bend} ${y1}, ${bend} ${y2}, ${x2} ${y2}`;
+const big = (stage: Stage) => ['active', 'gate', 'failed'].includes(stage.state);
+/** From the centre of a node to where a line may start or end: the circle, the ring around the running one, and a little air. */
+const reach = (stage: Stage) => (stage.state === 'active' ? 38 : big(stage) ? 32 : 28);
+const HEAD = 9;
+
+/** In pixels of the graph, so neither the bends nor the arrowheads are stretched with it. Every line arrives level. */
+function route(from: Stage, to: Stage, size: { width: number; height: number }): { line: string; head: string } {
+  const [y1, y2] = [(from.top / 100) * size.height, (to.top / 100) * size.height];
+  const [x1, x2] = [(from.left / 100) * size.width + reach(from), (to.left / 100) * size.width - reach(to)];
+  const end = x2 - HEAD + 1;
+  const head = `M ${x2 - HEAD} ${y2 - 5} L ${x2} ${y2} L ${x2 - HEAD} ${y2 + 5} Z`;
+  if (Math.abs(y1 - y2) < 1) return { line: `M ${x1} ${y1} L ${end} ${y2}`, head };
+  // Level, a rounded corner, straight up or down, a rounded corner, and level again into the node.
+  const middle = (x1 + end) / 2;
+  const down = y2 > y1 ? 1 : -1;
+  const r = Math.min(16, Math.abs(y2 - y1) / 2, Math.abs(end - x1) / 2);
+  return { line: `M ${x1} ${y1} H ${middle - r} Q ${middle} ${y1} ${middle} ${y1 + down * r} V ${y2 - down * r} Q ${middle} ${y2} ${middle + r} ${y2} H ${end}`, head };
 }
 
 function motion(stage: Stage, moving: boolean): string {
@@ -55,12 +66,12 @@ function motion(stage: Stage, moving: boolean): string {
 function Node({ stage, moving, selected, traced, onSelect }: { stage: Stage; moving: boolean; selected: boolean; traced: boolean; onSelect: () => void }) {
   const { state } = stage;
   const tip = stage.top < 40 ? 'top-full left-1/2 -translate-x-1/2 mt-8' : stage.left < 12 ? 'bottom-full left-0 mb-3' : stage.left > 85 ? 'bottom-full right-0 mb-3' : 'bottom-full left-1/2 -translate-x-1/2 mb-3';
-  const large = ['active', 'gate', 'failed'].includes(state);
+  const large = big(stage);
   return (
-    <div className={`group absolute -translate-x-1/2 -translate-y-1/2 hover:z-30 focus-within:z-30 ${large || selected || traced ? 'z-20' : 'z-10'}`} style={{ left: `${stage.left}%`, top: `${stage.top}%` }}>
+    <div className={`group absolute -translate-x-1/2 -translate-y-1/2 hover:z-30 ${large || selected || traced ? 'z-20' : 'z-10'}`} style={{ left: `${stage.left}%`, top: `${stage.top}%` }}>
       {traced && <span className="absolute -inset-2 rounded-full border-2 border-primary animate-pulse-ring pointer-events-none" aria-hidden="true" />}
       <button type="button" aria-label={`${stage.title}: ${spoken(stage.badge)}`} aria-pressed={selected} onClick={onSelect}
-        className={`flow-node-btn relative rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer hover:scale-110 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary ${NODE[state]} ${moving && state === 'active' ? 'animate-blue-pulse' : state === 'gate' ? 'animate-soft-pulse' : ''} ${traced ? 'ring-4 ring-primary/45 scale-110' : selected ? 'ring-4 ring-primary/25 scale-105' : ''}`}>
+        className={`flow-node-btn relative rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer hover:scale-110 ${NODE[state]} ${moving && state === 'active' ? 'animate-blue-pulse' : state === 'gate' ? 'animate-soft-pulse' : ''} ${traced ? 'ring-4 ring-primary/45 scale-110' : ''}`}>
         {state === 'active' && (
           <svg viewBox="0 0 64 64" className={`absolute -inset-1.5 w-[68px] h-[68px] pointer-events-none ${moving ? 'animate-spin-slow' : ''}`} aria-hidden="true">
             <circle cx="32" cy="32" r="29" fill="none" stroke="#2563EB" strokeWidth="2.5" strokeDasharray="115 65" strokeLinecap="round" />
@@ -74,8 +85,8 @@ function Node({ stage, moving, selected, traced, onSelect }: { stage: Stage; mov
         )}
         {state === 'failed' && <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-surface text-on-danger-muted flex items-center justify-center border-2 border-danger"><X size={11} strokeWidth={3} aria-hidden="true" /></span>}
       </button>
-      <span className={`absolute top-full left-1/2 -translate-x-1/2 font-label text-label px-xs rounded-sm whitespace-nowrap border border-border/60 ${traced ? 'mt-sm text-on-primary bg-primary' : LABEL[state]}`} aria-hidden="true">{stage.label}</span>
-      <div className={`pointer-events-none invisible group-hover:visible group-focus-within:visible absolute ${tip} w-60 bg-foreground text-surface rounded-lg p-md shadow-lg`} aria-hidden="true">
+      <span className={`absolute top-full left-1/2 -translate-x-1/2 font-label text-label px-xs rounded-sm whitespace-nowrap border border-border/60 ${traced ? 'mt-sm text-on-primary bg-primary' : LABEL[state]} ${selected && !traced ? 'font-semibold underline underline-offset-4' : ''}`} aria-hidden="true">{stage.label}</span>
+      <div className={`pointer-events-none invisible group-hover:visible absolute ${tip} w-60 bg-foreground text-surface rounded-lg p-md shadow-lg`} aria-hidden="true">
         <div className="flex items-start justify-between gap-sm mb-xs">
           <span className="font-h3 text-h3">{stage.title}</span>
           <span className="font-label text-label px-sm py-0.5 rounded-full whitespace-nowrap bg-surface text-foreground">{stage.badge}</span>
@@ -88,9 +99,18 @@ function Node({ stage, moving, selected, traced, onSelect }: { stage: Stage; mov
 
 function Graph({ stages, edges, moving, selected, traced, onSelect }: { stages: Stage[]; edges: Edge[]; moving: boolean; selected: string; traced: ReadonlySet<string>; onSelect: (stage: Stage) => void }) {
   const at = (id: string) => stages.find((s) => s.id === id);
+  const canvas = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 1200, height: 400 });
+  useLayoutEffect(() => {
+    const element = canvas.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setSize({ width: element.clientWidth, height: element.clientHeight }));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-surface-sunken" role="group" aria-label="Delivery flow">
-      <div className="relative min-w-[960px] h-[400px] min-[1700px]:h-[460px]">
+      <div ref={canvas} className="relative min-w-[960px] h-[400px] min-[1700px]:h-[460px]">
         <div className="absolute inset-0 pointer-events-none grid grid-cols-12" aria-hidden="true">
           {([['col-span-6', 'left-4', 'ZONE 1 · FOUNDATION'], ['col-span-2 bg-surface/55', 'inset-x-0 text-center', 'ZONE 2 · IMPLEMENT'], ['col-span-4', 'right-4', 'ZONE 3 · VERIFY & RELEASE']] as const).map(([span, place, name], i) => (
             <div key={name} className={`${span} relative ${i < 2 ? 'border-r border-dashed border-border-strong/70' : ''}`}>
@@ -98,24 +118,20 @@ function Graph({ stages, edges, moving, selected, traced, onSelect }: { stages: 
             </div>
           ))}
         </div>
-        <svg viewBox="0 0 1200 360" preserveAspectRatio="none" className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
-          <defs>
-            {[...new Set(Object.values(LINE))].map((colour) => (
-              <marker key={colour} id={`arrow-${colour.slice(1)}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-                <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill={colour} />
-              </marker>
-            ))}
-          </defs>
-          {edges.map((edge) => {
+        <svg viewBox={`0 0 ${size.width} ${size.height}`} className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
+          {/* Pending lines lie underneath where several share a stretch. */}
+          {[...edges].sort((a, b) => Number(a.state !== 'pending') - Number(b.state !== 'pending')).map((edge) => {
             const [from, to] = [at(edge.from), at(edge.to)];
             if (!from || !to) return null;
             const lit = traced.has(edge.to);
             const colour = lit ? LINE.active : LINE[edge.state];
             const id = `edge-${edge.from}-${edge.to}`;
+            const { line, head } = route(from, to, size);
             const running = lit || (moving && edge.state === 'active');
             return (
               <g key={id}>
-                <path id={id} d={path(from, to)} fill="none" stroke={colour} strokeWidth={edge.state === 'pending' && !lit ? 2.5 : 3} markerEnd={`url(#arrow-${colour.slice(1)})`} />
+                <path id={id} d={line} fill="none" stroke={colour} strokeWidth="2.5" />
+                <path d={head} fill={colour} stroke={colour} strokeWidth="1.5" strokeLinejoin="round" />
                 {running && (
                   <circle r="4" fill={colour} className="motion-reduce:hidden">
                     <animateMotion dur={lit ? '0.6s' : '1.5s'} repeatCount="indefinite"><mpath href={`#${id}`} /></animateMotion>
@@ -182,9 +198,13 @@ function Telemetry({ work }: { work: IterationWork | null }) {
 
 function Events({ events }: { events: EngineEvent[] }) {
   return (
-    <section aria-labelledby="events-heading" className={card}>
-      <h2 id="events-heading" className="font-h3 text-h3 text-foreground mb-md">Events</h2>
-      {events.length === 0 ? <p className={note}>No events yet.</p> : (
+    <details className={`${card} group/log`}>
+      <summary className="flex items-center gap-sm cursor-pointer list-none [&::-webkit-details-marker]:hidden rounded-sm">
+        <ChevronRight size={16} aria-hidden="true" className="text-foreground-muted transition-transform group-open/log:rotate-90" />
+        <h2 className="font-h3 text-h3 text-foreground">Log</h2>
+        <span className="font-label text-label text-foreground-muted tabular-nums">{events.length} {events.length === 1 ? 'event' : 'events'}</span>
+      </summary>
+      <div className="mt-md">{events.length === 0 ? <p className={note}>No events yet.</p> : (
         <ol className="flex flex-col max-h-[320px] overflow-y-auto divide-y divide-border" tabIndex={0} aria-label="Event log">
           {[...events].reverse().map((e) => (
             <li key={e.id} className="grid grid-cols-[auto_1fr] sm:grid-cols-[6.5rem_1fr_auto] items-baseline gap-x-md py-xs font-mono text-mono">
@@ -194,8 +214,8 @@ function Events({ events }: { events: EngineEvent[] }) {
             </li>
           ))}
         </ol>
-      )}
-    </section>
+      )}</div>
+    </details>
   );
 }
 
@@ -250,7 +270,7 @@ export function LiveFlow({ iteration, work, events, onReviewGate, onAnswer }: { 
               </div>
               <div className="flex gap-xs shrink-0">
                 {([[-1, 'Previous stage', ChevronLeft], [1, 'Next stage', ChevronRight]] as const).map(([by, name, Icon]) => (
-                  <button key={name} type="button" aria-label={name} onClick={() => step(by)} className="inline-flex items-center justify-center w-8 h-8 rounded-md bg-surface border border-border hover:border-border-strong text-foreground-muted hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><Icon size={16} aria-hidden="true" /></button>
+                  <button key={name} type="button" aria-label={name} onClick={() => step(by)} className="inline-flex items-center justify-center w-8 h-8 rounded-md bg-surface border border-border hover:border-border-strong text-foreground-muted hover:text-foreground cursor-pointer"><Icon size={16} aria-hidden="true" /></button>
                 ))}
               </div>
             </div>

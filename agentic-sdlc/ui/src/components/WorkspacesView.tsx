@@ -18,24 +18,7 @@ interface Props {
   onNewIteration: (workspaceId: string) => void;
   onOpenIteration: (id: string) => void;
   onOpenSettings: (section: SettingsSection) => void;
-  onImport: (file: File) => void;
-}
-
-function ImportHandoff({ onImport }: { onImport: (file: File) => void }) {
-  return (
-    <section className={`${card} flex flex-col gap-sm`}>
-      <h2 className="font-h3 text-h3 text-foreground">Continue work from another computer</h2>
-      <p className={note}>The file records which gates were approved, and importing it accepts those approvals. Only import a file you exported yourself or got from someone you trust.</p>
-      <label className="flex flex-col gap-xs font-label text-label text-foreground">
-        Import a handoff file
-        <input type="file" accept="application/json,.json" className="font-body text-body-sm max-w-full file:mr-md file:cursor-pointer file:rounded-md file:border file:border-solid file:border-border-strong file:bg-surface file:px-md file:py-sm file:font-label file:text-label" onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = '';
-          if (file) onImport(file);
-        }} />
-      </label>
-    </section>
-  );
+  onImport: () => void;
 }
 
 const steps: { title: string; text: string; section?: SettingsSection; action?: string }[] = [
@@ -62,7 +45,15 @@ function FirstRun({ canCreate, role, onNewWorkspace, onOpenSettings, onImport }:
           </li>
         ))}
       </ol>
-      {role === 'owner' && <ImportHandoff onImport={onImport} />}
+      {role === 'owner' && (
+        <section aria-labelledby="import-heading" className={`${card} flex flex-wrap items-center justify-between gap-md`}>
+          <div>
+            <h2 id="import-heading" className="font-h3 text-h3 text-foreground">Do you already have a package?</h2>
+            <p className={note}>It brings its own workspace and iteration, with the state they were in. You do not need the steps above.</p>
+          </div>
+          <button type="button" className={button.secondary} onClick={onImport}>Import package</button>
+        </section>
+      )}
     </div>
   );
 }
@@ -77,7 +68,10 @@ export function WorkspacesView(props: Props) {
     <div className={page}>
       <header className="flex flex-wrap items-center justify-between gap-md">
         <h1 className="font-display text-display text-foreground">Workspaces</h1>
-        <button type="button" className={button.secondary} disabled={!canCreate} onClick={props.onNewWorkspace}>New workspace</button>
+        <div className="flex flex-wrap gap-sm">
+          {role === 'owner' && <button type="button" className={button.secondary} onClick={props.onImport}>Import package</button>}
+          <button type="button" className={button.secondary} disabled={!canCreate} onClick={props.onNewWorkspace}>New workspace</button>
+        </div>
       </header>
       <div className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] min-[1700px]:grid-cols-[320px_minmax(0,1fr)] gap-xl items-start">
         <nav aria-label="Workspaces" className="bg-surface border border-border rounded-lg overflow-hidden">
@@ -88,7 +82,7 @@ export function WorkspacesView(props: Props) {
               return (
                 <li key={w.id}>
                   <button type="button" aria-current={on || undefined} onClick={() => props.onSelect(w.id)}
-                    className={`w-full text-left px-lg py-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary ${on ? 'bg-primary-muted' : 'hover:bg-surface-sunken'}`}>
+                    className={`w-full text-left px-lg py-md cursor-pointer -outline-offset-2 ${on ? 'bg-primary-muted' : 'hover:bg-surface-sunken'}`}>
                     <span className="block font-h3 text-h3 text-foreground break-words">{w.name}</span>
                     <span className="block font-label text-label text-foreground-muted">{count} {count === 1 ? 'iteration' : 'iterations'}</span>
                   </button>
@@ -125,7 +119,6 @@ export function WorkspacesView(props: Props) {
               <OracleReadinessPanel key={`oracle-${workspace.id}`} workspaceId={workspace.id} role={role} shared={connections.oracle} onOpenSettings={() => props.onOpenSettings('oracle')} />
             </div>
           )}
-          {role === 'owner' && <ImportHandoff onImport={props.onImport} />}
         </div>
       </div>
     </div>

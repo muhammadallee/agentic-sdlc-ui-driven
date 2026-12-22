@@ -34,7 +34,8 @@ Look things up here. For step-by-step help, use the [how-to guide](how-to-guide.
 | Pass | One round of implementation followed by verification |
 | Convergence | The last check, which asks whether approved work is still missing |
 | Lease | The lock that lets one computer at a time change a workspace |
-| Handoff | A file that moves an iteration to another computer |
+| Package | A zip of an iteration: documents, code and state. It can be imported again |
+| Handoff | Passing an iteration on to another computer. This one stops working on it, and you get its package |
 | Orchestration project | The GitLab project that keeps release documents |
 
 ## Start options
@@ -94,9 +95,21 @@ Changing the Oracle server drops the last Oracle check of every workspace that u
 | `README.md` | What the iteration is and where it stands |
 | `documents/` | The current documents, numbered in order |
 | `code/<repository>/` | The code on the iteration's branch. Live iterations only |
+| `iteration.json` | The state: stage, approvals, answers, attempts and what was spent. Leave it as it is |
+| `git/` | The commits of the iteration's branch, as git bundles. Live iterations only |
 | `manifest.json` | A SHA-256 fingerprint of each file |
 
-Links and submodules are left out. A package larger than 200 MB is refused. The package is for reading and sharing. To continue the work on another computer, use a handoff.
+Links and submodules are left out. Code larger than 200 MB is refused. Exporting changes nothing.
+
+**Import package** puts the iteration back as it was when it was exported. The workspace comes with it if this computer does not have it.
+
+- Only an owner can import, because the package says what was approved.
+- A question or review that was waiting still waits. Work that was running is paused until you press **Resume**.
+- If the iteration is still open here, cancel it first. A completed one cannot be replaced. A canceled one, or one that was handed off, can.
+- Every computer counts iterations from I-0001. A package is refused if its number belongs to a different iteration here.
+- A live iteration needs its repositories to be set up on this computer, and only one computer may write to a workspace. To go on with it elsewhere, use **Hand off to another computer** in Details, which passes that right on. An ordinary package of a live iteration is refused elsewhere while the first computer holds it.
+- The policy has to be the same on both computers.
+- `.json` handoff files from older versions can still be imported. Packages from older versions have no state and cannot.
 
 ## Workspace file
 
@@ -149,7 +162,7 @@ The role is chosen with `--role` when the service starts. It is a guard against 
 | Approve gates, raise a spending limit | yes | yes | no | no |
 | Authorize, resume or cancel a release | yes | yes | no | no |
 | Set a workspace's schema, run the Oracle check, export a handoff | yes | no | yes | no |
-| Change default settings and shared connections, import a handoff | yes | no | no | no |
+| Change default settings and shared connections, import a package | yes | no | no | no |
 
 ## Stages and approvals
 
@@ -264,8 +277,9 @@ Requests that change an iteration need an `idempotency-key` header and the `expe
 | `POST /workspaces/:id/releases/preview`, `…/releases` | Review or authorize a release |
 | `GET, POST /iterations` | List or create iterations |
 | `GET /iterations/:id` and `/artifacts`, `/work`, `/changes`, `/gate-views`, `/manual-fix` | Details of an iteration |
-| `GET /iterations/:id/package` | Documents and code as a zip |
-| `POST /iterations/:id/handoff`, `POST /handoffs` | Export or import work |
+| `GET /iterations/:id/package` | Documents, code and state as a zip |
+| `POST /packages` | Import that zip, sent as `application/zip` |
+| `POST /iterations/:id/handoff`, `POST /handoffs` | Pass an iteration on, or import the older JSON file |
 | `GET /releases`, `/releases/:id` | Releases |
 | `GET /events` | Live updates |
 

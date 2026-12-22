@@ -2,11 +2,13 @@
  * Export and import of an iteration between machines (plan section 8).
  *
  * The handoff file carries state, documents and counters. Code travels through git: the iteration
- * branch is pushed to `agentic-handoff/<id>` and the file records the exact commit. The file never
- * carries remote URLs, credentials or paths of the exporting machine.
+ * branch is pushed to `agentic-handoff/<id>` and the file records the exact commit. In a package the same
+ * file lies beside the commits themselves, as a git bundle. The file never carries remote URLs, credentials
+ * or paths of the exporting machine.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { openCoordinator } from '../artifacts/coordinator.ts';
@@ -38,6 +40,9 @@ export interface HandoffBundle extends Omit<z.infer<typeof Bundle>, 'iteration'>
 }
 export type JournalRows = Pick<HandoffBundle, 'jobs' | 'agent_runs'>;
 
+/** The commits of an iteration branch, as git bundles. A role is left out when its branch holds nothing the base has not. */
+export type CodeBundles = Partial<Record<RepositoryRole, Uint8Array>>;
+
 export interface Portability {
   /**
    * Makes this computer the writer of a workspace, or throws if another one is. Without a configured repository there
@@ -46,13 +51,20 @@ export interface Portability {
   claim(workspaceId: string, required?: boolean): Promise<void>;
   /** Publishes the code and documents of an iteration and gives up this machine's writer lease. */
   pack(doc: IterationDoc, workspace: Workspace, rows: JournalRows): Promise<HandoffBundle>;
+  /** The same state and documents as `pack` makes, with the commits beside it, while everything here stays as it is. */
+  snapshot(doc: IterationDoc, workspace: Workspace, rows: JournalRows): Promise<{ bundle: HandoffBundle; code: CodeBundles }>;
   /** Verifies a handoff file without changing anything. */
   read(value: unknown): HandoffBundle;
-  /** Takes the writer lease and puts the code and documents of a verified handoff in place. */
-  unpack(bundle: HandoffBundle): Promise<void>;
+  /**
+   * Takes the writer lease and puts the code and documents of a verified handoff in place. The commits come from `code`
+   * if it is given, and else from the handoff branch.
+   */
+  unpack(bundle: HandoffBundle, code?: CodeBundles): Promise<void>;
 }
 
 const integrityOf = (bundle: object): string => createHash('sha256').update(JSON.stringify({ ...bundle, integrity: undefined })).digest('hex');
+/** Past this a person should clone the repository instead. */
+const MAX_BUNDLE_BYTES = 200 * 1024 * 1024;
 const handoffBranch = (iterationId: string) => `refs/heads/agentic-handoff/${iterationId.toLowerCase()}`;
 
 export function portability(options: {
@@ -81,6 +93,33 @@ export function portability(options: {
     return root;
   };
 
+  async function inScratch<T>(work: (dir: string) => Promise<T>): Promise<T> {
+    const dir = mkdtempSync(join(tmpdir(), 'agentic-bundle-'));
+    try {
+      return await work(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    }
+  }
+
+  function seal(doc: IterationDoc, workspace: Workspace, rows: JournalRows, repositories: HandoffBundle['repositories']): HandoffBundle {
+    const files: HandoffBundle['files'] = [];
+    const artifacts = resolveInside(dataDir, `artifacts/${doc.id}`);
+    if (existsSync(artifacts)) {
+      for (const name of readdirSync(artifacts).sort()) files.push({ path: `artifacts/${doc.id}/${name}`, content: readFileSync(join(artifacts, name), 'utf8') });
+    }
+    const coordinator = openCoordinator(projectRoot(doc.workspace_id));
+    const documents = coordinator.list()
+      .filter((e) => e.scope.type === 'iteration' && e.scope.iteration_id === doc.id)
+      .map((e) => ({ artifact_id: e.artifact_id, kind: e.kind, canonical_path: e.canonical_path, owner: e.owner, content: coordinator.read(e.artifact_id) }));
+    const body = {
+      schema_version: 1 as const, exported_at: new Date().toISOString(),
+      workspace: { id: workspace.id, name: workspace.name },
+      iteration: doc, files, documents, ...rows, repositories,
+    };
+    return { ...body, integrity: integrityOf(body) };
+  }
+
   return {
     async claim(workspaceId, required = false) {
       const lease = await leaseFor(workspaceId);
@@ -105,25 +144,37 @@ export function portability(options: {
         repositories.push({ role, commit });
       }
 
-      const files: HandoffBundle['files'] = [];
-      const artifacts = resolveInside(dataDir, `artifacts/${doc.id}`);
-      if (existsSync(artifacts)) {
-        for (const name of readdirSync(artifacts).sort()) files.push({ path: `artifacts/${doc.id}/${name}`, content: readFileSync(join(artifacts, name), 'utf8') });
-      }
-      const coordinator = openCoordinator(projectRoot(doc.workspace_id));
-      const documents = coordinator.list()
-        .filter((e) => e.scope.type === 'iteration' && e.scope.iteration_id === doc.id)
-        .map((e) => ({ artifact_id: e.artifact_id, kind: e.kind, canonical_path: e.canonical_path, owner: e.owner, content: coordinator.read(e.artifact_id) }));
-
-      const body = {
-        schema_version: 1 as const, exported_at: new Date().toISOString(),
-        workspace: { id: workspace.id, name: workspace.name },
-        iteration: doc, files, documents, ...rows, repositories,
-      };
-      const bundle: HandoffBundle = { ...body, integrity: integrityOf(body) };
+      const bundle = seal(doc, workspace, rows, repositories);
       // Last: until everything above has worked, this machine is still the writer.
       await (await leaseFor(doc.workspace_id))?.release();
       return bundle;
+    },
+
+    async snapshot(doc, workspace, rows) {
+      const repositories: HandoffBundle['repositories'] = [];
+      const code: CodeBundles = {};
+      const branch = `refs/heads/${iterationBranch(doc.id)}`;
+      for (const role of Role.options) {
+        const gitDir = repositoryPath(dataDir, doc.workspace_id, doc.id, role);
+        if (!existsSync(gitDir)) continue;
+        const base = options.configFor(doc.workspace_id).repositories[role]?.base;
+        const known = base && await git(['show-ref', '--verify', '--quiet', `refs/heads/${base}`], { gitDir }).then(() => true, () => false);
+        // The base is in every clone of the repository, so only what came on top of it has to travel.
+        const ahead = !known || (await git(['rev-list', '-n', '1', branch, `^refs/heads/${base}`], { gitDir })).trim() !== '';
+        let commit = (await git(['rev-parse', '--verify', `${branch}^{commit}`], { gitDir })).trim();
+        if (ahead) {
+          await inScratch(async (dir) => {
+            const file = join(dir, 'code.bundle');
+            await git(['bundle', 'create', '--quiet', file, branch, ...(known ? [`^refs/heads/${base}`] : [])], { gitDir });
+            if (statSync(file).size > MAX_BUNDLE_BYTES) throw new EngineError('policy', `The ${role} code is too large to put in one file. Clone the repository instead.`);
+            // Asked of the bundle, because a running agent may have moved the branch in between.
+            commit = (await git(['bundle', 'list-heads', file, branch], { gitDir })).split(' ')[0]?.trim() ?? commit;
+            code[role] = readFileSync(file);
+          });
+        }
+        repositories.push({ role, commit });
+      }
+      return { bundle: seal(doc, workspace, rows, repositories), code };
     },
 
     read(value) {
@@ -140,7 +191,7 @@ export function portability(options: {
       return bundle;
     },
 
-    async unpack(bundle) {
+    async unpack(bundle, code) {
       const doc = bundle.iteration;
       const config = options.configFor(doc.workspace_id);
       for (const { role } of bundle.repositories) {
@@ -154,7 +205,8 @@ export function portability(options: {
         if (existing && (existing.scope.type !== 'iteration' || existing.scope.iteration_id !== doc.id)) throw new EngineError('invalid', `This handoff file contains ${document.artifact_id}, which on this computer belongs to something else. Nothing was imported.`);
       }
       try {
-        await (await leaseFor(doc.workspace_id))?.acquire();
+        // A simulated iteration writes no code, so it does not matter who may write to the repositories.
+        if (doc.mode === 'live') await (await leaseFor(doc.workspace_id))?.acquire();
       } catch (e) {
         if (e instanceof PhaseBlockedError) throw new EngineError('conflict', e.message);
         throw e;
@@ -164,10 +216,23 @@ export function portability(options: {
         if (!repository) continue;
         const env = await options.envFor(repository.remote);
         const gitDir = await ensureRepository(dataDir, doc.workspace_id, doc.id, role, repository, env);
-        const fetched = await git(['fetch', '--quiet', '--no-tags', '--', repository.remote, `+${handoffBranch(doc.id)}:refs/handoff/incoming`], { gitDir, env })
+        const fetch = (from: string, ref: string) => git(['fetch', '--quiet', '--no-tags', '--', from, `+${ref}:refs/handoff/incoming`], { gitDir, env })
           .then(() => git(['rev-parse', 'refs/handoff/incoming'], { gitDir }))
           .catch(() => '');
-        if (fetched.trim() !== commit) throw new EngineError('policy', `The ${role} code in the repository is not the commit this handoff was made for (${commit.slice(0, 12)}). Nothing was imported.`);
+        const packed = code?.[role];
+        const fetched = packed
+          ? await inScratch((dir) => {
+            const file = join(dir, 'code.bundle');
+            writeFileSync(file, packed);
+            return fetch(file, `refs/heads/${iterationBranch(doc.id)}`);
+          })
+          : code ? await git(['rev-parse', '--verify', '--quiet', `${commit}^{commit}`], { gitDir }).catch(() => '')
+            : await fetch(repository.remote, handoffBranch(doc.id));
+        if (fetched.trim() !== commit) {
+          throw new EngineError('policy', code
+            ? `The ${role} code in this package does not fit the ${role} repository of this workspace, or is damaged. Nothing was imported.`
+            : `The ${role} code in the repository is not the commit this handoff was made for (${commit.slice(0, 12)}). Nothing was imported.`);
+        }
         await git(['update-ref', `refs/heads/${iterationBranch(doc.id)}`, commit], { gitDir });
       }
       for (const file of bundle.files) {

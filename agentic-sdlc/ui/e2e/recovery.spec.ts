@@ -120,12 +120,12 @@ test('over the spending limit, raised by a person, handed off and finished on an
   const downloading = page.waitForEvent('download');
   await button(page, 'Hand off to another computer').click();
   const download = await downloading;
-  expect(download.suggestedFilename()).toBe('I-0001-handoff.json');
-  const file = join(tmp, 'I-0001-handoff.json');
+  expect(download.suggestedFilename()).toBe('I-0001-saved-links.zip');
+  const file = join(tmp, 'I-0001-saved-links.zip');
   await download.saveAs(file);
   await expect(page.getByTestId('handed-off')).toBeVisible();
   await expect(button(page, 'Resume')).toBeHidden();
-  await expect(button(page, 'Download the file again')).toBeEnabled();
+  await expect(button(page, 'Download the package again')).toBeEnabled();
   await noAxeViolations(page, 'handed off');
   await page.screenshot({ path: join(screens, '02-handed-off.png') });
 
@@ -133,7 +133,10 @@ test('over the spending limit, raised by a person, handed off and finished on an
   try {
     await other.goto(await serve('desktop'));
     await noAxeViolations(other, 'empty home with import');
-    await other.getByLabel('Import a handoff file').setInputFiles(file);
+    await button(other, 'Import package').click();
+    await noAxeViolations(other, 'import dialog');
+    await other.getByLabel('Package file').setInputFiles(file);
+    await button(other, 'Import').click();
     await expect(state(other)).toHaveText('PAUSED');
     await expect(other.getByRole('main').getByRole('heading', { name: 'Saved links' })).toBeVisible();
     await button(other, 'Details').click();

@@ -13,7 +13,7 @@ import { simulatedRecommendation, validateSelection } from '../architecture/cata
 import { MutationEnvelope, OracleProfileRef } from '../contracts/index.ts';
 import { ConnectionsPatch, SharedGitLab, SharedOracle, WorkspaceDatabase, type Connections } from './connections.ts';
 import { parsePlanBlock } from '../live/work-packages.ts';
-import { buildPackage } from '../portable/package.ts';
+import { buildPackage, openPackage } from '../portable/package.ts';
 import { workspaceGitLab, type GitLabOptions, type WorkspaceGitLab } from '../gitlab/service.ts';
 import { parseBaseUrl } from '../gitlab/client.ts';
 import { loadGuidelines, STAGES, stagesFor } from '../guidelines/guidelines.ts';
@@ -23,7 +23,7 @@ import { AGENT_BOUNDS, BUDGET_BOUNDS, MAX_ATTEMPTS_ALLOWED, USUAL_MODELS, values
 import { writeFileAtomic } from '../platform/atomic-write.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { parsePolicy, type Policy } from '../policy/policy.ts';
-import type { HandoffBundle, JournalRows, Portability } from '../portable/handoff.ts';
+import { portability, type CodeBundles, type HandoffBundle, type JournalRows, type Portability } from '../portable/handoff.ts';
 import { releaseService, type ReleaseService } from '../release/service.ts';
 import { parseReviewedHeads } from '../release/reviewed-heads.ts';
 import { releaseConnector, releaseProfileReader } from '../release/workspace.ts';
@@ -139,6 +139,8 @@ export interface Engine {
   /** Publishes a paused or blocked iteration for another computer to continue. This computer stops working on it. */
   exportHandoff(actor: Actor, iterationId: string): Promise<HandoffBundle>;
   importHandoff(actor: Actor, value: unknown): Promise<{ iteration_id: string }>;
+  /** Puts an iteration back as it was when its package was exported. No workspace or iteration is needed first. */
+  importPackage(actor: Actor, bytes: Uint8Array): Promise<{ iteration_id: string }>;
   readonly gitlab: WorkspaceGitLab;
   /** Coordinated releases. They move only when `releases.tick()` is called: that is network work. */
   readonly releases: ReleaseService;
@@ -218,6 +220,9 @@ function simulatedQuestions(): Question[] {
     { id: 'Q2', question: 'What happens when a record is deleted?', context: 'Deletion is required, but retention is not described.', options: ['Soft delete, keep for 30 days', 'Delete immediately'], recommended: 'Soft delete, keep for 30 days', answer: null },
   ];
 }
+
+/** States in which the engine goes on by itself. */
+const WORKING: ReadonlySet<IterationDoc['state']> = new Set(['PROVISIONING', 'RUNNING', 'VERIFYING', 'FIX_REQUESTED', 'MR_OPEN', 'MERGING'] as const);
 
 export function openEngine(options: EngineOptions): Engine {
   const policy = parsePolicy(readFileSync(options.policyPath ?? defaultPolicyPath, 'utf8'));
@@ -426,6 +431,12 @@ export function openEngine(options: EngineOptions): Engine {
     record.status = result.to;
     doc.revision += 1;
     emit(doc, result.event, ENGINE_ACTOR, { phase, ...data });
+  }
+
+  function interruptPhase(doc: IterationDoc, phase: PhaseName, error: string): void {
+    doc.phases[phase].error_class = 'interrupted';
+    doc.phases[phase].error = error;
+    movePhase(doc, phase, 'fail', [], { error_class: 'interrupted' });
   }
 
   function requireRole(actor: Actor, tableCommand: string): void {
@@ -758,11 +769,8 @@ export function openEngine(options: EngineOptions): Engine {
         const doc = JSON.parse(row.doc) as IterationDoc;
         let changed = false;
         for (const phase of phasesOf(doc.flow)) {
-          const record = doc.phases[phase];
-          if (record.status !== 'RUNNING') continue;
-          record.error_class = 'interrupted';
-          record.error = 'the engine stopped while this phase was running';
-          movePhase(doc, phase, 'fail', [], { error_class: 'interrupted' });
+          if (doc.phases[phase].status !== 'RUNNING') continue;
+          interruptPhase(doc, phase, 'the engine stopped while this phase was running');
           changed = true;
         }
         if (changed) save(doc);
@@ -1065,6 +1073,54 @@ export function openEngine(options: EngineOptions): Engine {
     }
   }
 
+  /** Without live mode there are no repositories, so only simulated iterations can be packed and unpacked. */
+  const portable = options.portable ?? portability({ dataDir: options.dataDir, configFor: () => ({ repositories: {} }), envFor: () => Promise.resolve({}) });
+  const handoffFile = (id: string) => resolveInside(options.dataDir, `handoffs/${id}.json`);
+  const workspaceOf = (doc: IterationDoc): Workspace => {
+    const row = sql.getWorkspace.get(doc.workspace_id);
+    if (!row) throw new EngineError('not_found', `workspace ${doc.workspace_id} does not exist`);
+    return JSON.parse(row.doc) as Workspace;
+  };
+  const journalOf = (id: string): JournalRows => ({ jobs: sql.jobRows.all(id), agent_runs: sql.runs.all(id).filter((r) => r.status !== 'running') as JournalRows['agent_runs'] });
+
+  /** Imports what a handoff file or a package holds. The commits come from `code` when there is any, else from the handoff branch. */
+  async function restore(actor: Actor, bundle: HandoffBundle, using: Portability, code?: CodeBundles): Promise<{ iteration_id: string }> {
+    const incoming = bundle.iteration;
+    if (incoming.policy_hash !== policy.hash) throw new EngineError('policy', 'This iteration was run under a different policy.yaml than the one on this computer. Use the same version on both.');
+    /** The iteration this one takes the place of, if there is one that may be replaced. */
+    const replaced = (): IterationDoc | null => {
+      const row = sql.getIteration.get(incoming.id);
+      if (!row) return null;
+      const existing = JSON.parse(row.doc) as IterationDoc;
+      if (existing.workspace_id !== incoming.workspace_id || existing.created_at !== incoming.created_at) throw new EngineError('conflict', `This computer already has an iteration ${incoming.id} (${existing.title}), and it is not the one in this file`);
+      if (existing.state === 'COMPLETED') throw new EngineError('conflict', `${existing.id} is already completed on this computer`);
+      if (!existing.handed_off_at && existing.state !== 'CANCELED') throw new EngineError('conflict', `${existing.id} is still open on this computer. Cancel it first if you want to go back to what is in this file`);
+      return existing;
+    };
+    replaced();
+    return whileHandingOver(bundle.workspace.id, async () => {
+      await using.unpack(bundle, code);
+      atomically(() => {
+        const existing = replaced();
+        if (!sql.getWorkspace.get(bundle.workspace.id)) sql.putWorkspace.run(bundle.workspace.id, JSON.stringify({ ...bundle.workspace, oracle_profile: null, created_at: now() } satisfies Workspace));
+        for (const j of bundle.jobs) sql.importJob.run(j.id, incoming.id, j.phase, j.generation, j.status, j.error, j.started_at, j.ended_at);
+        for (const r of bundle.agent_runs) sql.importRun.run(r.id, incoming.id, r.phase, r.label, r.status, r.cost_usd, r.error, r.started_at, r.ended_at);
+        const doc: IterationDoc = { ...incoming, handed_off_at: null, revision: Math.max(incoming.revision, existing?.revision ?? 0) + 1 };
+        emit(doc, 'iteration.imported', actor);
+        for (const phase of phasesOf(doc.flow)) if (doc.phases[phase].status === 'RUNNING') interruptPhase(doc, phase, 'the package was exported while this phase was running');
+        // What waited for a person still waits. What was working starts again only when a person says so.
+        if (WORKING.has(doc.state)) {
+          doc.previous_state = doc.state;
+          doc.state = 'PAUSED';
+          doc.revision += 1;
+          emit(doc, 'iteration.paused', actor);
+        }
+        save(doc);
+      });
+      return { iteration_id: incoming.id };
+    });
+  }
+
   const engine: Engine = {
     policy,
     gitlab,
@@ -1074,7 +1130,7 @@ export function openEngine(options: EngineOptions): Engine {
       if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not hand off an iteration`);
       if (!options.portable) throw new EngineError('policy', 'handoffs need live mode on this service');
       const before = load(iterationId);
-      const saved = resolveInside(options.dataDir, `handoffs/${before.id}.json`);
+      const saved = handoffFile(before.id);
       if (before.handed_off_at) {
         // The same file again: the first response may never have arrived.
         if (existsSync(saved)) return JSON.parse(readFileSync(saved, 'utf8')) as HandoffBundle;
@@ -1083,10 +1139,8 @@ export function openEngine(options: EngineOptions): Engine {
       if ((before.state !== 'PAUSED' && before.state !== 'BLOCKED') || running.has(iterationId)) throw new EngineError('conflict', `${before.id} is not at a safe point to hand off. Pause it first, and wait for any running agent to finish.`);
       const releasing = releases.list().find((r) => r.workspace_id === before.workspace_id && r.state !== 'PUBLISHED' && r.state !== 'CANCELED');
       if (releasing) throw new EngineError('conflict', `Release ${releasing.id} of this workspace is not finished, and it needs this computer to stay the writer. Finish or cancel it first.`);
-      const portable = options.portable;
       return whileHandingOver(before.workspace_id, async () => {
-        const workspace = JSON.parse(sql.getWorkspace.get(before.workspace_id)?.doc ?? 'null') as Workspace;
-        const bundle = await portable.pack(before, workspace, { jobs: sql.jobRows.all(iterationId), agent_runs: sql.runs.all(iterationId) as JournalRows['agent_runs'] });
+        const bundle = await portable.pack(before, workspaceOf(before), journalOf(iterationId));
         mkdirSync(dirname(saved), { recursive: true });
         await writeFileAtomic(saved, JSON.stringify(bundle));
         atomically(() => {
@@ -1104,30 +1158,13 @@ export function openEngine(options: EngineOptions): Engine {
       // Owner only: the file says which gates were approved, and nothing in it proves who approved them.
       if (actor.role !== 'owner') throw new EngineError('forbidden', `role ${actor.role} may not import a handoff`);
       if (!options.portable) throw new EngineError('policy', 'handoffs need live mode on this service');
-      const bundle = options.portable.read(value);
-      const incoming = bundle.iteration;
-      if (incoming.policy_hash !== policy.hash) throw new EngineError('policy', 'This iteration was run under a different policy.yaml than the one on this computer. Use the same version on both.');
-      const assertFree = () => {
-        const row = sql.getIteration.get(incoming.id);
-        if (!row) return;
-        const existing = JSON.parse(row.doc) as IterationDoc;
-        if (existing.workspace_id !== incoming.workspace_id || !existing.handed_off_at) throw new EngineError('conflict', `This computer already has an iteration ${incoming.id} (${existing.title}), and it is not one that was handed off from here.`);
-      };
-      assertFree();
-      const portable = options.portable;
-      return whileHandingOver(bundle.workspace.id, async () => {
-        await portable.unpack(bundle);
-        atomically(() => {
-          assertFree();
-          if (!sql.getWorkspace.get(bundle.workspace.id)) sql.putWorkspace.run(bundle.workspace.id, JSON.stringify({ ...bundle.workspace, oracle_profile: null, created_at: now() } satisfies Workspace));
-          for (const j of bundle.jobs) sql.importJob.run(j.id, incoming.id, j.phase, j.generation, j.status, j.error, j.started_at, j.ended_at);
-          for (const r of bundle.agent_runs) sql.importRun.run(r.id, incoming.id, r.phase, r.label, r.status, r.cost_usd, r.error, r.started_at, r.ended_at);
-          const doc: IterationDoc = { ...incoming, handed_off_at: null };
-          emit(doc, 'iteration.imported', actor);
-          save(doc);
-        });
-        return { iteration_id: incoming.id };
-      });
+      return restore(actor, options.portable.read(value), options.portable);
+    },
+    async importPackage(actor, bytes) {
+      // Owner only, for the same reason as a handoff.
+      if (actor.role !== 'owner') throw new EngineError('forbidden', `role ${actor.role} may not import a package`);
+      const { state, code } = openPackage(bytes);
+      return restore(actor, portable.read(state), portable, code);
     },
 
     preferences,
@@ -1378,8 +1415,12 @@ export function openEngine(options: EngineOptions): Engine {
       const doc = load(iterationId);
       const documents = engine.artifacts(iterationId).filter((v) => v.current)
         .map((v) => ({ phase: v.phase, generation: v.generation, content: engine.readArtifact(iterationId, v.phase, v.generation) }));
-      const row = sql.getWorkspace.get(doc.workspace_id);
-      return buildPackage({ dataDir: options.dataDir, doc, workspace: row ? (JSON.parse(row.doc) as Workspace).name : doc.workspace_id, documents });
+      const workspace = workspaceOf(doc);
+      const { bundle, code } = await portable.snapshot(doc, workspace, journalOf(iterationId));
+      // One that was handed off travels with the very file it was handed off with.
+      const saved = handoffFile(doc.id);
+      const state = doc.handed_off_at && existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')) as HandoffBundle : bundle;
+      return buildPackage({ dataDir: options.dataDir, doc, workspace: workspace.name, documents, state, code });
     },
     linkOracleProfile(actor, workspaceId, input) {
       if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not link an Oracle database`);

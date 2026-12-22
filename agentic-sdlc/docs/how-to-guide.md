@@ -57,14 +57,18 @@ Nothing is sent to Claude, nothing costs money, and no code is written. It only 
 | Page | What is there |
 |---|---|
 | **Live Flow** | Where the work is now, and what it needs from you |
-| **Details** | What each agent did, the cost, your decisions |
-| **Documents** | Every document, with its versions. Read, compare, download, and review the one that is waiting |
-| **Code** | The changed files line by line, with links to edit them in GitLab |
+| **Details**, Overview | What each agent did, the cost, your decisions |
+| **Details**, Documents | Every document, with its versions. Read, compare, download, and review the one that is waiting |
+| **Details**, Code | The changed files line by line, with links to edit them in GitLab |
 | **Workspaces** | Your products, their iterations, GitLab projects and database schema |
 | **Releases** | Releasing finished work |
 | **Settings** | GitLab, Oracle and the defaults that every workspace shares |
 
-**Export package**, at the top of an iteration, downloads its documents and code as one zip file.
+The list of iterations is folded away on the live flow. The small arrow at the left edge opens it. What happened, step by step, is in the **Log** at the bottom.
+
+**Export package**, at the top of an iteration, downloads its documents, its code and its state as one zip file. **Import package**, on the Workspaces page and above the list of iterations, puts the iteration back as it was. You do not need to create a workspace or an iteration first.
+
+**Cancel iteration** asks first, and offers to export the package. Leave that ticked and you can import it later to go on from the same point.
 
 The link works once. To sign in again, stop the command with Ctrl+C and start it again.
 
@@ -282,12 +286,12 @@ You can also clone the folder shown on the screen, push your fix to the same bra
 ### Move work to another computer
 
 1. On the old computer, pause the iteration. Wait for running agents to stop, and finish or cancel any open release.
-2. Open **Details** and choose **Hand off to another computer**. A file downloads.
+2. Open **Details** and choose **Hand off to another computer**. A zip downloads.
 3. On the new computer, do [Step 1](#step-1-install) and [Step 3](#step-3-prepare-for-real-work), store the GitLab tokens, and copy the workspace file and the release file. Start with `--live` on both computers.
-4. On the **Workspaces** page, use **Continue work from another computer** and choose the file.
-5. Enter the shared settings on the new computer too. For a backend, add the schema on the workspace page and run the Oracle check again. The file carries neither.
+4. On the **Workspaces** page, choose **Import package** and pick the zip.
+5. Enter the shared settings on the new computer too. For a backend, add the schema on the workspace page and run the Oracle check again. The package carries neither.
 
-Only the owner can import. **Import files only from people you trust**: a file carries approvals and is not signed.
+Only the owner can import. **Import packages only from people you trust**: a package carries approvals and is not signed.
 
 Use one computer at a time for each workspace. Iteration numbers are counted separately on each computer, so two can clash.
 
