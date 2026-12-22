@@ -244,7 +244,7 @@
   animation: rocketLift 0.55s ease-in-out;
 }
 
-/* The splash: the flow draws itself once, from intake to release. */
+/* The splash: the flow draws itself once, then a signal runs along it from intake to release, again and again. */
 .splash-line {
   fill: none;
   stroke: var(--color-border-strong);
@@ -268,6 +268,44 @@
   fill: var(--color-primary);
 }
 
+/* One round is 2 s: a line carries the signal for 300 ms (15%), and the ring answers when it arrives. */
+.splash-signal {
+  fill: none;
+  stroke: var(--color-primary);
+  stroke-width: 3.5;
+  stroke-dasharray: 0.45 2;
+  stroke-dashoffset: 0.45;
+  animation: splashSignal 2s linear infinite backwards;
+}
+
+.splash-ring {
+  fill: var(--color-primary);
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: splashRing 2s ease-out infinite backwards;
+}
+
+.splash-dot {
+  display: inline-block;
+  animation: splashDot 1.2s ease-in-out infinite both;
+}
+
+@keyframes splashSignal {
+  0% { stroke-dashoffset: 0.45; }
+  18%, 100% { stroke-dashoffset: -1; }
+}
+
+@keyframes splashRing {
+  0% { opacity: 0.35; transform: scale(1); }
+  30%, 100% { opacity: 0; transform: scale(2); }
+}
+
+@keyframes splashDot {
+  0%, 60%, 100% { opacity: 0.25; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-3px); }
+}
+
 @keyframes splashDraw {
   to { stroke-dashoffset: 0; }
 }
@@ -289,6 +327,8 @@
 @media (prefers-reduced-motion: reduce) {
   .splash-line { animation: none; stroke-dashoffset: 0; }
   .splash-node { animation: none; opacity: 1; }
+  .splash-signal, .splash-ring { display: none; }
+  .splash-dot { animation: none; }
   .animate-page-enter { animation: none; }
 
   .flow-edge-active,

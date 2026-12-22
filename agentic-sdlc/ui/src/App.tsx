@@ -63,8 +63,8 @@ export function App() {
   }
 }
 
-/** The splash draws itself once. Someone who asked for less motion does not wait for it. */
-const SPLASH_MS = 1100;
+/** The splash stays long enough for the signal to run through the flow once. Someone who asked for less motion does not wait for it. */
+const SPLASH_MS = 2200;
 function useSplashDone(): boolean {
   const [done, setDone] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {
