@@ -53,7 +53,7 @@ A browser opens. If it does not, use the link in the terminal.
 
 Nothing is sent to Claude and nothing costs money. The artifacts are examples made from your own words. At the end there is a small working example too, with tests and a `.gitlab-ci.yml`. You can read it under **Details**, Code, or get the files with **Export package**. To see its pipeline run, put the files of one part in an empty GitLab project.
 
-**Finding your way.** The tabs on the left belong to the iteration you are looking at. The ones on the right cover everything.
+**Finding your way.** The tabs on the left belong to the iteration you are looking at. **Manage**, at the top right, holds the pages that cover everything: **Workspaces**, **Services**, **Releases** and **Settings**.
 
 | Page | What is there |
 |---|---|
@@ -62,6 +62,7 @@ Nothing is sent to Claude and nothing costs money. The artifacts are examples ma
 | **Details**, Artifacts | The artifacts of every stage, each with a short summary |
 | **Details**, Code | The changed files line by line, with links to edit them in GitLab |
 | **Workspaces** | Your products, their iterations, existing source, GitLab projects and database schema |
+| **Services** | Every service that exists, with its API contract |
 | **Releases** | Releasing finished work |
 | **Settings** | GitLab, Oracle and the defaults that every workspace shares |
 
@@ -112,7 +113,7 @@ Paste each token when asked. It is hidden as you type and goes into your operati
 
 Describe GitLab once. Every workspace uses it:
 
-1. Open **Settings > GitLab** and enter the GitLab address. Then choose the parent group from the list. The list shows the groups your token can see. If yours is missing, press **Type it instead**.
+1. Press **Manage** at the top right and open **Settings > GitLab**. Enter the GitLab address, and choose the parent group from the list. The list shows the groups your token can see. If yours is missing, press **Type it instead**.
 2. Press **Save GitLab settings**, then **Check the connection**.
 
 Then create the projects of each product:

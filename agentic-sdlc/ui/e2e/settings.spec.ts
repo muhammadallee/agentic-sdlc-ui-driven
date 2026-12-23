@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { answer, approve, button, createWorkspace, describe, details, question, review } from './helpers.ts';
+import { answer, approve, button, createWorkspace, describe, details, question, review, manage } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m6/evidence/screens', import.meta.url));
@@ -45,7 +45,7 @@ async function noAxeViolations(page: Page, where: string) {
 
 test('settings show the limits, the gate rules, the guidelines in force and the pinned tools', async ({ page }) => {
   await page.goto(url);
-  await button(page, 'Settings').click();
+  await manage(page, 'Settings');
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await button(page, 'Iteration defaults').click();
@@ -69,7 +69,7 @@ test('settings show the limits, the gate rules, the guidelines in force and the 
 
 test('an owner can make approval wait for the artifacts to be read, and the gate then follows it', async ({ page }) => {
   await page.goto(url);
-  await button(page, 'Settings').click();
+  await manage(page, 'Settings');
   await button(page, 'Iteration defaults').click();
   const toggle = page.getByRole('checkbox', { name: /read every artifact of a gate before approving/i });
   await expect(toggle).not.toBeChecked();
@@ -81,12 +81,12 @@ test('an owner can make approval wait for the artifacts to be read, and the gate
   await page.screenshot({ path: join(screens, '08-settings-review-rule.png') });
   // It is kept by the service, not by the page.
   await page.reload();
-  await button(page, 'Settings').click();
+  await manage(page, 'Settings');
   await button(page, 'Iteration defaults').click();
   await expect(page.getByRole('checkbox', { name: /read every artifact of a gate before approving/i })).toBeChecked();
   await expect(page.getByLabel(/spending per iteration/i)).toHaveValue('4');
 
-  await button(page, 'Workspaces').click();
+  await manage(page, 'Workspaces');
   await createWorkspace(page, 'Links');
   await button(page, 'Start a new iteration').click();
   await describe(page, 'Saved links', 'People can save links.');
@@ -132,9 +132,16 @@ test('every screen fits a phone without sideways scrolling and stays accessible'
   await answer(page, 'Q1');
   await question(page, 'Q2');
   await page.keyboard.press('Escape');
-  for (const view of ['Visual Flow', 'Details', 'Workspaces', 'Releases', 'Settings']) {
+  for (const view of ['Visual Flow', 'Details']) {
     await button(page, view).click();
     await fits(view);
+  }
+  await button(page, 'Manage').click();
+  await fits('manage menu');
+  await page.keyboard.press('Escape');
+  for (const place of ['Workspaces', 'Services', 'Releases', 'Settings'] as const) {
+    await manage(page, place);
+    await fits(place);
   }
   for (const tab of ['Artifacts', 'Code'] as const) {
     await details(page, tab);

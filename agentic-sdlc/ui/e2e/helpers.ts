@@ -32,6 +32,12 @@ export async function details(page: Page, tab: 'Overview' | 'Artifacts' | 'Code'
   await page.getByRole('navigation', { name: 'Details' }).getByRole('button', { name: tab }).click();
 }
 
+/** The pages that cover everything are behind one button. */
+export async function manage(page: Page, item: 'Workspaces' | 'Services' | 'Releases' | 'Settings'): Promise<void> {
+  await button(page, 'Manage').click();
+  await page.getByRole('menuitem', { name: item }).click();
+}
+
 /** What is needed now and then is in the menu of the iteration. */
 export async function more(page: Page, item: 'Pause' | 'Export package' | 'Cancel iteration'): Promise<void> {
   await button(page, 'More actions').click();

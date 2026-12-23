@@ -77,7 +77,7 @@ Named animations (flow dashes, pulses, icon bob/tilt, slow spin) live in `src/in
 
 | Component | Source file | What carries over | What changes in M1 |
 |---|---|---|---|
-| Top bar | `src/components/TopBar.tsx` | 56px sticky header, brand mark, segmented nav, avatar | Nav gains the plan's screens; avatar shows the session user |
+| Top bar | `src/components/TopBar.tsx` | 56px sticky header, brand mark, segmented nav, avatar | Nav gains the plan's screens. It shows only the iteration's pages, beside the name. While the work queue is open they start where the content does. Workspaces, Services, Releases and Settings are in the Manage menu. The initials only say who is signed in |
 | Work queue sidebar | `src/components/WorkQueueSidebar.tsx` | 240px collapsible sidebar, iteration cards, status pills | Data from the API |
 | Phase timeline | `src/components/PhaseTimeline.tsx` | 7-step horizontal stepper, done/current/halted/pending dots | State from engine events; adds pause/resume and blocked reason |
 | Details view | `src/components/OverviewView.tsx` | Header block, convergence drawer, agent cards, artifact list | Data from the API; a live run says so, and a simulated run carries no badge |
@@ -87,7 +87,7 @@ Named animations (flow dashes, pulses, icon bob/tilt, slow spin) live in `src/in
 | New iteration dialog | `src/components/NewIterationPanel.tsx` | Modal shell, three flow cards | Becomes step 1 of the creation wizard |
 | Status badge classes | `src/utils/statusStyles.ts` | Colour mapping per status | Extended to every plan state (section 5) |
 
-`ServiceDecisionPanel` leads with one answer and one button that says it. The evidence is below it, and another choice opens on request and asks for a reason. `ServiceUndecided` says when a decision comes later. The Service stage stands in the flow where it is decided, before or after the requirements. `ServicesView` is a list with a detail beside it. Endpoints open in place. An address is a link only when it is a web address.
+`ServiceDecisionPanel` leads with one answer and one button that says it. The evidence is below it, and another choice opens on request and asks for a reason. `ServiceUndecided` says when a decision comes later. The Placement stage stands in the flow where it is decided, before or after the requirements. `ServicesView` is a list with a detail beside it. Endpoints open in place. An address is a link only when it is a web address.
 
 ## 4. Interaction conventions
 

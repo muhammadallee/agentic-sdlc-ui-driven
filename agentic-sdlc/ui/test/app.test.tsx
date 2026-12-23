@@ -26,8 +26,11 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+// The page signs in once per load, so every test in this file gets the same person. Only the role changes.
+const person: { id: string; role: Role } = { id: 'ali', role: 'owner' };
 function show(role: Role = 'owner') {
-  vi.spyOn(client, 'connectSession').mockResolvedValue({ id: 'ali', role } as never);
+  person.role = role;
+  vi.spyOn(client, 'connectSession').mockResolvedValue(person as never);
   return render(<App />);
 }
 const dialog = () => screen.queryByRole('dialog', { hidden: true });
@@ -52,6 +55,8 @@ it('does not open a review on someone who may not decide it', async () => {
   iterations = [waiting('I-0001', 't1')];
   show('viewer');
   await screen.findByRole('heading', { level: 1, name: 'Work I-0001' });
+  // Long enough for a review to have opened by itself.
+  await new Promise((done) => setTimeout(done, 100));
   expect(dialog()).toBeNull();
 });
 it('starts at the iteration that waits for a person, not simply the newest', async () => {
@@ -134,7 +139,8 @@ it('a zip and an older JSON file can both be imported, with nothing created firs
   };
   await choose(new File(['PK'], 'I-0001.zip'));
   expect(zip).toHaveBeenCalledTimes(1);
-  press('Workspaces');
+  press('Manage');
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Workspaces' }));
   await choose(Object.assign(new File([], 'old.json'), { text: () => Promise.resolve('{"a":1}') }));
   expect(json).toHaveBeenCalledWith({ a: 1 });
 });

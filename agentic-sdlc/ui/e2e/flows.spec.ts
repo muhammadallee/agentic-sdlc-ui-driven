@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
-import { answer, approve, button, confirmService, describe, details, firstIteration, newIteration, putAway, question, review } from './helpers.ts';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { answer, approve, button, confirmService, describe, details, firstIteration, newIteration, putAway, question, review, manage } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m6/evidence/screens', import.meta.url));
@@ -207,7 +207,7 @@ test('the longest question an agent may ask is answered without scrolling', asyn
 test('a delivered service is in the catalogue, and the next request is compared with it', async ({ page }) => {
   await page.goto(url);
   await deliverAFeature(page);
-  await button(page, 'Services').click();
+  await manage(page, 'Services');
   const service = page.getByRole('article', { name: 'Saved links' });
   await expect(service.getByText('signedIn: HTTP bearer (JWT)')).toBeVisible();
   await service.getByRole('button', { name: /POST/ }).click();
@@ -260,7 +260,25 @@ test('an unclear request is asked about, and placed once the requirements are ap
   await answer(page, 'S1');
   await approve(page, 'G1');
   await expect(page.getByRole('region', { name: 'Where this belongs', exact: true })).toContainText('1 of 1 fit here.', { timeout: 30_000 });
+  await expect(page.getByRole('region', { name: 'Visual Flow' })).toContainText('Placement');
   await page.screenshot({ path: join(screens, '15-service-check.png'), fullPage: true });
+  // With the work queue open the tabs start where the content does. Folded away, they stay beside the name.
+  const left = async (what: Locator) => (await what.boundingBox())?.x ?? NaN;
+  const title = page.getByRole('heading', { level: 1 });
+  for (const width of [800, 1280, 1600, 1800]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await left(button(page, 'Visual Flow')), `at ${width}px`).toBeCloseTo(await left(title), 0);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.screenshot({ path: test.info().outputPath('Fold.png') });
+  await button(page, 'Fold the work queue away').click();
+  expect(await left(button(page, 'Visual Flow'))).toBeLessThan(200);
+  await page.screenshot({ path: test.info().outputPath('Show.png') });
+  await button(page, 'Show the work queue').click();
+  await button(page, 'Manage').click();
+  await expect(page.getByRole('menuitem', { name: 'Workspaces' })).toBeFocused();
+  await page.screenshot({ path: test.info().outputPath('menu.png') });
+  await page.keyboard.press('Escape');
   await confirmService(page);
   await answer(page, 'Q1');
 });

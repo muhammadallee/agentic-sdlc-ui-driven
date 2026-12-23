@@ -93,12 +93,9 @@ export function WorkQueueSidebar({ iterations, workspaces, selectedId, onSelect,
         <span className={`material-symbols-outlined text-[18px] transition-transform ${visible ? 'rotate-180' : ''}`} aria-hidden="true">expand_more</span>
       </button>
       {visible && (
-        <aside aria-label="Work queue" className="w-full md:w-[240px] min-[1700px]:w-[280px] bg-surface border-b md:border-b-0 md:border-r border-border">
+        <aside aria-label="Work queue" data-work-queue className="w-full md:w-[240px] min-[1700px]:w-[280px] bg-surface border-b md:border-b-0 md:border-r border-border">
           <div className="md:sticky md:top-14 md:max-h-[calc(100vh-56px)] md:overflow-y-auto p-lg flex flex-col gap-lg">
-            <div className="flex items-center justify-between gap-sm">
-              <h2 className="font-label text-label text-foreground-muted uppercase">Work Queue</h2>
-              <span className="font-mono text-mono text-foreground-muted tabular-nums">{iterations.length} {iterations.length === 1 ? 'item' : 'items'}</span>
-            </div>
+            <h2 className="font-h3 text-h3 text-foreground">Work queue</h2>
             <button type="button" className={button.secondary} disabled={!canCreate} onClick={onNew}>
               <span className="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
               <span>New iteration</span>
@@ -111,8 +108,8 @@ export function WorkQueueSidebar({ iterations, workspaces, selectedId, onSelect,
                   <h3>
                     <button type="button" aria-expanded={open} onClick={() => fold(group.id)} className="w-full flex items-center gap-xs rounded-sm font-label text-label text-foreground cursor-pointer">
                       <ChevronRight size={14} aria-hidden="true" className={`shrink-0 text-foreground-muted transition-transform duration-state-change ${open ? 'rotate-90' : ''}`} />
-                      <span className="flex-1 text-left">{group.name}</span>
-                      <span className="font-mono text-mono text-foreground-muted tabular-nums">{group.items.length}</span>
+                      <span>{group.name}</span>
+                      <span className={`inline-flex items-center justify-center min-w-5 h-5 px-xs rounded-full font-label text-label tabular-nums ${group.id === 'you' ? 'bg-accent-muted text-on-accent-muted' : 'bg-surface-sunken text-foreground-muted'}`}>{group.items.length}</span>
                     </button>
                   </h3>
                   {open && (

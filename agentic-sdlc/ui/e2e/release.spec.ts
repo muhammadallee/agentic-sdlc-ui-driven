@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { manage } from './helpers.ts';
 
 const script = fileURLToPath(new URL('../../api/test/fixtures/e2e-release-service.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m4/evidence/screens', import.meta.url));
@@ -50,7 +51,7 @@ async function noAxeViolations(page: Page, where: string) {
 test('a release: reviewed and authorized once, held by a failing security check, then tagged and published', async ({ page }) => {
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await page.goto(url);
-  await button('Releases').click();
+  await manage(page, 'Releases');
   const release = page.getByRole('region', { name: 'Release R-0001' });
 
   await button('Review the next release').click();

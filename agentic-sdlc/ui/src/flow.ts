@@ -58,11 +58,11 @@ type Progress = Pick<Iteration, 'first_service' | 'scope' | 'service' | 'flow' |
 export function progress(iteration: Progress): { steps: Step[]; done: boolean[]; current: number } {
   const steps: Step[] = [
     ...STEPS.slice(0, 1),
-    ...opening<Step>(iteration, { label: 'Service', name: 'Service', phases: [] }, { label: 'Baseline', name: 'Existing system', gate: 'G0', phases: ['discovery'] }, REQUIREMENTS),
+    ...opening<Step>(iteration, { label: 'Placement', name: 'Where it belongs', phases: [] }, { label: 'Baseline', name: 'Existing system', gate: 'G0', phases: ['discovery'] }, REQUIREMENTS),
     ...STEPS.slice(1),
   ];
   const reopened = new Set((iteration.reapproval?.gates ?? []).map((g) => g.id));
-  const done = steps.map((s) => (s.gate ? Boolean(iteration.gates[s.gate]) && !reopened.has(s.gate) : s.phases.every((p) => iteration.phases[p]?.status === 'SUCCEEDED') && !(s.label === 'Service' && !iteration.service?.decision && !iteration.first_service)));
+  const done = steps.map((s) => (s.gate ? Boolean(iteration.gates[s.gate]) && !reopened.has(s.gate) : s.phases.every((p) => iteration.phases[p]?.status === 'SUCCEEDED') && !(s.label === 'Placement' && !iteration.service?.decision && !iteration.first_service)));
   return { steps, done, current: done.indexOf(false) };
 }
 /** The step to look at: the one the work is at, or the last one once everything is done. */
@@ -88,7 +88,7 @@ export function elapsedIn(work: IterationWork | null, phases: readonly PhaseName
 
 interface Definition { id: string; label: string; title: string; icon: string; phases: PhaseName[]; gate?: GateId; about: string }
 const BASELINE: Definition = { id: 'baseline', label: 'Baseline', title: 'Existing system', icon: 'manage_search', phases: ['discovery'], gate: 'G0', about: 'The existing code is read and described before anything is planned.' };
-const SERVICE: Definition = { id: 'service', label: 'Service', title: 'Service', icon: 'hub', phases: ['service_fit'], about: 'The architect compares the request with the services that exist, and a person decides where the work belongs. If the request does not say enough, that waits until the requirements are approved.' };
+const SERVICE: Definition = { id: 'service', label: 'Placement', title: 'Where it belongs', icon: 'hub', phases: ['service_fit'], about: 'The architect compares the request with the services that exist, and a person decides where the work belongs. If the request does not say enough, that waits until the requirements are approved.' };
 const REQS: Definition = { id: 'reqs', label: 'Reqs', title: 'Requirements', icon: 'checklist_rtl', phases: ['requirements'], gate: 'G1', about: 'The request becomes numbered requirements with acceptance criteria.' };
 const FOUNDATION: Definition[] = [
   { id: 'spec', label: 'Spec', title: 'Specification', icon: 'draw', phases: ['specify', 'clarify_apply'], gate: 'G2', about: 'The specification is written, and open questions are put to a person.' },

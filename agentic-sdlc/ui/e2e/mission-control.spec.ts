@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { approve, button, describe, details, firstIteration, more, newIteration, putAway, question, review } from './helpers.ts';
+import { approve, button, describe, details, firstIteration, more, newIteration, putAway, question, review, manage } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m1/evidence/screens', import.meta.url));
@@ -140,7 +140,7 @@ test('a feature goes from intake to completed, surviving a killed service while 
   await more(page, 'Export package');
   expect((await downloading).suggestedFilename()).toBe('I-0001-saved-bookmarks.zip');
 
-  await button(page, 'Workspaces').click();
+  await manage(page, 'Workspaces');
   await expect(page.getByRole('main')).toContainText('Payments');
   await expect(page.getByText('Not configured')).toBeVisible();
   await noAxeViolations(page, 'workspaces');
@@ -234,7 +234,7 @@ test('a canceled iteration comes back from the package that was exported with it
   await expect(page.getByRole('main').getByTestId('state-pill')).toHaveText('CANCELED');
 
   const importing = async (from: { name: string; mimeType: string; buffer: Buffer }) => {
-    await button(page, 'Workspaces').click();
+    await manage(page, 'Workspaces');
     await button(page, 'Import package').click();
     await page.getByLabel('Package file').setInputFiles(from);
     await button(page, 'Import').click();

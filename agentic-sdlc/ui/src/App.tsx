@@ -187,7 +187,7 @@ function Console({ actor, data, events, failure, refresh, onSessionLost }: Conso
   const openSettings = (next: SettingsSection) => { setSection(next); changeView('settings'); };
 
   return (
-    <div className="min-h-screen flex flex-col animate-page-enter">
+    <div className="group/app min-h-screen flex flex-col animate-page-enter">
       <TopBar actor={actor} view={view} onView={changeView} hasIterations={data.iterations.length > 0} />
       <div className="flex-1 flex flex-col md:flex-row">
         {onIteration && <WorkQueueSidebar key={view === 'live-flow' ? 'flow' : 'pages'} folded={view === 'live-flow'} onImport={actor.role === 'owner' ? startImport : undefined} iterations={data.iterations} workspaces={data.workspaces} selectedId={iteration.id} onSelect={open} onNew={() => setDialog({ kind: 'iteration', workspaceId: iteration.workspace_id })} canCreate={canCreate} />}
