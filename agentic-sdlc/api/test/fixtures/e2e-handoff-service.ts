@@ -1,5 +1,5 @@
 /**
- * Mission Control for the M5 browser test: the real engine, API, built UI and handoff over a real git
+ * The service for the M5 browser test: the real engine, API, built UI and handoff over a real git
  * remote, with a scripted phase runner. The requirements phase uses three agents at $0.60 each, and
  * the iteration may spend $1 before a person is asked.
  * usage: node e2e-handoff-service.ts <dataDir> <remote>

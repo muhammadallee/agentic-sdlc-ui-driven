@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { Engine } from '../engine/engine.ts';
+import type { Workspace } from '../engine/types.ts';
 import { PhaseBlockedError, type PhaseRunner } from '../engine/phase-runner.ts';
 import { createGitLabClient } from '../gitlab/client.ts';
 import { portability, type Portability } from '../portable/handoff.ts';
@@ -20,6 +21,7 @@ import { discoveryRunner } from './discovery.ts';
 import { importManualFix, manualFixStatus, publishManualFix, type ManualFixImport, type ManualFixRepository } from './manual-fix.ts';
 import { implementationRunner } from './implementation.ts';
 import { mergeRunner, type MergeTarget } from './merge.ts';
+import { readSources } from './source.ts';
 import { CheckContainer, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
 import { createLiveRunner, type Agent } from './runner.ts';
 import { verificationRunner } from './verification.ts';
@@ -29,8 +31,9 @@ const ORACLE_CHECK_TIMEOUT_MS = 20 * 60_000;
 
 const text = z.string().trim().min(1);
 const Repository = z.strictObject({
-  remote: text,
-  base: text.default('main'),
+  /** Left out when the source was chosen on the page. */
+  remote: text.optional(),
+  base: text.optional(),
   checks: z.array(z.array(text).min(1)).default([]),
   db_path: text.optional(),
   timeout_minutes: z.number().positive().max(120).optional(),
@@ -39,7 +42,7 @@ const Repository = z.strictObject({
   repair_attempts: z.number().int().min(0).max(5).optional(),
 });
 const Config = z.strictObject({
-  repositories: z.strictObject({ backend: Repository.optional(), frontend: Repository.optional() }),
+  repositories: z.strictObject({ backend: Repository.optional(), frontend: Repository.optional() }).default({}),
   oracle_check: z.array(text).min(1).optional(),
 });
 
@@ -55,7 +58,13 @@ function hasCredential(remote: string): boolean {
 
 function readConfig(dataDir: string, workspaceId: string): WorkspaceLiveConfig {
   const file = resolveInside(dataDir, `config/workspaces/${workspaceId}.json`);
-  if (!existsSync(file)) return { repositories: {} };
+  const chosen = readSources(dataDir, workspaceId);
+  const plain: WorkspaceLiveConfig['repositories'] = {};
+  for (const role of ['backend', 'frontend'] as const) {
+    const source = chosen[role];
+    if (source) plain[role] = { remote: source.remote, base: source.base, checks: [] };
+  }
+  if (!existsSync(file)) return { repositories: plain };
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(file, 'utf8'));
@@ -64,11 +73,40 @@ function readConfig(dataDir: string, workspaceId: string): WorkspaceLiveConfig {
   }
   const parsed = Config.safeParse(raw);
   if (!parsed.success) throw new PhaseBlockedError(`${file} is not a valid live configuration: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
-  const { backend, frontend } = parsed.data.repositories;
   for (const [role, repository] of Object.entries(parsed.data.repositories)) {
-    if (repository && hasCredential(repository.remote)) throw new PhaseBlockedError(`The ${role} remote in ${file} contains a credential. Take it out of the URL: it would end up in logs and error messages. The token is read from the operating system's credential store.`);
+    if (repository?.remote && hasCredential(repository.remote)) throw new PhaseBlockedError(`The ${role} remote in ${file} contains a credential. Take it out of the URL: it would end up in logs and error messages. The token is read from the operating system's credential store.`);
   }
-  return { repositories: { ...(backend ? { backend } : {}), ...(frontend ? { frontend } : {}) }, ...(parsed.data.oracle_check ? { oracle_check: parsed.data.oracle_check } : {}) };
+  const repositories: WorkspaceLiveConfig['repositories'] = {};
+  for (const role of ['backend', 'frontend'] as const) {
+    const written = parsed.data.repositories[role];
+    // The file wins over what was chosen on the page, and adds the checks to it.
+    const remote = written?.remote ?? plain[role]?.remote;
+    if (written && !remote) throw new PhaseBlockedError(`${file} describes the ${role} without a remote, and no existing source was chosen for it. Add the remote or choose the source on the Workspaces page.`);
+    if (remote) repositories[role] = { checks: [], ...written, remote, base: written?.base ?? (written?.remote && written.remote !== plain[role]?.remote ? 'main' : plain[role]?.base ?? 'main') };
+  }
+  return { repositories, ...(parsed.data.oracle_check ? { oracle_check: parsed.data.oracle_check } : {}) };
+}
+
+type OracleProfile = NonNullable<Workspace['oracle_profile']>;
+type Outcome = { passed: boolean; detail: string };
+
+/**
+ * Tests the database of a workspace: with the command its configuration names, or else by signing in with `connect`.
+ * It does not need live mode.
+ */
+export function oracleCheckFor(options: { dataDir: string; connect?: ((profile: OracleProfile) => Promise<Outcome>) | undefined }): (workspaceId: string, profile: OracleProfile) => Promise<Outcome> {
+  return async (workspaceId, profile) => {
+    let command: string[] | undefined;
+    try {
+      command = readConfig(options.dataDir, workspaceId).oracle_check;
+    } catch (e) {
+      return { passed: false, detail: e instanceof Error ? e.message : String(e) };
+    }
+    if (!command) return options.connect ? options.connect(profile) : { passed: false, detail: 'This service has no Oracle driver, and the workspace names no oracle_check command.' };
+    const cwd = join(options.dataDir, 'work');
+    mkdirSync(cwd, { recursive: true });
+    return runOracleCheck(command, { timeoutMs: ORACLE_CHECK_TIMEOUT_MS, cwd, url: profile.url });
+  };
 }
 
 export interface LiveServiceOptions {
@@ -83,8 +121,6 @@ export interface LiveServiceOptions {
 export interface LiveService {
   runner: PhaseRunner;
   portable: Portability;
-  /** Runs the workspace's configured Oracle check. */
-  oracleCheck: (workspaceId: string) => Promise<{ passed: boolean; detail: string }>;
   /** What an iteration changed in each repository. */
   changes: (workspaceId: string, iterationId: string) => Promise<RepositoryChange[]>;
   /** Fixing the code by hand on the remote. */
@@ -180,13 +216,6 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
   return {
     runner,
     portable,
-    oracleCheck: (workspaceId) => {
-      const command = configFor(workspaceId).oracle_check;
-      if (!command) return Promise.resolve({ passed: false, detail: 'No Oracle check command is configured for this workspace. Add oracle_check to its live configuration.' });
-      const cwd = join(dataDir, 'work');
-      mkdirSync(cwd, { recursive: true });
-      return runOracleCheck(command, { timeoutMs: ORACLE_CHECK_TIMEOUT_MS, cwd });
-    },
     changes: (workspaceId, iterationId) => readChanges({ dataDir, workspaceId, iterationId, configFor }),
     manualFix: {
       status: (workspaceId, iterationId) => manualFixStatus({ dataDir, workspaceId, iterationId, configFor, envFor }),

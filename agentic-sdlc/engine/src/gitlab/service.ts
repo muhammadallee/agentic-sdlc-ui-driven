@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { EngineError } from '../engine/errors.ts';
 import type { Actor } from '../engine/types.ts';
 import type { Db } from '../journal/db.ts';
-import { createGitLabClient, GitLabError, type GitLabClient } from './client.ts';
+import { createGitLabClient, GitLabError, parseBaseUrl, type GitLabClient } from './client.ts';
 import type { GitLabCheck, SharedGitLab } from '../engine/connections.ts';
 import { pushEmptyMaster } from './initial-commit.ts';
 import { applyProvisioning, previewProvisioning, type IdStore, type ProvisionPlan, type ProvisionRequest } from './provision.ts';
@@ -35,6 +35,8 @@ export interface WorkspaceGitLab {
   describe(workspaceId: string): Promise<Repositories>;
   /** Whether the shared server, the stored tokens and the parent group are ready for a workspace. */
   check(actor: Actor, shared: SharedGitLab): Promise<GitLabCheck>;
+  /** Paths of the groups the stored token may work in, for choosing a parent group. */
+  groups(actor: Actor, baseUrl: string): Promise<string[]>;
   preview(actor: Actor, workspaceId: string, input: unknown): Promise<ProvisionPlan>;
   apply(actor: Actor, workspaceId: string, input: unknown): Promise<Repositories>;
 }
@@ -45,7 +47,9 @@ const Input = z.strictObject({
   parent_group: z.string().regex(/^[A-Za-z0-9][\w.-]*(\/[A-Za-z0-9][\w.-]*)*$/, 'enter a group path such as my-org/products'),
   group: segment,
   create_group_if_missing: z.boolean(),
-  projects: z.array(z.strictObject({ role: z.enum(['orchestration', 'frontend', 'backend']), path: segment, bind_project_id: z.int().positive().optional() }))
+  projects: z.array(z.strictObject({ role: z.enum(['orchestration', 'frontend', 'backend']), path: segment, bind_project_id: z.int().positive().optional(),
+    /** The project's full path, for one that already exists and is known by its address. */
+    bind_path: z.string().regex(/^[A-Za-z0-9][\w.-]*(\/[A-Za-z0-9][\w.-]*)+$/, 'enter a project path such as my-org/shop/api').optional() }))
     .min(1)
     .refine((items) => new Set(items.map((p) => p.role)).size === items.length, 'each role can appear once'),
 });
@@ -126,9 +130,19 @@ export function workspaceGitLab(
       },
       remove: (key) => void drop.run(workspaceId, key),
     };
+    const projects: ProvisionRequest['projects'] = [];
+    for (const p of input.projects) {
+      let bindProjectId = p.bind_project_id;
+      if (bindProjectId === undefined && p.bind_path) {
+        const found = await client.project(p.bind_path).catch(translate);
+        if (!found) throw new EngineError('policy', `The project ${p.bind_path} was not found, or this token cannot see it.`);
+        bindProjectId = found.id;
+      }
+      projects.push({ role: p.role, path: p.path, bindProjectId });
+    }
     const request: ProvisionRequest = {
       workspaceId, workspaceName: hooks.workspaceName(workspaceId), parentGroup: input.parent_group, group: input.group, createGroupIfMissing: input.create_group_if_missing,
-      projects: input.projects.map((p) => ({ role: p.role, path: p.path, bindProjectId: p.bind_project_id })),
+      projects,
     };
     return { origin, token, client, store, request };
   }
@@ -188,6 +202,18 @@ export function workspaceGitLab(
       }
       steps.push(releaseStep);
       return done();
+    },
+    async groups(actor, baseUrl) {
+      authorize(actor);
+      try {
+        const base = parseBaseUrl(baseUrl);
+        const { origin } = new URL(base);
+        const token = await options?.tokenFor(origin);
+        if (!token) throw new EngineError('policy', `No GitLab token is stored for ${origin}. Add one with: node scripts/gitlab-token.mjs ${origin}`);
+        return (await createGitLabClient({ baseUrl: base, token, timeoutMs: 10_000 }).groups()).map((g) => g.full_path).sort();
+      } catch (e) {
+        return translate(e);
+      }
     },
     async preview(actor, workspaceId, raw) {
       authorize(actor);

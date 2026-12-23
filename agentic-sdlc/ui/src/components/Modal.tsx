@@ -1,13 +1,13 @@
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 
-const widths = { narrow: 'max-w-[560px] max-h-[86vh]', medium: 'max-w-[860px] max-h-[88vh]', wide: 'max-w-[1680px] h-[92vh]' };
+const widths = { narrow: 'max-w-[560px] max-h-[92vh]', medium: 'max-w-[1120px] max-h-[94vh]', wide: 'max-w-[1680px] h-[92vh]' };
 
 /**
  * The centred dialog shell. Escape closes it without deciding anything. A click outside does too, unless something was
- * typed. A wide one lays out its own content and scrolls inside it.
+ * typed. A wide one lays out its own content and scrolls inside it. What is wrong with a form is said above it.
  */
-export function Modal({ eyebrow, title, onClose, children, footer, size = 'narrow', dirty = false }: { eyebrow: ReactNode; title: string; onClose: () => void; children: ReactNode; footer: ReactNode; size?: keyof typeof widths; dirty?: boolean }) {
+export function Modal({ eyebrow, title, onClose, children, footer, size = 'narrow', dirty = false, error = null }: { error?: string | null; eyebrow: ReactNode; title: string; onClose: () => void; children: ReactNode; footer: ReactNode; size?: keyof typeof widths; dirty?: boolean }) {
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -49,6 +49,7 @@ export function Modal({ eyebrow, title, onClose, children, footer, size = 'narro
             <X size={16} aria-hidden="true" />
           </button>
         </header>
+        {error && <p role="alert" className="shrink-0 bg-danger-muted text-on-danger-muted border-b border-danger/30 px-lg sm:px-xl py-md font-body text-body flex items-start gap-sm"><span className="material-symbols-outlined text-[18px] mt-px shrink-0" aria-hidden="true">error</span><span className="min-w-0 break-words max-h-[20vh] overflow-y-auto">{error}</span></p>}
         {size === 'wide' ? <div className="flex-1 min-h-0">{children}</div> : <div className="px-lg sm:px-xl py-lg overflow-y-auto flex flex-col gap-md">{children}</div>}
         <footer className="bg-surface-sunken/60 border-t border-border px-lg sm:px-xl py-md flex flex-wrap items-center justify-between gap-sm shrink-0">{footer}</footer>
       </div>

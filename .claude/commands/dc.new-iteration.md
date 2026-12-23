@@ -1,5 +1,5 @@
 ---
-description: Create an iteration in Mission Control
+description: Create an iteration in Agentic SDLC
 argument-hint: "--workspace <id> --title <title> --requirements-file <path>"
 disable-model-invocation: true
 ---

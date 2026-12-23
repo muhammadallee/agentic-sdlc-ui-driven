@@ -9,10 +9,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { simulatedRecommendation, validateSelection } from '../architecture/catalogue.ts';
+import { forExistingSystem, onlyFor, simulatedRecommendation, validateSelection } from '../architecture/catalogue.ts';
 import { MutationEnvelope, OracleProfileRef } from '../contracts/index.ts';
 import { ConnectionsPatch, SharedGitLab, SharedOracle, WorkspaceDatabase, type Connections } from './connections.ts';
+import { inspectSource, readSources, SourceInput, withoutCredential, writeSource, writtenRemote, type SourceReport, type Sources } from '../live/source.ts';
 import { parsePlanBlock } from '../live/work-packages.ts';
+import { rolesOf, scopeFromText } from './scope.ts';
+import { hasSimulatedCode, simulatedArtifact, simulatedChanges, simulatedFiles } from './simulation.ts';
 import { buildPackage, openPackage } from '../portable/package.ts';
 import { workspaceGitLab, type GitLabOptions, type WorkspaceGitLab } from '../gitlab/service.ts';
 import { parseBaseUrl } from '../gitlab/client.ts';
@@ -57,8 +60,8 @@ export interface EngineOptions {
     publish: (workspaceId: string, iterationId: string) => Promise<ManualFixRepository[]>;
     importRemote: (workspaceId: string, iterationId: string) => Promise<ManualFixImport[]>;
   };
-  /** Runs the Oracle check a person configured for a workspace. Without it, readiness can never become READY. */
-  oracleCheck?: (workspaceId: string) => Promise<{ passed: boolean; detail: string }>;
+  /** Tests the Oracle database of a workspace. Without it, readiness can never become READY. */
+  oracleCheck?: (workspaceId: string, profile: NonNullable<Workspace['oracle_profile']>) => Promise<{ passed: boolean; detail: string }>;
   /** Moves iterations between computers. Without it, handoffs are not offered. */
   portable?: Portability;
   /** Makes this computer the writer of a workspace before a release touches it. Without it, nothing can be released. */
@@ -109,7 +112,7 @@ export interface Engine {
   settings(): { iteration_budget_usd: number; bounds: SettingBounds; guidelines: { path: string; sha256: string }[] };
   /** What the agents of an iteration have done and spent. */
   work(iterationId: string): IterationWork;
-  /** The files and lines an iteration changed. Empty for a simulated iteration or a service without live mode. */
+  /** The files and lines an iteration changed. A simulated one has a small example. */
   changes(iterationId: string): Promise<RepositoryChange[]>;
   /** Where each repository's iteration branch stands against the remote. Empty without live mode. */
   /** Settings an owner can change while the service runs. Immutable controls are not among them. */
@@ -123,6 +126,10 @@ export interface Engine {
   connections(): Connections;
   /** Owner only. A changed database applies to every workspace that has one, and each needs its check again. */
   setConnections(actor: Actor, patch: unknown): Connections;
+  /** The existing source a workspace works on, where a person has pointed at it. */
+  sources(workspaceId: string): Sources;
+  /** Looks at a folder with a clone from GitLab and keeps it as the existing source of the workspace. Owner or operator. */
+  linkSource(actor: Actor, workspaceId: string, input: unknown): Promise<SourceReport>;
   /** Gives a workspace its schema and credential on the shared database. Owner or operator. */
   linkWorkspaceDatabase(actor: Actor, workspaceId: string, input: unknown): OracleReadiness;
   /** The documents and code of an iteration as one zip. */
@@ -134,7 +141,7 @@ export interface Engine {
   manualFixStatus(iterationId: string): Promise<ManualFixRepository[]>;
   /** Puts the iteration branch on the remote so it can be edited there. Only while a manual fix is awaited. */
   publishManualFix(actor: Actor, iterationId: string): Promise<ManualFixRepository[]>;
-  /** Brings commits made on the remote branch into Mission Control's copy. Fast-forward only. */
+  /** Brings commits made on the remote branch into the copy on this computer. Fast-forward only. */
   importManualFix(actor: Actor, iterationId: string): Promise<ManualFixImport[]>;
   /** Publishes a paused or blocked iteration for another computer to continue. This computer stops working on it. */
   exportHandoff(actor: Actor, iterationId: string): Promise<HandoffBundle>;
@@ -177,8 +184,8 @@ type Outcome =
 const ENGINE_ACTOR: Actor = { id: 'engine', role: 'engine' };
 
 const simulatedImpact = (): Impact => ({
-  specification: { affected: false, rationale: 'Simulated assessment: the specified behaviour is unchanged.' },
-  architecture: { affected: false, rationale: 'Simulated assessment: the fix stays inside one component.' },
+  specification: { affected: false, rationale: 'The specified behaviour is unchanged.' },
+  architecture: { affected: false, rationale: 'No structure changes: the fix stays inside one component.' },
 });
 const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
 const now = (): string => new Date().toISOString();
@@ -541,7 +548,11 @@ export function openEngine(options: EngineOptions): Engine {
       doc.architecture = null;
       doc.inherited_architecture = null;
     }
-    if (from <= order.indexOf('requirements')) doc.impact = null;
+    if (from <= order.indexOf('requirements')) {
+      doc.impact = null;
+      // What a person chose stands. What was read from the requirements is read again.
+      if (doc.scope?.decided_by === 'requirements') delete doc.scope;
+    }
     if (target === 'discovery') doc.baseline = null;
     doc.passes.current_counted = false;
   }
@@ -563,7 +574,10 @@ export function openEngine(options: EngineOptions): Engine {
           break;
         case 'ask':
           if (action.waitingFor === 'questions') doc.questions ??= { items: simulatedQuestions() };
-          else doc.architecture ??= { recommendation: simulatedRecommendation(sha256(doc.requirements)), selection: null };
+          else {
+            const all = simulatedRecommendation(sha256(doc.requirements));
+            doc.architecture ??= { recommendation: onlyFor(doc.flow === 'brownfield' ? forExistingSystem(all) : all, rolesOf(doc)), selection: null };
+          }
           doc.waiting_for = action.waitingFor;
           move(doc, 'ask_clarification', ENGINE_ACTOR, [], { kind: action.waitingFor });
           break;
@@ -614,11 +628,18 @@ export function openEngine(options: EngineOptions): Engine {
     });
   }
 
-  async function simulatePhase(id: string, phase: PhaseName, generation: number, title: string): Promise<Outcome> {
+  /** From the words of the request and of any correction to it. */
+  function simulatedScope(doc: IterationDoc): NonNullable<IterationDoc['scope']> {
+    const corrections = (doc.overrides ?? []).filter((o) => o.target_phase === 'requirements').map((o) => o.comment);
+    const last = corrections.length > 0 ? scopeFromText(corrections.join('\n')) : null;
+    return last && last.builds !== 'both' ? last : scopeFromText([doc.title, doc.requirements, ...corrections].join('\n'));
+  }
+
+  async function simulatePhase(doc: IterationDoc, phase: PhaseName, generation: number): Promise<Outcome> {
     if (options.phaseDelayMs) await new Promise((r) => setTimeout(r, options.phaseDelayMs));
     await options.hooks?.beforeSideEffect?.(phase);
-    const path = `artifacts/${id}/${phase}.g${generation}.md`;
-    const content = `# ${phase} (simulated)\n\nIteration ${id}: ${title}\nGeneration ${generation}\n\nNo model or tool produced this file. M3 replaces simulated phases with real ones.\n`;
+    const path = `artifacts/${doc.id}/${phase}.g${generation}.md`;
+    const content = simulatedArtifact(doc.scope ? doc : { ...doc, scope: simulatedScope(doc) }, phase, generation);
     const hash = sha256(content);
     // Reconcile before acting: an earlier attempt may have done this and died before committing.
     let sideEffect: 'written' | 'reconciled' = 'reconciled';
@@ -717,7 +738,7 @@ export function openEngine(options: EngineOptions): Engine {
     try {
       outcome = started.doc.mode === 'live'
         ? await runLivePhase(started.doc, phase, started.generation, controller.signal)
-        : await simulatePhase(id, phase, started.generation, started.doc.title);
+        : await simulatePhase(started.doc, phase, started.generation);
     } catch (e) {
       outcome = { error: e instanceof Error ? e.message : String(e), needsPerson: e instanceof PhaseBlockedError };
     } finally {
@@ -751,6 +772,11 @@ export function openEngine(options: EngineOptions): Engine {
         if (phase === 'verification') doc.findings = null;
         if (phase === 'specify' && outcome.output?.questions) doc.questions = { items: outcome.output.questions.map((q) => ({ ...q, answer: null })) };
         if (phase === 'architecture_assess' && outcome.output?.recommendation) doc.architecture = { recommendation: outcome.output.recommendation, selection: null };
+        if (phase === 'requirements' && !doc.scope) {
+          const found = outcome.output?.scope;
+          if (found) doc.scope = { ...found, decided_by: 'requirements' };
+          else if (doc.mode !== 'live') doc.scope = simulatedScope(doc);
+        }
         if (phase === 'discovery') doc.baseline = outcome.output?.baseline ?? { database: 'unknown' };
         if (phase === 'requirements' && doc.flow === 'defect_fix') doc.impact = outcome.output?.impact ?? (doc.mode === 'live' ? null : simulatedImpact());
         doc.artifacts[phase] = { path: outcome.path, sha256: outcome.sha256 };
@@ -895,7 +921,7 @@ export function openEngine(options: EngineOptions): Engine {
         .at(-1);
       const selection = source?.architecture?.selection;
       if (!source || !selection) throw new EngineError('policy', 'this workspace has no approved architecture for the fix to keep, so the architecture stage cannot be left out');
-      doc.inherited_architecture = { iteration_id: source.id, backend: selection.backend, frontend: selection.frontend };
+      doc.inherited_architecture = { iteration_id: source.id, ...(selection.backend ? { backend: selection.backend } : {}), ...(selection.frontend ? { frontend: selection.frontend } : {}) };
     }
     const stages = {
       specification: { phases: ['specify', 'clarify_apply'], gate: 'G2' },
@@ -1241,6 +1267,7 @@ export function openEngine(options: EngineOptions): Engine {
 
     changes(iterationId) {
       const doc = load(iterationId);
+      if (doc.mode !== 'live') return Promise.resolve(simulatedChanges(doc));
       return options.changes ? options.changes(doc.workspace_id, doc.id) : Promise.resolve([]);
     },
 
@@ -1293,7 +1320,8 @@ export function openEngine(options: EngineOptions): Engine {
         if (!sql.getWorkspace.get(parsed.data.workspace_id)) throw new EngineError('not_found', `workspace ${parsed.data.workspace_id} does not exist`);
         assertNotHandedOver(parsed.data.workspace_id);
         const at = now();
-        const { defect, limits, ...input } = parsed.data;
+        const { defect, limits, builds, ...input } = parsed.data;
+        const linked = input.flow === 'brownfield' ? Object.values(readSources(options.dataDir, input.workspace_id)).at(-1) : undefined;
         const base = preferences();
         const settings: Preferences = {
           require_documents_viewed: limits?.require_documents_viewed ?? base.require_documents_viewed,
@@ -1309,6 +1337,8 @@ export function openEngine(options: EngineOptions): Engine {
           id: `I-${String((sql.lastIteration.get()?.n ?? 0) + 1).padStart(4, '0')}`,
           ...input,
           ...(defect ? { defect } : {}),
+          ...(builds ? { scope: { builds, decided_by: 'person', reason: 'Chosen when the iteration was created.' } } : {}),
+          ...(linked ? { source: { name: linked.remote.replace(/\/+$/, '').split(/[/\\:]/).at(-1)?.replace(/\.git$/, '') ?? linked.role, role: linked.role, base: linked.base, commit: linked.commit, files: linked.files, languages: linked.languages, build: linked.build } } : {}),
           state: 'DRAFT', previous_state: null, revision: 0, waiting_for: null,
           phases: Object.fromEntries(phasesOf(parsed.data.flow).map((p) => [p, freshPhase()])) as IterationDoc['phases'],
           passes: { used: 0, max: settings.max_implementation_passes, current_counted: false },
@@ -1362,7 +1392,7 @@ export function openEngine(options: EngineOptions): Engine {
         oracle: shared('shared.oracle', SharedOracle),
         suggested: {
           gitlab_url: workspaces.map((w) => gitlab.repositories(w.id).base_url).filter((url) => url !== null).at(-1) ?? null,
-          oracle: latest ? { oracle_version: latest.oracle_version, service_name: latest.service_name, environment: latest.environment } : null,
+          oracle: latest ? { oracle_version: latest.oracle_version, service_name: latest.service_name, environment: latest.environment, ...(latest.url ? { url: latest.url } : {}) } : null,
         },
         workspaces_with_database: workspaces.filter((w) => w.oracle_profile).length,
       };
@@ -1390,12 +1420,34 @@ export function openEngine(options: EngineOptions): Engine {
           emit({ id: null, workspace_id: '*', revision: 0 }, 'connections.oracle_changed', actor, { ...oracle }, false);
           for (const workspace of engine.listWorkspaces()) {
             const profile = workspace.oracle_profile;
-            if (!profile || (profile.oracle_version === oracle.oracle_version && profile.service_name === oracle.service_name && profile.environment === oracle.environment)) continue;
-            storeProfile(actor, workspace.id, { ...profile, ...oracle });
+            if (!profile || (profile.oracle_version === oracle.oracle_version && profile.service_name === oracle.service_name && profile.environment === oracle.environment && profile.url === oracle.url)) continue;
+            // An address that is no longer shared must not stay behind on the workspace.
+            storeProfile(actor, workspace.id, { schema_version: 1, profile_id: profile.profile_id, schema_ref: profile.schema_ref, credential_ref: profile.credential_ref, ...oracle });
           }
         }
       });
       return engine.connections();
+    },
+    sources(workspaceId) {
+      if (!sql.getWorkspace.get(workspaceId)) throw new EngineError('not_found', `workspace ${workspaceId} does not exist`);
+      return readSources(options.dataDir, workspaceId);
+    },
+    async linkSource(actor, workspaceId, raw) {
+      if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not choose the existing source`);
+      if (!sql.getWorkspace.get(workspaceId)) throw new EngineError('not_found', `workspace ${workspaceId} does not exist`);
+      const parsed = SourceInput.safeParse(raw);
+      if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      const report = await inspectSource(parsed.data);
+      const source = { path: report.path, remote: report.remote, role: report.role, base: report.base, commit: report.commit, files: report.files, languages: report.languages, build: report.build };
+      return whileOccupied(workspaceId, async () => {
+        const before = readSources(options.dataDir, workspaceId)[source.role];
+        const open = engine.listIterations().find((i) => i.workspace_id === workspaceId && i.mode === 'live' && i.state !== 'COMPLETED' && i.state !== 'CANCELED');
+        if (open && before && (before.remote !== source.remote || before.base !== source.base)) throw new EngineError('conflict', `${open.id} is still working on ${before.remote}. Finish or cancel it before you choose another source.`);
+        await writeSource(options.dataDir, workspaceId, source);
+        atomically(() => emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'source.linked', actor, { role: source.role, remote: source.remote, base: source.base }));
+        const written = writtenRemote(options.dataDir, workspaceId, source.role);
+        return written && written !== source.remote ? { ...report, warnings: [...report.warnings, `config/workspaces/${workspaceId}.json names another ${source.role} repository, ${withoutCredential(written)}, and live work uses that one. Take the remote out of the file to use this source.`] } : report;
+      });
     },
     linkWorkspaceDatabase(actor, workspaceId, raw) {
       const parsed = WorkspaceDatabase.safeParse(raw);
@@ -1420,7 +1472,7 @@ export function openEngine(options: EngineOptions): Engine {
       // One that was handed off travels with the very file it was handed off with.
       const saved = handoffFile(doc.id);
       const state = doc.handed_off_at && existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')) as HandoffBundle : bundle;
-      return buildPackage({ dataDir: options.dataDir, doc, workspace: workspace.name, documents, state, code });
+      return buildPackage({ dataDir: options.dataDir, doc, workspace: workspace.name, documents, state, code, sample: hasSimulatedCode(doc) ? simulatedFiles(doc) : [] });
     },
     linkOracleProfile(actor, workspaceId, input) {
       if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not link an Oracle database`);
@@ -1436,12 +1488,12 @@ export function openEngine(options: EngineOptions): Engine {
       const row = sql.getWorkspace.get(workspaceId);
       if (!row) throw new EngineError('not_found', `workspace ${workspaceId} does not exist`);
       const profile = (JSON.parse(row.doc) as Workspace).oracle_profile;
-      if (!profile) throw new EngineError('invalid', 'This workspace has no Oracle profile linked, so there is nothing to check.');
-      if (!options.oracleCheck) throw new EngineError('invalid', 'The Oracle check is not available on this service.');
+      if (!profile) throw new EngineError('invalid', 'This workspace has no Oracle database linked, so there is nothing to test.');
+      if (!options.oracleCheck) throw new EngineError('invalid', 'The Oracle test is not available on this service.');
       const { oracleCheck } = options;
       const changes = oracleChanges.get(workspaceId);
       return whileOccupied(workspaceId, async () => {
-        const outcome = await oracleCheck(workspaceId);
+        const outcome = await oracleCheck(workspaceId, profile);
         const check = { passed: outcome.passed, checked_at: now(), profile_id: profile.profile_id, detail: outcome.detail };
         atomically(() => {
           // Read again: the workspace may have changed while the check ran.

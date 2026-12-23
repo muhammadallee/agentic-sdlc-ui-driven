@@ -1,7 +1,7 @@
 /**
  * State machines as data (plan sections 1.6 and 7.4).
  *
- * The M1 engine executes these tables; it does not hard-code transitions elsewhere.
+ * The engine executes these tables; it does not hard-code transitions elsewhere.
  * `@previous` means "return to the state recorded in previous_state".
  * `preconditions` and `effects` are named checks and actions that the engine implements.
  * No table grants anything to `worker` or `viewer`: agents cannot move state.

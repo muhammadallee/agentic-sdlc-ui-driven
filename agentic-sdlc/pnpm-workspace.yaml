@@ -3,3 +3,6 @@ packages:
   - api
   - cli
   - ui
+# The Oracle driver is used in its JavaScript-only mode, so its install script is not needed.
+allowBuilds:
+  oracledb: false

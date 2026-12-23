@@ -44,21 +44,21 @@ async function noAxeViolations(page: Page, where: string) {
 test('a live feature: chosen at intake, fixed by hand after three failed passes, completed after the merge', async ({ page }) => {
   await page.goto(url);
   await firstIteration(page, 'Links');
-  await describe(page, 'Saved links', 'Show my saved links.');
   await expect(page.getByRole('radio', { name: /^Simulated/ })).toBeChecked();
   await page.getByRole('radio', { name: /^Live/ }).check();
   await noAxeViolations(page, 'wizard with live choice');
   await page.screenshot({ path: join(screens, '01-choose-live.png') });
+  await describe(page, 'Saved links', 'Show my saved links.');
   await button(page, 'Create iteration').click();
 
   await expect(page.getByRole('main').getByText('Live run')).toBeVisible();
   await expect(page.getByRole('banner').getByText('Simulated')).toBeHidden();
   await button(page, 'Start').click();
-  // The documents are read where the decision is made.
+  // The artifacts are read where the decision is made.
   await review(page, 'G1');
   await expect(page.getByRole('dialog').getByRole('tabpanel')).toBeVisible();
   await expect(page.getByRole('dialog').getByRole('tab', { name: /Requirements/ })).toBeVisible();
-  await noAxeViolations(page, 'gate with documents');
+  await noAxeViolations(page, 'gate with artifacts');
   await page.screenshot({ path: join(screens, '06-gate-documents.png') });
   await button(page, 'Approve').click();
   await expect(page.getByRole('dialog')).toBeHidden();

@@ -1,12 +1,13 @@
-/** Defect Fix and Brownfield, driven from the UI against the real service with simulated phases (AC-10, AC-55). */
+/** Fix and Brownfield, driven from the UI against the real service with simulated phases (AC-10, AC-55). */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { answer, approve, button, describe, firstIteration, newIteration, putAway, review } from './helpers.ts';
+import { answer, approve, button, describe, details, firstIteration, newIteration, putAway, review } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m6/evidence/screens', import.meta.url));
@@ -60,17 +61,17 @@ async function deliverAFeature(page: Page) {
   await expect(state(page)).toHaveText('COMPLETED');
 }
 
-test('a defect fix leaves out what the assessment allows and keeps the delivered architecture', async ({ page }) => {
+test('a fix leaves out what the assessment allows and keeps the delivered architecture', async ({ page }) => {
   await page.goto(url);
   await deliverAFeature(page);
 
   await newIteration(page);
-  await page.getByRole('radio', { name: /^Defect fix/ }).check();
+  await page.getByRole('radio', { name: /^Fix/ }).check();
   await button(page, 'Continue').click();
   await page.getByLabel('Title').fill('Deleting twice shows an error');
   await page.getByLabel('Requirements', { exact: true }).fill('A second press on Delete must not show an error.');
   await button(page, 'Create iteration').click();
-  await expect(page.getByRole('alert')).toContainText('defect');
+  await expect(page.getByRole('alert')).toContainText('defect ID');
   await page.getByLabel('Defect ID').fill('BUG-42');
   await page.getByLabel('How to reproduce it').fill('Open the list and press Delete twice.');
   await page.getByLabel('What should happen instead').fill('The second press does nothing.');
@@ -104,6 +105,21 @@ test('a brownfield iteration asks for the baseline to be approved before anythin
   await page.goto(url);
   await firstIteration(page, 'Legacy shop');
   await page.getByRole('radio', { name: /^Brownfield/ }).check();
+  // A clone of what is in GitLab now. Only the folder is given.
+  const [origin, clone] = [join(dataDir, 'origin'), join(dataDir, 'shop')];
+  const git = (...args: string[]) => void execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...args]);
+  git('init', '--quiet', '-b', 'main', origin);
+  writeFileSync(join(origin, 'pom.xml'), '<project/>');
+  writeFileSync(join(origin, 'Shop.java'), 'class Shop {}');
+  git('-C', origin, 'add', '.');
+  git('-C', origin, 'commit', '--quiet', '-m', 'start');
+  git('clone', '--quiet', origin, clone);
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel(/^Folder of the existing source/).fill(clone);
+  await dialog.getByRole('button', { name: 'Use this source' }).click();
+  await expect(dialog.getByText(/2 files, mostly Java/)).toBeVisible();
+  await noAxeViolations(page, 'brownfield source');
+  await page.screenshot({ path: join(screens, '10-existing-source.png') });
   await button(page, 'Continue').click();
   await page.getByLabel('Title').fill('Add CSV export');
   await page.getByLabel('Requirements', { exact: true }).fill('Orders can be exported as CSV.');
@@ -111,13 +127,43 @@ test('a brownfield iteration asks for the baseline to be approved before anythin
   await button(page, 'Start').click();
 
   await putAway(page, 'G0');
-  await expect(page.getByRole('region', { name: 'Delivery flow' })).toContainText('Baseline');
+  await expect(page.getByRole('region', { name: 'Visual Flow' })).toContainText('Baseline');
   await expect(button(page, 'Review G1')).toBeHidden();
   await noAxeViolations(page, 'waiting at G0');
   await page.screenshot({ path: join(screens, '04-brownfield-baseline.png') });
 
-  await review(page, 'G0');
+  await expect(await review(page, 'G0')).toContainText('Main languages: Java');
+  await expect(page.getByRole('dialog')).not.toContainText(/Mission Control|M3/);
   await expect(button(page, 'Skip')).toBeDisabled();
   await button(page, 'Approve').click();
-  await putAway(page, 'G1');
+  await approve(page, 'G1');
+  await answer(page, 'Q1');
+  await answer(page, 'Q2');
+  await approve(page, 'G2');
+  await expect(page.getByRole('heading', { name: 'Where the change goes' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: /^In the existing service/ })).toBeChecked();
+  await noAxeViolations(page, 'where the change goes');
+});
+
+test('an API without a user interface has no frontend to choose, build or see', async ({ page }) => {
+  await page.goto(url);
+  await firstIteration(page, 'Rates');
+  await describe(page, 'Exchange rates', 'A REST API returns the exchange rate of a day. There is no user interface.');
+  await button(page, 'Create iteration').click();
+  await button(page, 'Start').click();
+  await approve(page, 'G1');
+  await answer(page, 'Q1');
+  await answer(page, 'Q2');
+  await approve(page, 'G2');
+  await expect(page.getByRole('heading', { level: 3, name: 'Backend' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 3, name: 'Frontend' })).toBeHidden();
+  await button(page, 'Confirm architecture').click();
+  await approve(page, 'G3');
+  await approve(page, 'G4');
+  await approve(page, 'G5');
+  await expect(state(page)).toHaveText('COMPLETED');
+  await expect(page.getByRole('main').getByText('Backend only')).toBeVisible();
+  await details(page, 'Code');
+  await expect(page.getByRole('region', { name: 'backend code' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'frontend code' })).toBeHidden();
 });

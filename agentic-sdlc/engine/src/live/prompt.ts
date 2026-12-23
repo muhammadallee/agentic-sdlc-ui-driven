@@ -1,4 +1,5 @@
 /** The parts of an agent prompt that every live phase shares. */
+import { rolesOf } from '../engine/scope.ts';
 import type { PhaseContext } from '../engine/phase-runner.ts';
 import { loadGuidelines, stagesFor } from '../guidelines/guidelines.ts';
 
@@ -18,9 +19,12 @@ export function preamble(guidelinesDir: string, ctx: PhaseContext): string {
   const guidelines = loadGuidelines(guidelinesDir, stagesFor(ctx.phase, ctx.doc.flow))
     .map((g) => `<guideline path="${g.path}">\n${g.content.trim()}\n</guideline>`);
   const fixes = (ctx.doc.overrides ?? []).filter((o) => o.target_phase === ctx.phase).map((o) => `- ${o.comment}`);
+  const [only, ...more] = rolesOf(ctx.doc);
+  const other = only === 'backend' ? 'frontend' : 'backend';
   return [
     RULES,
     ...guidelines,
+    ...(only && more.length === 0 ? [`This iteration builds only a ${only}. There is no ${other}: do not design, plan or ask about one, and leave out what the guidelines say about it.`] : []),
     ...(fixes.length > 0 ? [`A person reviewed an earlier version and asked for these changes. They take precedence over the guidelines:\n${fixes.join('\n')}`] : []),
   ].join('\n\n');
 }

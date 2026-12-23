@@ -21,10 +21,12 @@
     "@fastify/cookie": "11.1.5",
     "@fastify/static": "11.0.0",
     "@napi-rs/keyring": "2.1.3",
-    "fastify": "5.12.10"
+    "fastify": "5.12.10",
+    "oracledb": "26.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.19.0",
+    "@types/oracledb": "26.1.0",
     "eslint": "10.17.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0",

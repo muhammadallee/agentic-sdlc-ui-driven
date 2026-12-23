@@ -1,5 +1,5 @@
 /**
- * Mission Control for the M3 browser test: the real engine, API and built UI, with a scripted phase
+ * The service for the M3 browser test: the real engine, API and built UI, with a scripted phase
  * runner. Verification fails until a manual fix is captured, and the first merge check is still waiting.
  * usage: node e2e-live-service.ts <dataDir>
  */

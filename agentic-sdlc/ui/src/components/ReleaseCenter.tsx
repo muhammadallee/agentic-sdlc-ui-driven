@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../api.ts';
 import type { Release, ReleasePreview, ReleaseState, Role, Workspace } from '../types.ts';
+import { FormError } from './FormError.tsx';
 import { button, card, field, page, sunken } from './ui.ts';
 
 const short = (sha: string) => sha.slice(0, 12);
@@ -94,9 +95,9 @@ function NextRelease({ workspace, canDecide, onAuthorized }: { workspace: Worksp
   if (!shown) {
     return (
       <div className={`${card} flex flex-col gap-md items-start`}>
+        <FormError>{error}</FormError>
         <p className="font-body text-body text-foreground-muted max-w-[80ch]">A release collects the finished iterations that were merged. You see everything in it, and choose the version, before you authorize it.</p>
         <button type="button" className={button.primary} disabled={busy} onClick={() => review([])}>{busy ? 'Checking GitLab…' : 'Review the next release'}</button>
-        {error && <p role="alert" className="bg-danger-muted text-on-danger-muted rounded-md p-md font-body text-body-sm">{error}</p>}
       </div>
     );
   }
@@ -105,6 +106,7 @@ function NextRelease({ workspace, canDecide, onAuthorized }: { workspace: Worksp
   return (
     <section aria-label={`Next release for ${workspace.name}`} className={`${card} flex flex-col gap-md`}>
       <h3 className="font-h3 text-h3 text-foreground">Next release</h3>
+      <FormError>{error}</FormError>
       {preview.iterations.length > 0 ? (
         <ul className="flex flex-col gap-xs font-body text-body-sm text-foreground">
           {preview.iterations.map((i) => <li key={i.id}><span className="font-mono">{i.id}</span> {i.title}</li>)}
@@ -166,8 +168,7 @@ function NextRelease({ workspace, canDecide, onAuthorized }: { workspace: Worksp
       <label className="flex flex-col gap-xs font-label text-label text-foreground max-w-[240px]">Version
         <input className={field} value={version} disabled={busy} onChange={(e) => setVersion(e.target.value)} />
       </label>
-      <p className="font-body text-body-sm text-foreground-muted">Authorizing starts the release. The release documents go to a merge request first. After that, once every job above has passed, the changed repositories are tagged and published without asking again.</p>
-      {error && <p role="alert" className="bg-danger-muted text-on-danger-muted rounded-md p-md font-body text-body-sm">{error}</p>}
+      <p className="font-body text-body-sm text-foreground-muted">Authorizing starts the release. The release notes and their attachments go to a merge request first. After that, once every job above has passed, the changed repositories are tagged and published without asking again.</p>
       <div className="flex flex-wrap gap-sm">
         <button type="button" className={button.primary} disabled={busy || !canDecide || preview.problems.length > 0} onClick={authorize}>Authorize release {version}</button>
         <button type="button" className={button.secondary} disabled={busy} onClick={() => setShown(null)}>Close</button>

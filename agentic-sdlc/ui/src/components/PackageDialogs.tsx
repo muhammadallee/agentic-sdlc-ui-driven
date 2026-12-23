@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Iteration } from '../types.ts';
+import { FilePicker } from './FilePicker.tsx';
 import { Modal } from './Modal.tsx';
 import { button, note } from './ui.ts';
 
@@ -14,12 +15,8 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
         <button type="button" className={button.primary} disabled={!file || busy} onClick={() => { if (file) { setBusy(true); void onImport(file).finally(() => setBusy(false)); } }}>{busy ? 'Importing…' : 'Import'}</button>
       </>
     )}>
-      <p className="font-body text-body text-foreground">Choose the zip that Export package saved. It brings the workspace, the documents, the code and the state, and the iteration goes on from there. You do not need to create anything first.</p>
-      <label className="flex flex-col gap-xs font-label text-label text-foreground">
-        Package file
-        <input type="file" accept=".zip,application/zip,.json,application/json" disabled={busy} onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          className="font-body text-body-sm max-w-full rounded-md border border-dashed border-border-strong bg-surface-sunken p-md cursor-pointer file:mr-md file:cursor-pointer file:rounded-md file:border file:border-solid file:border-border-strong file:bg-surface file:px-md file:py-sm file:font-label file:text-label" />
-      </label>
+      <p className="font-body text-body text-foreground">Choose the zip that Export package saved. It brings the workspace, the artifacts, the code and the state, and the iteration goes on from there. You do not need to create anything first.</p>
+      <FilePicker label="Package file" hint="A .zip file, or drop it here." accept=".zip,application/zip,.json,application/json" disabled={busy} onFile={setFile} />
       <p className={note}>The package says which gates were approved, and importing it accepts those approvals. Only import one you exported yourself or got from someone you trust.</p>
     </Modal>
   );

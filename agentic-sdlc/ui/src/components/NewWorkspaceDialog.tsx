@@ -25,17 +25,16 @@ export function NewWorkspaceDialog({ onCreated, onClose }: { onCreated: (workspa
     </>
   );
   return (
-    <Modal eyebrow="One per product" title="New workspace" dirty={name.trim() !== ''} onClose={onClose} footer={footer}>
+    <Modal eyebrow="One per product" title="New workspace" dirty={name.trim() !== ''} onClose={onClose} error={error} footer={footer}>
       <form id="new-workspace" className="flex flex-col gap-md" onSubmit={(e) => { e.preventDefault(); create(); }}>
         <label className="flex flex-col gap-xs font-label text-label text-foreground">
           Workspace name
-          <input className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="The product you are building, such as Bookmarks" />
+          <input className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder="The product you are building, such as Expense claims" />
         </label>
         <p className={note}>
-          {slug ? <>When you set up GitLab, its projects are called <span className="font-mono">agentic-sdlc</span>, <span className="font-mono">{slug}-web</span> and <span className="font-mono">{slug}-api</span>. You can change the names then. </> : 'A workspace holds the iterations of one product, its GitLab projects and its database schema. '}
+          {slug ? <>When you set up GitLab, its projects are called <span className="font-mono">agentic-sdlc</span> for the artifacts, and <span className="font-mono">{slug}-api</span> and <span className="font-mono">{slug}-web</span> for the parts you build. You can change the names then. </> : 'A workspace holds the iterations of one product, its GitLab projects and its database schema. '}
           Nothing is created in GitLab now.
         </p>
-        {error && <p role="alert" className="font-label text-label text-on-danger-muted">{error}</p>}
       </form>
     </Modal>
   );

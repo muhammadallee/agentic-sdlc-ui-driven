@@ -16,16 +16,40 @@ export interface Recommendation {
   simulated: boolean;
   requirements_revision: string;
   missing_information: string[];
-  backend: { recommended: string; rationale: string; evidence: string[]; options: Option[]; dependency_rules: string[] };
-  topology: { recommended: string; rationale: string; options: Option[] };
-  patterns: { recommended: string[]; options: Option[] };
-  frontend: { recommended: string; rationale: string; evidence: string[]; options: Option[]; dependency_rules: string[] };
+  /** The backend parts are absent when the iteration builds no backend, and the frontend when it builds none. */
+  backend?: { recommended: string; rationale: string; evidence: string[]; options: Option[]; dependency_rules: string[] } | undefined;
+  topology?: { recommended: string; rationale: string; options: Option[] } | undefined;
+  patterns?: { recommended: string[]; options: Option[] } | undefined;
+  frontend?: { recommended: string; rationale: string; evidence: string[]; options: Option[]; dependency_rules: string[] } | undefined;
+}
+/** With every part present, as the catalogue has it. */
+export type FullRecommendation = Recommendation & { [K in 'backend' | 'topology' | 'patterns' | 'frontend']-?: NonNullable<Recommendation[K]> };
+
+/** Leaves out the parts that are not built, so nobody is asked about them. */
+export function onlyFor(rec: Recommendation, roles: readonly ('backend' | 'frontend')[]): Recommendation {
+  const { backend, topology, patterns, frontend, ...rest } = rec;
+  return { ...rest, ...(roles.includes('backend') ? { backend, topology, patterns } : {}), ...(roles.includes('frontend') ? { frontend } : {}) };
 }
 
 const o = (id: string, label: string, fits: string, tradeoff: string): Option => ({ id, label, fits, tradeoff });
 
-/** Fixture used by the simulated flow. M3 replaces it with the Architect agent's validated output. */
-export function simulatedRecommendation(requirementsRevision: string): Recommendation {
+/** Where a change to an existing system goes: the only two topologies such a change can choose between. */
+export function forExistingSystem(rec: FullRecommendation): FullRecommendation {
+  return {
+    ...rec,
+    topology: {
+      recommended: 'existing',
+      rationale: 'The change shares data and releases with the existing service. Nothing in it needs to be deployed or scaled on its own.',
+      options: [
+        o('existing', 'In the existing service', 'The change uses the same data and is released together with it', 'The existing service grows'),
+        o('microservices', 'As a new microservice', 'It has to be released, scaled or isolated on its own', 'One more service to run, and calls between services'),
+      ],
+    },
+  };
+}
+
+/** Fixture used by the simulated flow. In a live run the Architect agent's validated output takes its place. */
+export function simulatedRecommendation(requirementsRevision: string): FullRecommendation {
   return {
     simulated: true,
     requirements_revision: requirementsRevision,
@@ -88,8 +112,8 @@ const SelectionInput = z.strictObject({
     topology: z.enum(TOPOLOGIES),
     optional_patterns: z.array(z.enum(OPTIONAL_PATTERNS)),
     database: z.literal('oracle', { error: 'Oracle Database is the only permitted application persistence' }).default('oracle'),
-  }),
-  frontend: z.strictObject({ organization: z.enum(FRONTEND_ORGANIZATIONS) }),
+  }).optional(),
+  frontend: z.strictObject({ organization: z.enum(FRONTEND_ORGANIZATIONS) }).optional(),
   rationale: z.string().trim().optional(),
 });
 export type Selection = z.output<typeof SelectionInput>;
@@ -98,11 +122,19 @@ export function validateSelection(input: unknown, rec: Recommendation): { ok: tr
   const parsed = SelectionInput.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') };
   const s = parsed.data;
-  const deviates =
-    s.backend.organization !== rec.backend.recommended ||
-    s.backend.topology !== rec.topology.recommended ||
-    s.frontend.organization !== rec.frontend.recommended ||
-    [...s.backend.optional_patterns].sort().join() !== [...rec.patterns.recommended].sort().join();
+  for (const part of ['backend', 'frontend'] as const) {
+    if (rec[part] && !s[part]) return { ok: false, message: `${part}: choose an architecture for the ${part}` };
+    if (!rec[part] && s[part]) return { ok: false, message: `${part}: this iteration builds no ${part}, so it has no architecture to choose` };
+  }
+  const otherwise =
+    s.backend?.organization !== rec.backend?.recommended ||
+    s.frontend?.organization !== rec.frontend?.recommended ||
+    [...(s.backend?.optional_patterns ?? [])].sort().join() !== [...(rec.patterns?.recommended ?? [])].sort().join();
+  const deviates = otherwise || s.backend?.topology !== rec.topology?.recommended;
+  // Keeping a change in the existing service is the owner's call, and never needs an argument against the agent.
+  if (!otherwise && !s.rationale && s.backend?.topology === 'existing' && rec.topology?.recommended === 'microservices') {
+    return { ok: true, selection: { ...s, rationale: 'The person who chose the architecture keeps the change in the existing service.' } };
+  }
   if (deviates && !s.rationale) return { ok: false, message: 'a rationale is required when the selection differs from the recommendation' };
   return { ok: true, selection: s };
 }

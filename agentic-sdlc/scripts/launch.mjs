@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Portable launcher for Mission Control. Builds the UI if needed, then starts the control service.
+// Portable launcher for Agentic SDLC. Builds the UI if needed, then starts the control service.
 // Extra arguments go to api/src/main.ts (for example --port 5000 or --no-open).
 //   --check   start on a throwaway data directory, sign in once, print the result as JSON and exit
 import { execSync, spawn } from 'node:child_process';
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 if (!existsSync(join(root, 'ui', 'dist', 'index.html'))) {
-  console.log('Building the Mission Control UI (first run only)...');
+  console.log('Building the Agentic SDLC page (first run only)...');
   execSync('pnpm --filter @agentic-sdlc/ui build', { cwd: root, stdio: 'inherit' });
 }
 

@@ -150,6 +150,7 @@ export async function startFakeGitLab(): Promise<FakeGitLab> {
     const [root, ref, a, b, c] = parts;
     if (root === 'personal_access_tokens' && ref === 'self') return [200, { active: true, scopes: fake.scopes }];
     if (root === 'groups') {
+      if (method === 'GET' && !ref) return [200, [...fake.groups].map(([path, g]) => ({ id: g.id, full_path: path, description: g.description }))];
       if (method === 'GET' && ref) {
         const group = fake.groups.get(ref);
         return group ? [200, { id: group.id, full_path: ref, description: group.description }] : [404, {}];

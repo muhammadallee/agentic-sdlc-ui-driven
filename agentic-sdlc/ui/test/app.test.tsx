@@ -45,7 +45,7 @@ it('opens the review by itself, once, and leaves the button when it is closed', 
   iterations = [waiting('I-0001', 't2')];
   view.rerender(<App />);
   fireEvent.click(screen.getByRole('button', { name: 'Details' }));
-  fireEvent.click(within(screen.getByRole('navigation', { name: 'Details' })).getByRole('button', { name: 'Documents' }));
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Details' })).getByRole('button', { name: 'Artifacts' }));
   await waitFor(() => expect(dialog()).toBeTruthy());
 });
 it('does not open a review on someone who may not decide it', async () => {
@@ -66,9 +66,10 @@ it('starts at the workspaces when there is no work yet', async () => {
 });
 
 const quiet = (state = 'PAUSED') => ({ ...waiting('I-0001', ''), state, previous_state: 'RUNNING', gate: null });
+const startCancel = () => { press('More actions'); fireEvent.click(screen.getByRole('menuitem', { name: 'Cancel iteration' })); };
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
-it('the live flow folds the work queue away until it is opened there, and other pages keep it', async () => {
+it('the visual flow folds the work queue away until it is opened there, and other pages keep it', async () => {
   vi.stubGlobal('innerWidth', 1280);
   iterations = [quiet()];
   show();
@@ -79,15 +80,15 @@ it('the live flow folds the work queue away until it is opened there, and other 
   expect(queue()).toBeTruthy();
   press('Details');
   expect(queue()).toBeTruthy();
-  press('Live Flow');
+  press('Visual Flow');
   expect(queue()).toBeNull();
 });
-it('documents and code are pages inside Details, not in the top menu', async () => {
+it('artifacts and code are pages inside Details, not in the top menu', async () => {
   iterations = [quiet()];
   show();
   await screen.findByRole('heading', { level: 1, name: 'Work I-0001' });
   const top = within(screen.getByRole('navigation', { name: 'Primary navigation' })).getAllByRole('button').map((b) => b.textContent);
-  expect(top.join(' ')).not.toMatch(/Documents|Code/);
+  expect(top.join(' ')).not.toMatch(/Artifacts|Code/);
   press('Details');
   press('Code');
   expect(screen.getByRole('button', { name: 'Details' }).getAttribute('aria-current')).toBe('page');
@@ -101,19 +102,19 @@ it('canceling exports the package first unless that is switched off, and a faile
   show();
   await screen.findByRole('heading', { level: 1, name: 'Work I-0001' });
 
-  press('Cancel iteration');
+  startCancel();
   expect((screen.getByRole('checkbox', { name: /Export the package first/ }) as HTMLInputElement).checked).toBe(true);
   press('Export and cancel');
   expect((await screen.findByRole('alert')).textContent).toContain('too large');
   expect(control).not.toHaveBeenCalled();
 
-  press('Cancel iteration');
+  startCancel();
   press('Export and cancel');
   await waitFor(() => expect(control).toHaveBeenCalledWith('I-0001', 'cancel', 9));
   expect(saved).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(dialog()).toBeNull());
 
-  press('Cancel iteration');
+  startCancel();
   fireEvent.click(screen.getByRole('checkbox', { name: /Export the package first/ }));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel iteration' }));
   await waitFor(() => expect(control).toHaveBeenCalledTimes(2));
@@ -136,4 +137,48 @@ it('a zip and an older JSON file can both be imported, with nothing created firs
   press('Workspaces');
   await choose(Object.assign(new File([], 'old.json'), { text: () => Promise.resolve('{"a":1}') }));
   expect(json).toHaveBeenCalledWith({ a: 1 });
+});
+
+it('names the workspace on the iteration, and the top bar shows neither a connection nor a simulated mark', async () => {
+  iterations = [quiet()];
+  show();
+  await screen.findByRole('heading', { level: 1, name: 'Work I-0001' });
+  press('Details');
+  expect(screen.getByTestId('workspace-name').textContent).toContain('Bookmarks');
+  expect(screen.queryByText(/^(Connected|Simulated|Disconnected)/)).toBeNull();
+});
+it('groups the queue by what is happening, with what is over folded away', async () => {
+  vi.stubGlobal('innerWidth', 1280);
+  iterations = [
+    { ...waiting('I-0001', ''), state: 'COMPLETED', gate: null }, { ...waiting('I-0002', ''), state: 'CANCELED', gate: null },
+    { ...waiting('I-0003', ''), flow: 'defect_fix', state: 'RUNNING', gate: null }, waiting('I-0004', 't1'),
+  ];
+  show('viewer');
+  await screen.findByRole('heading', { level: 1, name: 'Work I-0004' });
+  press('Show the work queue');
+  const queue = within(screen.getByRole('complementary', { name: 'Work queue' }));
+  expect(queue.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(expect.arrayContaining([expect.stringContaining('Needs you'), expect.stringContaining('Completed')]));
+  expect(queue.queryByText('I-0001')).toBeNull();
+  expect(queue.queryByText('I-0002')).toBeNull();
+  fireEvent.click(queue.getByRole('button', { name: /^Completed/ }));
+  expect(queue.getByText('I-0001')).toBeTruthy();
+  expect(queue.queryByText('I-0002')).toBeNull();
+  // The mouse on an item tells what it is about; the item itself calls the type Fix.
+  fireEvent.mouseEnter(queue.getByRole('button', { name: /I-0003/ }));
+  expect(screen.getByTestId('about-iteration').textContent).toMatch(/Bookmarks.*Fix.*Requirements/s);
+  fireEvent.mouseLeave(queue.getByRole('button', { name: /I-0003/ }));
+  expect(screen.queryByTestId('about-iteration')).toBeNull();
+});
+it('the actions menu opens with the keyboard focus in it, and Escape gives the focus back', async () => {
+  iterations = [{ ...quiet('RUNNING'), previous_state: null }];
+  show();
+  await screen.findByRole('heading', { level: 1, name: 'Work I-0001' });
+  press('More actions');
+  expect(screen.getAllByRole('menuitem').map((i) => i.lastChild?.textContent)).toEqual(['Pause', 'Export package', 'Cancel iteration']);
+  expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Pause' }));
+  fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowUp' });
+  expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Cancel iteration' }));
+  fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More actions' }));
 });

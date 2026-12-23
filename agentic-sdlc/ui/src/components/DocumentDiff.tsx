@@ -3,7 +3,7 @@ import { diffLines } from '../diff.ts';
 const rowStyle = { same: 'text-foreground-muted', added: 'bg-success-muted text-on-success-muted', removed: 'bg-danger-muted text-on-danger-muted' };
 const sign = { same: ' ', added: '+', removed: '-' };
 
-/** What changed between two versions of a document, line by line. */
+/** What changed between two versions of an artifact, line by line. */
 export function DocumentDiff({ before, after }: { before: string; after: string }) {
   return (
     <div data-testid="diff" className="font-mono text-mono overflow-x-auto" tabIndex={0} role="group" aria-label="Changed lines">

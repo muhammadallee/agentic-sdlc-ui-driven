@@ -122,7 +122,7 @@ export const GateDecision = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('APPROVE'),
     comment: z.string().optional(),
-    /** Defect fixes only, at G1: stages the approver confirms do not apply. */
+    /** Fixes only, at G1: stages the approver confirms do not apply. */
     omit: z.array(z.enum(['specification', 'architecture'])).optional(),
   }),
   z.strictObject({ action: z.literal('FIX'), comment: text, target_phase: text }),
@@ -347,6 +347,8 @@ export const Handoff = z.strictObject({
 export const OracleProfileRef = z.strictObject({
   schema_version: version1,
   profile_id: text,
+  /** Host, port and service, never with a user name or password. */
+  url: text.optional(),
   oracle_version: text,
   service_name: text,
   environment: z.enum(['dev', 'test', 'staging']),

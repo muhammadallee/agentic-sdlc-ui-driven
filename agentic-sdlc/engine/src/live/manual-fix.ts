@@ -113,7 +113,7 @@ export async function publishManualFix(where: Where): Promise<ManualFixRepositor
   for (const target of located(where)) {
     const env = await where.envFor(target.remote);
     const state = await describe(target, env);
-    if (state.state === 'remote_changed') throw new EngineError('conflict', `The ${target.role} branch on GitLab already has commits that Mission Control does not. Bring them in first.`);
+    if (state.state === 'remote_changed') throw new EngineError('conflict', `The ${target.role} branch on GitLab already has commits that this computer does not. Bring them in first.`);
     if (state.state === 'unpublished') {
       try {
         // Not forced, and only this branch: the base branch is never named.
@@ -150,7 +150,7 @@ export async function importManualFix(where: Where): Promise<ManualFixImport[]> 
     try {
       await git(['merge-base', '--is-ancestor', from, to], { gitDir: target.gitDir });
     } catch {
-      throw new EngineError('conflict', `The ${target.role} branch on GitLab and the one in Mission Control have both moved on. Nothing was changed. Make the fix on top of the commit Mission Control has (${from.slice(0, 8)}), or ask for a new pass.`);
+      throw new EngineError('conflict', `The ${target.role} branch on GitLab and the one on this computer have both moved on. Nothing was changed. Make the fix on top of the commit this computer has (${from.slice(0, 8)}), or ask for a new pass.`);
     }
     const log = await git(['log', '--format=%H%x09%an%x09%s', `${from}..${to}`], { gitDir: target.gitDir });
     const commits = log.split('\n').filter(Boolean).map((line) => {

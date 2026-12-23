@@ -72,7 +72,7 @@ describe('release documents', () => {
   });
   it('the notes list features and defect fixes under their own headings', () => {
     expect(text('release-notes')).toMatch(/## Features\n\n- I-0001 Saved links/);
-    expect(text('release-notes')).toMatch(/## Defect fixes\n\n- I-0002 Broken delete button/);
+    expect(text('release-notes')).toMatch(/## Fixes\n\n- I-0002 Broken delete button/);
   });
   it('the notes say which repositories change and which stay where they are', () => {
     expect(text('release-notes')).toContain(`- frontend: changed, ${'a'.repeat(12)} to ${'b'.repeat(12)} (4 commits)`);

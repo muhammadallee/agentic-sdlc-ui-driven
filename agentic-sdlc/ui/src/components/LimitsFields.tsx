@@ -62,7 +62,7 @@ export function differences(values: Preferences, base: Preferences): Partial<Pre
   return out as Partial<Preferences>;
 }
 
-export function LimitsFields({ draft, bounds, onChange, disabled, id }: { draft: Draft; bounds: SettingBounds; onChange: (next: Draft) => void; disabled: boolean; id: string }) {
+export function LimitsFields({ draft, bounds, onChange, disabled, id, wide = false }: { /** Two groups beside each other. */ wide?: boolean; draft: Draft; bounds: SettingBounds; onChange: (next: Draft) => void; disabled: boolean; id: string }) {
   const number = (key: NumberKey, label: string, step: string) => (
     <label htmlFor={`${id}-${key}`} className="flex items-center justify-between gap-md font-body text-body-sm text-foreground">
       <span>{label}</span>
@@ -71,12 +71,15 @@ export function LimitsFields({ draft, bounds, onChange, disabled, id }: { draft:
     </label>
   );
   return (
-    <div className="flex flex-col gap-sm">
+    <div className={`grid grid-cols-1 ${wide ? 'md:grid-cols-2 gap-x-2xl' : ''} gap-y-lg`}>
+      <div className="flex flex-col gap-sm">
       <h3 className="font-label text-label text-foreground-muted">Spending and effort</h3>
       {number('iteration_budget_usd', 'Spending per iteration, in dollars, before a person is asked', '0.5')}
       {number('max_implementation_passes', 'Unattended implementation passes', '1')}
       {number('max_job_attempts', 'Attempts at a phase that fails', '1')}
-      <h3 className="font-label text-label text-foreground-muted mt-sm">The agents</h3>
+      </div>
+      <div className="flex flex-col gap-sm">
+      <h3 className="font-label text-label text-foreground-muted">The agents</h3>
       <div className="flex items-center justify-between gap-md">
         <label htmlFor={`${id}-agent_model`} className="font-body text-body-sm text-foreground">The Claude model the agents use</label>
         <Select id={`${id}-agent_model`} className="w-40 shrink-0" disabled={disabled} value={draft.agent_model} onChange={(agent_model) => onChange({ ...draft, agent_model })}
@@ -84,15 +87,18 @@ export function LimitsFields({ draft, bounds, onChange, disabled, id }: { draft:
       </div>
       {number('agent_call_budget_usd', 'What one agent run may spend, in dollars', '0.1')}
       {number('agent_call_timeout_minutes', 'How long one agent run may take, in minutes', '1')}
-      <h3 className="font-label text-label text-foreground-muted mt-sm">Review and release</h3>
+      </div>
+      <div className={`flex flex-col gap-sm ${wide ? 'md:col-span-2' : ''}`}>
+      <h3 className="font-label text-label text-foreground-muted">Review and release</h3>
       {number('pipeline_wait_minutes', 'How long to wait for CI after a merge, in minutes, before asking a person', '1')}
       <label className="flex items-start gap-sm">
         <input type="checkbox" className="mt-xs" checked={draft.require_documents_viewed} disabled={disabled} onChange={(e) => onChange({ ...draft, require_documents_viewed: e.target.checked })} />
         <span className="flex flex-col">
-          <span className="font-label text-label text-foreground">Read every document of a gate before approving it</span>
-          <span className="font-body text-body-sm text-foreground-muted">Approve stays off until each document the gate covers has been shown. A document that changed has to be shown again. Requesting a fix is never held back.</span>
+          <span className="font-label text-label text-foreground">Read every artifact of a gate before approving it</span>
+          <span className="font-body text-body-sm text-foreground-muted">Approve stays off until each artifact the gate covers has been shown. An artifact that changed has to be shown again. Requesting a fix is never held back.</span>
         </span>
       </label>
+      </div>
     </div>
   );
 }

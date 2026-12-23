@@ -22,7 +22,7 @@ export function renderContextFiles(input: ContextInput): Record<FileName, string
     '',
     '## Where decisions live',
     '',
-    'Changes are specified, planned and approved in Agentic SDLC Mission Control. Do not copy those documents into this repository.',
+    'Changes are specified, planned and approved in Agentic SDLC. Do not copy those documents into this repository.',
     '',
     `What each release contains and how to deploy it is in the \`${input.orchestration}\` project, under \`artifacts/releases/<version>/\`.`,
     '',

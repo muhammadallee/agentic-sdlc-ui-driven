@@ -95,3 +95,11 @@ Known limits: iteration numbers still clash between computers, so a package is r
 The owner's 403 was reproduced in their own Chrome: an extension rewrote `Origin` without the port, so the service refused its own assets. The check in api/src/server.ts now goes by `Sec-Fetch-Site` when the browser sends it (AUTO-ADR-091). The API still listens on this computer only.
 
 Verified locally: API 103, browser tests 17, lint, types and the decision page clean, and the page loaded in the owner's Chrome with the extension active. Engine, CLI and UI unit tests were not rerun; their code did not change.
+
+## Checkpoint · 23 December, artifacts, scope, existing source and the Oracle test (Claude)
+
+At the owner's request (AUTO-ADR-092 to 101). New in the engine: scope.ts and simulation.ts in engine/src/engine, source.ts and pipeline.ts in engine/src/live, templates/gitlab-ci. New in the API: api/src/oracle.ts (built-in Oracle test, dependency `oracledb`), the routes for sources and GitLab groups, scripts/oracle-password.mjs. In the page: ArtifactsView (replaces DocumentsView), ArtifactDialog, SourcePanel, ParentGroup, Menu, FilePicker and FormError. New document: docs/software-design.md. The how-to guide, reference and ui/DESIGN.md follow the new behaviour.
+
+Verified locally: engine 1,366 passed and 5 skipped in three parts run together (two tests timed out there and one failed because of a file name that was put back; all three files were rerun and passed), API 113, CLI 19 (two timeouts under load, passed when run alone), UI 109, browser tests 18, lint, types, schemas and the decision page clean. The engine tests also run the tests of the simulated example. The browser tests overwrite older evidence screenshots; those were put back. The pictures in docs/images are from this run.
+
+Known limits: nothing was sent to a real Claude, GitLab or Oracle, so the Oracle test, the group list, existing source from a GitLab server and the Maven and Gradle templates still have to be tried for real. A new microservice lives in the backend repository. Workspaces have one backend and one frontend. guidelines/planning/planning.md changed its wording, so open iterations may ask for approval again. The same files as before are left out of the commit: audit/, agentic-sdlc-codex-audit.md, UI/, Sample-UI/, five M6 screenshots and docs/m6/evidence/verification-run.txt.

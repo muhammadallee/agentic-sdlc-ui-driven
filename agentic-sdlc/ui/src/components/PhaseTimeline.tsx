@@ -1,22 +1,9 @@
 import { Check, Pause, RefreshCw } from 'lucide-react';
-import type { GateId, Iteration, PhaseName } from '../types.ts';
-
-const steps: { label: string; gate?: GateId; phases: PhaseName[] }[] = [
-  { label: 'Intake', phases: [] },
-  { label: 'Reqs', gate: 'G1', phases: ['requirements'] },
-  { label: 'Spec', gate: 'G2', phases: ['specify', 'clarify_apply'] },
-  { label: 'Arch', gate: 'G3', phases: ['architecture_assess', 'architecture_design'] },
-  { label: 'Plan', gate: 'G4', phases: ['planning'] },
-  { label: 'Build', gate: 'G5', phases: ['implementation', 'verification'] },
-  { label: 'Release', phases: ['merge'] },
-];
+import { progress } from '../flow.ts';
+import type { Iteration } from '../types.ts';
 
 export function PhaseTimeline({ iteration }: { iteration: Iteration }) {
-  const shown = iteration.flow === 'brownfield'
-    ? [...steps.slice(0, 1), { label: 'Baseline', gate: 'G0' as const, phases: ['discovery' as const] }, ...steps.slice(1)]
-    : steps;
-  const done = shown.map((s) => (s.gate ? Boolean(iteration.gates[s.gate]) : s.phases.every((p) => iteration.phases[p].status === 'SUCCEEDED')));
-  const current = done.indexOf(false);
+  const { steps: shown, done, current } = progress(iteration);
   const working = iteration.state === 'RUNNING' || iteration.state === 'VERIFYING' || iteration.state === 'FIX_REQUESTED';
   return (
     <section aria-label="Phase timeline" className="bg-surface border-b border-border px-lg md:px-xl 2xl:px-2xl py-md">

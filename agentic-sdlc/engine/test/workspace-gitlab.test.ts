@@ -140,8 +140,8 @@ describe('artifact versions', () => {
     run({ type: 'decide_gate', gate_id: 'G1', decision: { action: 'FIX', comment: 'again', target_phase: 'requirements' } });
     await engine.runUntilIdle();
     expect(engine.artifacts(id).map((a) => [a.generation, a.current])).toEqual([[1, false], [2, true]]);
-    expect(engine.readArtifact(id, 'requirements', 1)).toContain('Generation 1');
-    expect(engine.readArtifact(id, 'requirements', 2)).toContain('Generation 2');
+    expect(engine.readArtifact(id, 'requirements', 1)).not.toContain('Version 2');
+    expect(engine.readArtifact(id, 'requirements', 2)).toContain('Version 2. Written again because of this comment: again');
   });
   it.each([['../../journal', 1], ['requirements', 99], ['planning', 1]])('%s generation %i is not found', (phase, generation) => {
     expect(() => engine.readArtifact(id, phase, generation)).toThrow(expect.objectContaining({ code: 'not_found' }) as Error);

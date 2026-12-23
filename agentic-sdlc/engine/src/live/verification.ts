@@ -143,7 +143,7 @@ function onThisComputer(command: string[]): Invocation {
  * the configuration allows it. The environment is the image's own.
  */
 function inContainer(container: CheckContainer, runtime: string[], command: string[], checkout: string): Invocation {
-  if (checkout.includes(',')) throw new PhaseBlockedError(`Checks cannot be run in a container from ${checkout}: the path contains a comma. Move Mission Control's data directory.`);
+  if (checkout.includes(',')) throw new PhaseBlockedError(`Checks cannot be run in a container from ${checkout}: the path contains a comma. Move the data directory of Agentic SDLC.`);
   const [entrypoint = '', ...rest] = command;
   const [program = '', ...leading] = runtime;
   const name = `agentic-check-${randomUUID()}`;
@@ -157,7 +157,7 @@ function inContainer(container: CheckContainer, runtime: string[], command: stri
       ...leading, 'run', '--rm', '--init', '--name', name,
       '--network', container.network,
       '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '2048',
-      // Files the check writes must belong to the person running Mission Control, so they can be cleaned up.
+      // Files the check writes must belong to the person running the service, so they can be cleaned up.
       ...(uid !== undefined && gid !== undefined ? ['--user', `${uid}:${gid}`] : []),
       ...(uid !== undefined && uid !== 0 && container.runtime === 'podman' ? ['--userns', 'keep-id'] : []),
       '--env', 'CI=true', '--env', 'HOME=/tmp',
@@ -318,7 +318,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
       data('findings', findings.join('\n\n')),
       '## How to fix it',
       all.map((t) => '- ' + t.role + ': clone ' + t.gitDir + ', check out ' + branch + ' (currently ' + t.head + '), commit your fix and push it back to the same branch.').join('\n'),
-      'Then choose **I pushed a fix** in Mission Control. Verification runs again on what you pushed.',
+      'Then choose **I pushed a fix** on the page of the iteration. Verification runs again on what you pushed.',
     ].join('\n\n') + '\n';
     const existing = coordinator.list().find((entry) => entry.artifact_id === id);
     if (existing) await coordinator.replace(id, existing.content_hash, content);

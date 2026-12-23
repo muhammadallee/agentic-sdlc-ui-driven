@@ -1,10 +1,10 @@
 import type { Actor } from '../types.ts';
 
-/** Overview, documents and code are the pages inside Details. */
-export type IterationTab = 'live-flow' | 'details' | 'documents' | 'code';
+/** Overview, artifacts and code are the pages inside Details. */
+export type IterationTab = 'live-flow' | 'details' | 'artifacts' | 'code';
 export type View = IterationTab | 'workspaces' | 'releases' | 'settings';
 const work: { id: View; label: string; icon: string }[] = [
-  { id: 'live-flow', label: 'Live Flow', icon: 'account_tree' },
+  { id: 'live-flow', label: 'Visual Flow', icon: 'account_tree' },
   { id: 'details', label: 'Details', icon: 'dashboard' },
 ];
 const manage: { id: View; label: string; icon: string }[] = [
@@ -12,10 +12,10 @@ const manage: { id: View; label: string; icon: string }[] = [
   { id: 'releases', label: 'Releases', icon: 'rocket_launch' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
-export const isIterationTab = (view: View): view is IterationTab => ['live-flow', 'details', 'documents', 'code'].includes(view);
+export const isIterationTab = (view: View): view is IterationTab => ['live-flow', 'details', 'artifacts', 'code'].includes(view);
 
-export function TopBar({ actor, view, onView, connected, simulated, hasIterations }: { actor: Actor; view: View; onView: (v: View) => void; connected: boolean; simulated: boolean; hasIterations: boolean }) {
-  const shown = view === 'documents' || view === 'code' ? 'details' : view;
+export function TopBar({ actor, view, onView, hasIterations }: { actor: Actor; view: View; onView: (v: View) => void; hasIterations: boolean }) {
+  const shown = view === 'artifacts' || view === 'code' ? 'details' : view;
   const item = ({ id, label, icon }: (typeof work)[number]) => (
     <button key={id} type="button" aria-current={shown === id ? 'page' : undefined} onClick={() => onView(id)}
       className={`inline-flex items-center gap-xs px-md py-sm rounded-md font-label text-label transition-colors duration-state-change whitespace-nowrap shrink-0 cursor-pointer border ${shown === id ? 'bg-surface-sunken text-foreground border-border-strong' : 'bg-transparent text-foreground-muted hover:text-foreground hover:bg-surface-sunken border-transparent'}`}>
@@ -36,10 +36,6 @@ export function TopBar({ actor, view, onView, connected, simulated, hasIteration
         <span className="flex items-center gap-xs lg:ml-auto">{manage.map(item)}</span>
       </nav>
       <div className="flex items-center gap-sm shrink-0 ml-auto lg:ml-0">
-        {simulated && <span className="bg-warning-muted text-on-warning-muted font-label text-label px-sm py-xs rounded-full" title="Phases of this iteration are simulated. No model is called and no code is written.">Simulated</span>}
-        <span role="status" className="inline-flex items-center gap-xs font-label text-label text-foreground-muted">
-          <span className={`w-2 h-2 rounded-full ${connected ? 'bg-success' : 'bg-danger'}`} aria-hidden="true" />{connected ? 'Connected' : 'Disconnected, retrying'}
-        </span>
         <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-surface-sunken border border-border-strong font-label text-label text-foreground font-semibold" title={`${actor.id}, ${actor.role}`}>
           <span aria-hidden="true">{actor.id.slice(0, 2).toUpperCase()}</span><span className="sr-only">Signed in as {actor.id}, {actor.role}</span>
         </span>

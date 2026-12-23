@@ -21,15 +21,21 @@ export async function describe(page: Page, title: string, requirements: string):
   await page.getByLabel('Requirements', { exact: true }).fill(requirements);
 }
 
-/** The live flow folds the work queue away. */
+/** The visual flow folds the work queue away. */
 export async function newIteration(page: Page): Promise<void> {
   await button(page, 'Show the work queue').click();
   await button(page, 'New iteration').click();
 }
-/** Documents and code are pages inside Details. */
-export async function details(page: Page, tab: 'Overview' | 'Documents' | 'Code'): Promise<void> {
+/** Artifacts and code are pages inside Details. */
+export async function details(page: Page, tab: 'Overview' | 'Artifacts' | 'Code'): Promise<void> {
   await button(page, 'Details').click();
   await page.getByRole('navigation', { name: 'Details' }).getByRole('button', { name: tab }).click();
+}
+
+/** What is needed now and then is in the menu of the iteration. */
+export async function more(page: Page, item: 'Pause' | 'Export package' | 'Cancel iteration'): Promise<void> {
+  await button(page, 'More actions').click();
+  await page.getByRole('menuitem', { name: item }).click();
 }
 
 /** A dialog opens by itself when something starts to wait. After it was closed, or for a second look, there is the button. */

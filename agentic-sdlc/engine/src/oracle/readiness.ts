@@ -16,19 +16,21 @@ export interface OracleReadiness {
   status: 'NOT_CONFIGURED' | 'READY' | 'BLOCKED';
   profile: Omit<z.infer<typeof OracleProfileRef>, 'credential_ref' | 'schema_version'> | null;
   reasons: string[];
+  /** What the last check said when it passed. */
+  detail?: string;
   /** When the check last ran, or null. */
   checked_at: string | null;
 }
 
 export function oracleReadiness(profile: z.infer<typeof OracleProfileRef> | null, check: OracleCheck | null = null): OracleReadiness {
   if (!profile) {
-    return { database_engine: 'oracle', status: 'NOT_CONFIGURED', profile: null, reasons: ['No Oracle profile is linked to this workspace.'], checked_at: null };
+    return { database_engine: 'oracle', status: 'NOT_CONFIGURED', profile: null, reasons: ['No Oracle database is linked to this workspace.'], checked_at: null };
   }
-  const { profile_id, oracle_version, service_name, environment, schema_ref } = profile;
-  const shown = { profile_id, oracle_version, service_name, environment, schema_ref };
+  const { profile_id, oracle_version, service_name, environment, schema_ref, url } = profile;
+  const shown = { profile_id, oracle_version, service_name, environment, schema_ref, ...(url ? { url } : {}) };
   const blocked = (reason: string) => ({ database_engine: 'oracle' as const, status: 'BLOCKED' as const, profile: shown, reasons: [reason], checked_at: check?.checked_at ?? null });
-  if (!check) return blocked('No connection or migration test has run against this profile.');
-  if (check.profile_id !== profile.profile_id) return blocked('The profile was changed after the last check. Run the check again.');
-  if (!check.passed) return blocked(`The last check failed: ${check.detail}`);
-  return { database_engine: 'oracle', status: 'READY', profile: shown, reasons: [], checked_at: check.checked_at };
+  if (!check) return blocked('The connection has not been tested yet.');
+  if (check.profile_id !== profile.profile_id) return blocked('The database details changed after the last test. Test the connection again.');
+  if (!check.passed) return blocked(`The last test failed: ${check.detail}`);
+  return { database_engine: 'oracle', status: 'READY', profile: shown, reasons: [], detail: check.detail, checked_at: check.checked_at };
 }

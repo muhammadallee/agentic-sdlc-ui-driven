@@ -52,6 +52,11 @@ async function atG1(page: Page) {
 async function describeGitLab(page: Page, parent: string) {
   await button(page, 'Open settings').click();
   await page.getByLabel('GitLab URL').fill(gitlabUrl);
+  // The groups come from GitLab. One that is not in the list can be typed.
+  await page.getByRole('combobox', { name: 'Parent group' }).click();
+  await expect(page.getByRole('option', { name: 'acme' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await button(page, 'Type it instead').click();
   await page.getByLabel('Parent group').fill(parent);
   await button(page, 'Save GitLab settings').click();
   await expect(button(page, 'Save GitLab settings')).toBeDisabled();
@@ -84,7 +89,7 @@ test('editing a guideline after approval asks for re-approval, naming the file',
   await review(page, 'G2');
 });
 
-test('after a Fix, both versions of the document can be compared', async ({ page }) => {
+test('after a Fix, both versions of the artifact can be compared', async ({ page }) => {
   await atG1(page);
   await button(page, 'Request fix').click();
   await page.getByLabel(/What needs to change/).fill('Say who owns the data.');
@@ -93,11 +98,11 @@ test('after a Fix, both versions of the document can be compared', async ({ page
 
   await review(page, 'G1');
   await page.keyboard.press('Escape');
-  await details(page, 'Documents');
+  await details(page, 'Artifacts');
+  await button(page, 'View artifact').click();
   await button(page, 'Compare with version 1').click();
   await expect(page.getByRole('heading', { name: 'Changes from version 1' })).toBeVisible();
-  await expect(page.getByTestId('diff').getByText('Generation 1')).toBeVisible();
-  await expect(page.getByTestId('diff').getByText('Generation 2')).toBeVisible();
+  await expect(page.getByTestId('diff').getByText(/^Version 2\..*Say who owns the data/)).toBeVisible();
   await noAxeViolations(page, 'artifact diff');
   await page.screenshot({ path: join(screens, '02-artifact-diff.png') });
 });

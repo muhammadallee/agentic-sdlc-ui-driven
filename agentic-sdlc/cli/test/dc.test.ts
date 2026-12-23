@@ -159,7 +159,7 @@ describe('dc', () => {
     expect((await dc('gate')).code).toBe(2);
     expect((await dc('frobnicate')).code).toBe(2);
   });
-  it('exits 20 when Mission Control is not running', async () => {
+  it('exits 20 when the service is not running', async () => {
     rmSync(join(dataDir, 'server.json'));
     const res = await dc('status');
     expect(res.code).toBe(20);

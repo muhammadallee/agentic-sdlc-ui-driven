@@ -11,7 +11,7 @@ interface Props {
   iteration: Iteration;
   policy: Policy;
   role: Role;
-  /** Where it opens: at the documents, or straight at the fix request beside them. */
+  /** Where it opens: at the artifacts, or straight at the fix request beside them. */
   start?: 'review' | 'fix';
   onDecide: (decision: GateDecision, expectedRevision: number) => void;
   onClose: () => void;
@@ -84,11 +84,11 @@ export function GateDialog({ iteration, policy, role, start = 'review', onDecide
   );
 
   return (
-    <Modal size="wide" dirty={typed} eyebrow={`${seen.gate.id} · ${iteration.id}`} title={`${rules.title} gate`} onClose={onClose} footer={footer}>
+    <Modal size="wide" error={error} dirty={typed} eyebrow={`${seen.gate.id} · ${iteration.id}`} title={`${rules.title} gate`} onClose={onClose} footer={footer}>
       <div className="h-full overflow-y-auto lg:overflow-hidden lg:grid lg:grid-cols-[minmax(0,1fr)_360px] min-[1700px]:grid-cols-[minmax(0,1fr)_440px]">
         <div className="lg:overflow-y-auto px-lg sm:px-xl py-lg flex flex-col gap-lg min-w-0" tabIndex={0} role="group" aria-label="What you are deciding on">
           <GateDocuments iteration={iteration} paths={Object.keys(seen.gate.artifact_hashes)} onViews={setViews} />
-          {seen.gate.id === 'G5' && iteration.mode === 'live' && <GateChanges iteration={iteration} />}
+          {seen.gate.id === 'G5' && <GateChanges iteration={iteration} />}
         </div>
         <div className="lg:overflow-y-auto border-t lg:border-t-0 lg:border-l border-border bg-surface-sunken/40 px-lg sm:px-xl py-lg flex flex-col gap-md min-w-0">
           {mode === 'review' && (
@@ -111,11 +111,11 @@ export function GateDialog({ iteration, policy, role, start = 'review', onDecide
                 </fieldset>
               )}
               {needsPlan && area('This application does not use Oracle. Which approved migration or compatibility plan applies?', comment, setComment, 2)}
-              {unread.length > 0 && <p id="read-first" className={note}>This service asks for the documents to be read before approving. Read {unread.map((d) => d.path).join(', ')} before approving; opening its tab is enough.</p>}
+              {unread.length > 0 && <p id="read-first" className={note}>This service asks for the artifacts to be read before approving. Read {unread.map((d) => d.path).join(', ')} before approving; opening its tab is enough.</p>}
               {!rules.skippable && <p className={note}>{rules.skip_forbidden_reason}</p>}
               {!canDecide && <p className={note}>Your role ({role}) can view this gate but not decide it.</p>}
               <details className={sunken}>
-                <summary className="font-label text-label text-foreground-muted cursor-pointer">You are approving these files{iteration.mode === 'live' ? '' : ' (simulated)'}: fingerprints</summary>
+                <summary className="font-label text-label text-foreground-muted cursor-pointer">You are approving these files: fingerprints</summary>
                 <ul className="flex flex-col gap-xs mt-sm">
                   {Object.entries(seen.gate.artifact_hashes).map(([path, hash]) => <li key={path} className="font-mono text-mono text-foreground break-all">{path} <span className="text-foreground-muted">{hash.slice(0, 12)}</span></li>)}
                 </ul>
@@ -141,7 +141,6 @@ export function GateDialog({ iteration, policy, role, start = 'review', onDecide
               {area('Compensating control', control, setControl)}
             </>
           )}
-          {error && <p role="alert" className="font-label text-label text-on-danger-muted">{error}</p>}
         </div>
       </div>
     </Modal>

@@ -1,3 +1,4 @@
+import type { Scope } from './scope.ts';
 import { z } from 'zod';
 import type { Recommendation, Selection } from '../architecture/catalogue.ts';
 import { GateDecision, OracleProfileRef } from '../contracts/index.ts';
@@ -85,18 +86,22 @@ export interface IterationDoc {
   workspace_id: string;
   title: string;
   flow: 'feature' | 'defect_fix' | 'brownfield';
-  /** Live iterations use models and tools. Iterations stored before M3 have no mode and are simulated. */
+  /** Live iterations use models and tools. Older stored iterations have no mode and are simulated. */
   mode: 'simulated' | 'live';
   /** What the last verification found wrong, for the next implementation pass. */
   findings?: string | null;
   requirements: string;
+  /** The existing source a brownfield iteration started from, without its address: the document travels between computers. */
+  source?: { name: string; role: 'backend' | 'frontend'; base: string; commit: string; files: number; languages: string[]; build: string[] };
+  /** Which parts are built. Absent until the requirements are written, unless a person chose it. */
+  scope?: Scope;
   /** Present on defect fixes. */
   defect?: DefectReport;
   impact?: Impact | null;
   /** Present on brownfield iterations once discovery has run. */
   baseline?: { database: 'oracle' | 'none' | 'other' | 'unknown' } | null;
   /** The approved architecture a defect fix keeps, when its own architecture stage was left out. */
-  inherited_architecture?: { iteration_id: string; backend: Selection['backend']; frontend: Selection['frontend'] } | null;
+  inherited_architecture?: { iteration_id: string; backend?: Selection['backend']; frontend?: Selection['frontend'] } | null;
   state: IterationState;
   previous_state: IterationState | null;
   revision: number;
@@ -147,6 +152,8 @@ export const CreateIterationInput = z.strictObject({
   title: text.max(200),
   flow: z.enum(['feature', 'defect_fix', 'brownfield']),
   requirements: text,
+  /** Left out to have it decided from the requirements. */
+  builds: z.enum(['both', 'backend', 'frontend']).optional(),
   defect: z.strictObject({ id: text.max(120), reproduction: text, expected: text }).optional(),
   mode: z.enum(['simulated', 'live']).default('simulated'),
   simulation: z.strictObject({ verify_failures: z.int().nonnegative().default(0) }).default({ verify_failures: 0 }),
@@ -156,8 +163,8 @@ export const CreateIterationInput = z.strictObject({
     agent_model: z.string(), agent_call_budget_usd: z.number(), agent_call_timeout_minutes: z.number(), pipeline_wait_minutes: z.number(),
   }).partial().optional(),
 }).superRefine((input, ctx) => {
-  if (input.flow === 'defect_fix' && !input.defect) ctx.addIssue({ code: 'custom', path: ['defect'], message: 'a defect fix needs the defect id, how to reproduce it and the expected behaviour' });
-  if (input.flow !== 'defect_fix' && input.defect) ctx.addIssue({ code: 'custom', path: ['defect'], message: 'defect details belong to a defect fix' });
+  if (input.flow === 'defect_fix' && !input.defect) ctx.addIssue({ code: 'custom', path: ['defect'], message: 'a fix needs the defect ID, how to reproduce it and the expected behaviour' });
+  if (input.flow !== 'defect_fix' && input.defect) ctx.addIssue({ code: 'custom', path: ['defect'], message: 'defect details belong to a fix' });
 });
 
 export const Command = z.discriminatedUnion('type', [

@@ -1,6 +1,6 @@
-# Mission Control design reference
+# Agentic SDLC design reference
 
-The implementation reference for Mission Control's presentation, derived from the supplied UI package (plan §0.2). Behaviour comes from the implementation plan; looks come from here. If this file and the ZIP disagree, the ZIP wins and this file gets fixed.
+The implementation reference for how the page looks, derived from the supplied UI package (plan §0.2). Behaviour comes from the implementation plan; looks come from here. If this file and the ZIP disagree, the ZIP wins and this file gets fixed.
 
 ## 1. Source
 
@@ -95,14 +95,20 @@ Named animations (flow dashes, pulses, icon bob/tilt, slow spin) live in `src/in
 - IDs, counters, hashes and durations are monospace with tabular numbers.
 - Violet (accent) means "a human is needed". Blue means the machine is working. Do not use violet for anything else.
 - Pages use the full width of the window (`page` in `ui.ts`). Long text is held to a readable line length inside its card, and grids gain columns from 1700px. Desktop first; on narrow windows the top nav becomes a horizontal tab strip.
-- Navigation: the tabs on the left (Live Flow, Details) belong to the open iteration; Workspaces, Releases and Settings are on the right. Overview, Documents and Code are pages inside Details (AUTO-ADR-090).
-- The work queue is folded on the live flow each time a person arrives there. The event log is closed until someone opens it.
+- Navigation: the tabs on the left (Visual Flow, Details) belong to the open iteration; Workspaces, Releases and Settings are on the right. Overview, Artifacts and Code are pages inside Details (AUTO-ADR-090, 092). The workspace name stands above the title of an iteration.
+- The work queue is folded on the Visual Flow each time a person arrives there. It is grouped by what an iteration needs: Needs you, In progress, Not started, Paused, Handed off, Completed, Canceled. The last three are closed at first. Hovering an iteration shows a card about it.
+- What an iteration needs only now and then (Pause, Export package, Cancel iteration) is in the **More actions** menu (`Menu.tsx`). Start and Resume stay buttons, because they are the next step.
+- An artifact is shown as a summary. **View artifact** opens it in a dialog with Formatted and Raw, Copy and Download (`ArtifactDialog.tsx`). The event log is closed until someone opens it.
 - Focus: one rule in `index.css`, a 1px slate outline for keyboard focus. Fields darken their border instead. Do not add rings to single controls. Hover styles and tooltips depend on the mouse only, never on focus.
-- Errors of an action appear in one notice fixed under the top bar, above dialogs. Problems with a form stay beside the form.
+- Errors of an action appear in one notice fixed under the top bar, above dialogs. Problems with a form appear at the top of that form (`FormError.tsx`, or `error` on `Modal.tsx`), where they are seen without scrolling.
+- A dialog fits a window of 1280 by 900 without scrolling. Split it into steps or columns before letting it scroll.
+- Files are chosen with `FilePicker.tsx`: a bordered area with a button, which also takes a dropped file.
+- Panels beside each other have the same height, also when one of them is empty.
 - Something that cannot be undone asks first, in a dialog, and says what is kept.
-- The live flow is drawn in pixels: lines are level at both ends with rounded corners, and arrowheads are shapes, not stretched markers.
+- The Visual Flow is drawn in pixels: lines are level at both ends with rounded corners, and arrowheads are shapes, not stretched markers. Hovering a stage moves its icon a little.
 - A review or question opens by itself once, for someone who may decide it. Closing it leaves its button on the page.
 - Reviews are wide: the document or code on the left, the decision on the right.
+- The page calls the product Agentic SDLC. Texts never mention milestones, plans or how the tool was built.
 - Every list of choices uses `Select.tsx`, never a native `<select>`.
 
 ## 5. Mapping the prototype onto the plan

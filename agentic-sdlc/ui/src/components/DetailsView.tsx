@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import { save } from '../download.ts';
-import { between, duration } from '../flow.ts';
+import { between, currentStep, duration } from '../flow.ts';
 import type { ArtifactVersion, Iteration, IterationWork, Role } from '../types.ts';
+import { ArtifactDialog } from './ArtifactDialog.tsx';
 import { button, card, field, note, phaseLabels, sunken } from './ui.ts';
 
 const usd = (value: number) => `$${value.toFixed(2)}`;
@@ -10,14 +11,14 @@ const gateStatus = { APPROVED: 'approved', SKIPPED: 'skipped', NOT_APPLICABLE: '
 const runTone = { running: 'bg-primary-muted text-on-primary-muted', succeeded: 'bg-success-muted text-on-success-muted', failed: 'bg-danger-muted text-on-danger-muted', interrupted: 'bg-warning-muted text-on-warning-muted' };
 type Act = (fn: () => Promise<unknown>) => void;
 
-function Spending({ iteration, work, role, act }: { iteration: Iteration; work: IterationWork; role: Role; act: Act }) {
+function Spending({ iteration, work, role, act }: { iteration: Iteration; work: IterationWork | null; role: Role; act: Act }) {
   const [amount, setAmount] = useState('');
-  const { limit_usd, spent_usd, reserved_usd = 0 } = work.budget;
+  const { limit_usd, spent_usd, reserved_usd = 0 } = work?.budget ?? { limit_usd: iteration.settings?.iteration_budget_usd ?? 0, spent_usd: 0 };
   const committed = spent_usd + reserved_usd;
   const value = Number(amount);
   const allowed = role === 'owner' || role === 'approver';
   return (
-    <section aria-labelledby="spending-heading" className={`${card} flex flex-col gap-md`}>
+    <section aria-labelledby="spending-heading" className={`${card} flex flex-col gap-md min-[1700px]:order-3`}>
       <h2 id="spending-heading" className="font-h3 text-h3 text-foreground">Spending</h2>
       <p data-testid="spending" className="font-body text-body text-foreground"><span className="font-mono tabular-nums">{usd(spent_usd)} of {usd(limit_usd)}</span> spent on agents for this iteration.</p>
       <div className="h-2 rounded-full bg-surface-sunken border border-border overflow-hidden" aria-hidden="true">
@@ -79,19 +80,24 @@ function AgentActivity({ work }: { work: IterationWork }) {
   );
 }
 
-function Artifacts({ iteration, onOpen }: { iteration: Iteration; onOpen: (path: string) => void }) {
+/** What the stage the work is at has written. The Artifacts page has the ones of every stage. */
+function Artifacts({ iteration, onAll }: { iteration: Iteration; onAll: () => void }) {
   const [versions, setVersions] = useState<ArtifactVersion[]>([]);
+  const [shown, setShown] = useState<ArtifactVersion | null>(null);
+  const stage = currentStep(iteration);
   useEffect(() => {
     let current = true;
-    api.artifacts(iteration.id).then((v) => { if (current) setVersions(v.filter((x) => x.current)); }, () => undefined);
+    api.artifacts(iteration.id).then((v) => { if (current) setVersions(v); }, () => undefined);
     return () => { current = false; };
   }, [iteration.id, iteration.revision]);
+  const here = versions.filter((v) => v.current && stage.phases.includes(v.phase));
   return (
-    <section aria-labelledby="artifacts-heading" className={`${card} flex flex-col gap-md`}>
-      <h2 id="artifacts-heading" className="font-h3 text-h3 text-foreground">Documents</h2>
-      {versions.length === 0 ? <p className={note}>None yet.</p> : (
+    <section aria-labelledby="artifacts-heading" className={`${card} flex flex-col gap-md min-[1700px]:order-4`}>
+      <h2 id="artifacts-heading" className="font-h3 text-h3 text-foreground">Artifacts of this stage</h2>
+      <p className={note}>{stage.name}</p>
+      {here.length === 0 ? <p className={note}>Nothing has been written in this stage yet.</p> : (
         <ul className="divide-y divide-border border-y border-border">
-          {versions.map((v) => {
+          {here.map((v) => {
             const waiting = Boolean(iteration.gate && v.path in iteration.gate.artifact_hashes);
             return (
               <li key={v.path} className="flex items-center justify-between gap-md py-sm">
@@ -99,21 +105,23 @@ function Artifacts({ iteration, onOpen }: { iteration: Iteration; onOpen: (path:
                   <span className={`material-symbols-outlined text-[18px] shrink-0 ${waiting ? 'text-accent' : 'text-on-success-muted'}`} aria-hidden="true">{waiting ? 'pending_actions' : 'description'}</span>
                   <span className="font-body text-body text-foreground">{phaseLabels[v.phase]}{v.generation > 1 && <span className="text-foreground-muted">, version {v.generation}</span>}</span>
                 </span>
-                <button type="button" className={button.secondary} aria-label={`Read ${phaseLabels[v.phase]}`} onClick={() => onOpen(v.path)}>Read</button>
+                <button type="button" className={button.secondary} aria-label={`View ${phaseLabels[v.phase]}`} onClick={() => setShown(v)}>View</button>
               </li>
             );
           })}
         </ul>
       )}
+      <div className="mt-auto pt-sm"><button type="button" className="font-label text-label text-primary underline cursor-pointer" onClick={onAll}>See the artifacts of all stages</button></div>
+      {shown && <ArtifactDialog iterationId={iteration.id} version={shown} previous={versions.some((v) => v.phase === shown.phase && v.generation === shown.generation - 1) ? shown.generation - 1 : null} onClose={() => setShown(null)} />}
     </section>
   );
 }
 
-function Attempts({ work }: { work: IterationWork }) {
+function Attempts({ work }: { work: IterationWork | null }) {
   return (
-    <section aria-labelledby="attempts-heading" className={`${card} flex flex-col gap-md`}>
+    <section aria-labelledby="attempts-heading" className={`${card} flex flex-col gap-md min-[1700px]:order-5`}>
       <h2 id="attempts-heading" className="font-h3 text-h3 text-foreground">Attempts</h2>
-      {work.attempts.length === 0 ? <p className={note}>No phase has finished an attempt yet.</p> : (
+      {!work ? <p className={note}>Loading…</p> : work.attempts.length === 0 ? <p className={note}>No phase has finished an attempt yet.</p> : (
         <ul aria-label="Attempts" className="flex flex-col divide-y divide-border max-h-[420px] overflow-y-auto" tabIndex={0}>
           {[...work.attempts].reverse().map((a) => (
             <li key={a.id} className="py-sm flex flex-col gap-xs">
@@ -135,9 +143,9 @@ function Handoff({ iteration, role, act }: { iteration: Iteration; role: Role; a
   const atRest = iteration.state === 'PAUSED' || iteration.state === 'BLOCKED';
   const download = () => act(async () => { await api.exportHandoff(iteration.id); const { name, content } = await api.downloadPackage(iteration.id); save(name, content); });
   return (
-    <section aria-labelledby="handoff-heading" className={`${card} flex flex-col gap-md`}>
+    <section aria-labelledby="handoff-heading" className={`${card} flex flex-col gap-md min-[1700px]:order-6`}>
       <h2 id="handoff-heading" className="font-h3 text-h3 text-foreground">Continue on another computer</h2>
-      {iteration.mode !== 'live' ? <p className={note}>Simulated iterations cannot be handed off.</p> : iteration.handed_off_at ? (
+      {iteration.mode !== 'live' ? <p className={note}>Only a live iteration can be handed off. Use Export package to move this one.</p> : iteration.handed_off_at ? (
         <>
           <p className="font-body text-body-sm text-foreground">If the download did not arrive, you can get the package again.</p>
           <div><button type="button" className={button.secondary} disabled={!allowed} onClick={download}>Download the package again</button></div>
@@ -179,22 +187,27 @@ function Request({ iteration }: { iteration: Iteration }) {
     <section aria-labelledby="request-heading" className={`${card} flex flex-col gap-md`}>
       <h2 id="request-heading" className="font-h3 text-h3 text-foreground">What was asked for</h2>
       <p className="font-body text-body text-foreground whitespace-pre-wrap break-words max-w-[80ch]">{iteration.requirements}</p>
-      <p className={note}>
+      {iteration.scope && <p className="font-body text-body text-foreground">Builds {iteration.scope.builds === 'both' ? 'a backend and a frontend' : `the ${iteration.scope.builds} only`}. <span className="text-foreground-muted">{iteration.scope.reason}</span></p>}
+      <p className={`${note} mt-auto`}>
         <span className="font-mono tabular-nums">{iteration.passes.used} of {iteration.passes.max}</span> implementation passes used.
-        {s && <> Started with a spending limit of ${s.iteration_budget_usd.toFixed(2)}, {s.max_job_attempts} attempts at a failing phase, and approval {s.require_documents_viewed ? 'waits until each document has been read' : 'does not wait for reading'}.</>}
+        {s && <> Started with a spending limit of ${s.iteration_budget_usd.toFixed(2)}, {s.max_job_attempts} attempts at a failing phase, and approval {s.require_documents_viewed ? 'waits until each artifact has been read' : 'does not wait for reading'}.</>}
       </p>
     </section>
   );
 }
 
-export function DetailsView({ iteration, work, role, act, onOpenDocument }: { iteration: Iteration; work: IterationWork | null; role: Role; act: Act; onOpenDocument: (path: string) => void }) {
+export function DetailsView({ iteration, work, role, act, onAllArtifacts }: { iteration: Iteration; work: IterationWork | null; role: Role; act: Act; onAllArtifacts: () => void }) {
   return (
     <>
       {work ? <AgentActivity work={work} /> : <p className={note}>Loading what the agents did…</p>}
-      <div className="grid grid-cols-1 lg:grid-cols-2 min-[1700px]:grid-cols-3 gap-lg items-start">
-        <div className="flex flex-col gap-lg min-w-0"><Request iteration={iteration} /><Artifacts iteration={iteration} onOpen={onOpenDocument} /></div>
-        <div className="flex flex-col gap-lg min-w-0"><Decisions iteration={iteration} />{work && <Attempts work={work} />}</div>
-        <div className="flex flex-col gap-lg min-w-0 lg:max-[1699px]:col-span-2">{work && <Spending iteration={iteration} work={work} role={role} act={act} />}<Handoff iteration={iteration} role={role} act={act} /></div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 min-[1700px]:grid-cols-3 gap-lg *:min-w-0">
+        {/* Cards beside each other are as tall as each other, so the rows line up whatever is in them. */}
+        <Request iteration={iteration} />
+        <Decisions iteration={iteration} />
+        <Artifacts iteration={iteration} onAll={onAllArtifacts} />
+        <Attempts work={work} />
+        <Spending iteration={iteration} work={work} role={role} act={act} />
+        <Handoff iteration={iteration} role={role} act={act} />
       </div>
     </>
   );

@@ -74,7 +74,7 @@ export function buildServer(options: ServerOptions) {
       return;
     }
     const session = req.cookies[COOKIE] ? auth.session(req.cookies[COOKIE]) : null;
-    if (!session) return fail(reply, 401, 'unauthenticated', 'open Mission Control from its launch link to sign in');
+    if (!session) return fail(reply, 401, 'unauthenticated', 'open Agentic SDLC from its launch link to sign in');
     if (!SAFE_METHODS.has(req.method) && req.headers['x-csrf-token'] !== session.csrfToken) return fail(reply, 403, 'bad_csrf', 'missing or wrong CSRF token');
     req.actor = session.actor;
   });
@@ -141,6 +141,12 @@ export function buildServer(options: ServerOptions) {
     return engine.gitlab.check(actorOf(req), shared);
   });
 
+  app.get<{ Querystring: { base_url?: string } }>('/api/v1/connections/gitlab/groups', (req) => {
+    const address = req.query.base_url ?? engine.connections().gitlab?.base_url;
+    if (!address) throw new EngineError('policy', 'Enter the GitLab address first.');
+    return engine.gitlab.groups(actorOf(req), address);
+  });
+
   app.get('/api/v1/workspaces', () =>
     engine.listWorkspaces().map(({ id, name, created_at }) => ({ id, name, created_at })));
   app.post('/api/v1/workspaces', (req, reply) => {
@@ -186,6 +192,12 @@ export function buildServer(options: ServerOptions) {
   }));
 
   app.get<{ Params: { id: string } }>('/api/v1/workspaces/:id/repositories', (req) => engine.gitlab.describe(req.params.id));
+  // Existing source: a folder on this computer with a clone from GitLab.
+  app.get<{ Params: { id: string } }>('/api/v1/workspaces/:id/sources', (req) => engine.sources(req.params.id));
+  app.put<{ Params: { id: string } }>('/api/v1/workspaces/:id/sources', (req) => {
+    keyOf(req);
+    return engine.linkSource(actorOf(req), req.params.id, bodyOf(req));
+  });
   app.post<{ Params: { id: string } }>('/api/v1/workspaces/:id/gitlab/preview', (req) => engine.gitlab.preview(actorOf(req), req.params.id, bodyOf(req)));
   // Safe to repeat: the confirmation hash pins what will happen, and every step looks before it creates.
   app.post<{ Params: { id: string } }>('/api/v1/workspaces/:id/gitlab/apply', (req) => {

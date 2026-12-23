@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openEngine, type Actor, type Engine } from '../src/index.ts';
 import { runOracleCheck } from '../src/live/oracle-check.ts';
-import { createLiveService } from '../src/live/service.ts';
+import { createLiveService, oracleCheckFor } from '../src/live/service.ts';
 import { oracleReadiness } from '../src/oracle/readiness.ts';
 
 const owner: Actor = { id: 'ali', role: 'owner' };
@@ -20,19 +20,19 @@ describe('what the readiness says', () => {
     expect(oracleReadiness(null, { passed: true, checked_at: at, profile_id: 'free-test', detail: 'ok' }).status).toBe('NOT_CONFIGURED');
   });
   it('is BLOCKED with a profile nobody has checked', () => {
-    expect(oracleReadiness(profile, null)).toMatchObject({ status: 'BLOCKED', checked_at: null, reasons: ['No connection or migration test has run against this profile.'] });
+    expect(oracleReadiness(profile, null)).toMatchObject({ status: 'BLOCKED', checked_at: null, reasons: ['The connection has not been tested yet.'] });
   });
   it('is READY after a passing check of this profile', () => {
     expect(oracleReadiness(profile, { passed: true, checked_at: at, profile_id: 'free-test', detail: 'ok' })).toMatchObject({ status: 'READY', checked_at: at, reasons: [] });
   });
   it('is BLOCKED, with the reason, after a failing check', () => {
     expect(oracleReadiness(profile, { passed: false, checked_at: at, profile_id: 'free-test', detail: 'ORA-01017: invalid credentials' })).toMatchObject({
-      status: 'BLOCKED', checked_at: at, reasons: ['The last check failed: ORA-01017: invalid credentials'],
+      status: 'BLOCKED', checked_at: at, reasons: ['The last test failed: ORA-01017: invalid credentials'],
     });
   });
   it('does not count a pass against a different profile', () => {
     expect(oracleReadiness(profile, { passed: true, checked_at: at, profile_id: 'another', detail: 'ok' })).toMatchObject({
-      status: 'BLOCKED', reasons: ['The profile was changed after the last check. Run the check again.'],
+      status: 'BLOCKED', reasons: ['The database details changed after the last test. Test the connection again.'],
     });
   });
 });
@@ -155,7 +155,7 @@ describe('the engine', () => {
   it('stays BLOCKED after a failing check and says why', async () => {
     const ws = workspace();
     outcome = { passed: false, detail: 'ORA-12541: no listener' };
-    expect(await engine.runOracleCheck(owner, ws.id)).toMatchObject({ status: 'BLOCKED', reasons: ['The last check failed: ORA-12541: no listener'] });
+    expect(await engine.runOracleCheck(owner, ws.id)).toMatchObject({ status: 'BLOCKED', reasons: ['The last test failed: ORA-12541: no listener'] });
   });
   it('a later failure overrides an earlier pass', async () => {
     const ws = workspace();
@@ -165,7 +165,7 @@ describe('the engine', () => {
   });
   it('needs a profile to check', async () => {
     const ws = workspace(false);
-    await expect(engine.runOracleCheck(owner, ws.id)).rejects.toThrow(/no Oracle profile/i);
+    await expect(engine.runOracleCheck(owner, ws.id)).rejects.toThrow(/no Oracle database/i);
     expect(runs).toBe(0);
   });
   it('is for an owner or operator', async () => {
@@ -198,6 +198,8 @@ describe('the live service', () => {
     dataDir, guidelinesDir: fileURLToPath(new URL('../../guidelines', import.meta.url)),
     agent: () => Promise.reject(new Error('no agent here')), specKitInit: () => Promise.resolve(), tokenFor: () => Promise.resolve(null),
   });
+  const connect = (target: { schema_ref: string }) => Promise.resolve({ passed: true, detail: `signed in as ${target.schema_ref}` });
+  const check = (using?: typeof connect) => oracleCheckFor({ dataDir, connect: using })('ws-1', { ...profile, url: 'jdbc:oracle:thin:@//db.example.com:1521/FREEPDB1' });
   const configure = (config: unknown) => {
     mkdirSync(join(dataDir, 'config', 'workspaces'), { recursive: true });
     writeFileSync(join(dataDir, 'config', 'workspaces', 'ws-1.json'), JSON.stringify(config));
@@ -205,14 +207,18 @@ describe('the live service', () => {
 
   it('runs the command the workspace configuration names', async () => {
     configure({ repositories: {}, oracle_check: node('console.log("connected, migrated, queried")') });
-    expect(await service().oracleCheck('ws-1')).toMatchObject({ passed: true, detail: expect.stringContaining('connected, migrated, queried') });
+    expect(await check()).toMatchObject({ passed: true, detail: expect.stringContaining('connected, migrated, queried') });
   });
   it('reports a failing command as a failed check', async () => {
     configure({ repositories: {}, oracle_check: node('console.error("ORA-12514"); process.exit(1)') });
-    expect(await service().oracleCheck('ws-1')).toMatchObject({ passed: false, detail: expect.stringContaining('ORA-12514') });
+    expect(await check()).toMatchObject({ passed: false, detail: expect.stringContaining('ORA-12514') });
   });
-  it('says what to add when no command is configured', async () => {
-    expect(await service().oracleCheck('ws-1')).toEqual({ passed: false, detail: expect.stringContaining('oracle_check') });
+  it('signs in by itself when no command is configured', async () => {
+    expect(await check(connect)).toEqual({ passed: true, detail: 'signed in as APP_TEST' });
+  });
+  it('prefers the command, and gives it the address', async () => {
+    configure({ oracle_check: node('console.log(process.env.ORACLE_URL)') });
+    expect(await check(connect)).toMatchObject({ passed: true, detail: 'jdbc:oracle:thin:@//db.example.com:1521/FREEPDB1' });
   });
   it.each([[30, false], [0.5, false], [500, true], [0, true], [-1, true]])('a check limit of %s minutes is refused: %s', async (minutes, refused) => {
     configure({ repositories: { backend: { remote: 'git@gitlab.invalid:acme/api.git', checks: [['true']], timeout_minutes: minutes } } });
@@ -221,6 +227,6 @@ describe('the live service', () => {
   });
   it('refuses an empty command in the configuration', async () => {
     configure({ repositories: {}, oracle_check: [] });
-    await expect(Promise.resolve().then(() => service().oracleCheck('ws-1'))).rejects.toThrow(/not a valid live configuration/);
+    expect(await check(connect)).toMatchObject({ passed: false, detail: expect.stringContaining('not a valid live configuration') });
   });
 });

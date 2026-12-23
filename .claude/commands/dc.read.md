@@ -10,4 +10,4 @@ Run this command from the repository root and report its output and exit code. D
 node agentic-sdlc/cli/src/dc.ts read $ARGUMENTS
 ```
 
-Exit codes: 0 ok, 20 no gate is waiting (or Mission Control is not running), 1 failure.
+Exit codes: 0 ok, 20 no gate is waiting (or Agentic SDLC is not running), 1 failure.

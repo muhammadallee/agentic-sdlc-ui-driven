@@ -1,4 +1,4 @@
-import type { Actor, ArtifactVersion, Connections, GateDecision, GitLabCheck, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Settings, SharedGitLab, SharedOracle, Workspace } from './types.ts';
+import type { Actor, ArtifactVersion, Builds, Connections, GateDecision, GitLabCheck, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Settings, SharedGitLab, SharedOracle, SourceReport, Sources, Workspace } from './types.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -57,7 +57,7 @@ type Accepted = { job_id: string; iteration_id: string; revision: number };
 const iterationPath = (id: string) => `/iterations/${encodeURIComponent(id)}`;
 const workspacePath = (id: string) => `/workspaces/${encodeURIComponent(id)}`;
 
-/** The documents and code of an iteration as one zip, with the name the service gives it. */
+/** The artifacts and code of an iteration as one zip, with the name the service gives it. */
 async function downloadPackage(id: string): Promise<{ name: string; content: Blob }> {
   const res = await fetch(`/api/v1${iterationPath(id)}/package`);
   if (!res.ok) {
@@ -94,10 +94,13 @@ export const api = {
   linkDatabase: (workspaceId: string, database: { schema_ref: string; credential_ref?: string }) => request<OracleReadiness>('PUT', `${workspacePath(workspaceId)}/database`, database),
   connections: () => request<Connections>('GET', '/connections'),
   setConnections: (patch: { gitlab?: SharedGitLab; oracle?: SharedOracle }) => request<Connections>('PUT', '/connections', patch),
+  gitlabGroups: (baseUrl: string) => request<string[]>('GET', `/connections/gitlab/groups?base_url=${encodeURIComponent(baseUrl)}`),
+  sources: (workspaceId: string) => request<Sources>('GET', `${workspacePath(workspaceId)}/sources`),
+  linkSource: (workspaceId: string, input: { path: string; role?: 'backend' | 'frontend'; base?: string }) => request<SourceReport>('PUT', `${workspacePath(workspaceId)}/sources`, input),
   checkGitLab: () => request<GitLabCheck>('POST', '/connections/gitlab/check', {}),
   runOracleCheck: (workspaceId: string) => request<OracleReadiness>('POST', `/workspaces/${encodeURIComponent(workspaceId)}/database/check`, {}),
   createWorkspace: (name: string, key?: string) => request<Workspace>('POST', '/workspaces', { name }, key),
-  createIteration: (input: { workspace_id: string; title: string; flow: string; requirements: string; mode?: 'simulated' | 'live'; limits?: Partial<Preferences>; defect?: { id: string; reproduction: string; expected: string } }, key?: string) => request<Accepted>('POST', '/iterations', input, key),
+  createIteration: (input: { workspace_id: string; title: string; flow: string; requirements: string; mode?: 'simulated' | 'live'; limits?: Partial<Preferences>; builds?: Builds; defect?: { id: string; reproduction: string; expected: string } }, key?: string) => request<Accepted>('POST', '/iterations', input, key),
   manualFixStatus: (id: string) => request<ManualFixRepository[]>('GET', `${iterationPath(id)}/manual-fix`),
   publishManualFix: (id: string) => request<ManualFixRepository[]>('POST', `${iterationPath(id)}/manual-fix/publish`, {}),
   importManualFix: (id: string) => request<ManualFixImport[]>('POST', `${iterationPath(id)}/manual-fix/import`, {}),

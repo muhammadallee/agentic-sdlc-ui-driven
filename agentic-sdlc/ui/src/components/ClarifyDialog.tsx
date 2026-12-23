@@ -45,7 +45,7 @@ export function ClarifyDialog({ iteration, question, role, onAnswer, onDefer, on
   );
 
   return (
-    <Modal eyebrow={`${question.id} · ${iteration.id}`} title={question.question} onClose={onClose} dirty={custom.trim() !== '' || reason.trim() !== ''} footer={footer}>
+    <Modal eyebrow={`${question.id} · ${iteration.id}`} title={question.question} onClose={onClose} error={error} dirty={custom.trim() !== '' || reason.trim() !== ''} footer={footer}>
       <p className="font-body text-body-sm text-foreground-muted">{question.context}</p>
       {deferring ? (
         <label className="flex flex-col gap-xs font-label text-label text-foreground">
@@ -72,7 +72,6 @@ export function ClarifyDialog({ iteration, question, role, onAnswer, onDefer, on
           )}
         </fieldset>
       )}
-      {error && <p role="alert" className="font-label text-label text-on-danger-muted">{error}</p>}
     </Modal>
   );
 }

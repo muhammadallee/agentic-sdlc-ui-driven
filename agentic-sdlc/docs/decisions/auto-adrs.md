@@ -1048,3 +1048,113 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Accepting `http://127.0.0.1` without a port (any other local page affected by the same extension would pass). Dropping the origin check (loses a layer). Asking people to turn the extension off (it would come back with the next one).
 - Impact: Mission Control works beside such extensions. A page on another port of this computer is refused even if its `Origin` was rewritten to look like ours.
 - Revisit when: Mission Control is opened to other computers; browsers do not send `Sec-Fetch-Site` over plain HTTP there.
+
+## AUTO-ADR-092: Artifacts, Visual Flow and Fix are the words on the page
+
+- Status: Accepted (owner's request)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: Which names do people see, and how far do the new names go into the code?
+- Context: The owner renamed documents to artifacts, Live Flow to Visual Flow and Defect fix to Fix, and wants no trace of the names and milestones used while building the tool.
+- Decision: The page, messages, exported package (`artifacts/`), commands and guides use the new words, and the product is called Agentic SDLC. Stored names stay: flow `defect_fix`, the setting `require_documents_viewed` and the data folder `runtime/mission-control`. Overview shows the artifacts of the current stage, the Artifacts page those of all stages. The badges Connected and Simulated are gone; a lost connection shows as an error, and a simulated artifact says so in its text.
+- Alternatives considered: Renaming stored values too (existing iterations, packages and scripts would need a migration for no visible gain).
+- Impact: One guideline file lost the old name, so an open iteration that was approved under it can ask for approval again. Older entries in this log keep the words of their time.
+- Revisit when: The stored format changes for another reason.
+
+## AUTO-ADR-093: An artifact shows a summary first, taken from its own text
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: Where does the summary of an artifact come from?
+- Context: The owner wants a summary on the page and the whole artifact in a dialog with formatted and raw text, copy and download.
+- Decision: The summary is the first paragraph and the section titles of the artifact. No agent is called. The dialog also compares with the version before. A gate review still shows the full text at once, because that text is being approved.
+- Alternatives considered: A summary written by a model (costs money, and could say something the artifact does not). The dialog inside the gate review too (one more click before every approval).
+- Impact: An artifact with a poor first paragraph has a poor summary.
+- Revisit when: Agents write a summary section of their own.
+
+## AUTO-ADR-094: The queue is grouped by what an iteration needs
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: Which groups, and which are closed at first?
+- Context: The owner asked for groups with completed and canceled collapsed, important facts on hover, and the seldom used actions in a menu.
+- Decision: Needs you, In progress, Not started, Paused, Handed off, Completed, Canceled. The last three are closed. The card on hover shows the status, workspace, type, stage, scope, decided gates, last change and the start of the request. Pause, Export package and Cancel iteration are in More actions. Start and Resume stay as buttons.
+- Alternatives considered: Grouping by workspace (does not show what is urgent). Putting Start and Resume in the menu too (they are the next step).
+- Impact: The card needs a mouse. The same facts are on the iteration's own page.
+- Revisit when: The queue holds so many iterations that a search is needed.
+
+## AUTO-ADR-095: Simulated runs write a small working example with a pipeline
+
+- Status: Accepted (owner's request)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: How complete should a simulated run be?
+- Context: A simulated run ended without code, so half of the page stayed empty.
+- Decision: It writes artifacts from the words of the request, and a small API, page or both with tests and a `.gitlab-ci.yml`. The example uses only what Node includes and keeps its data in memory. The tests of the engine run the tests of the example.
+- Alternatives considered: A Java and Oracle example (its pipeline needs downloads and a database). Pushing the example to GitLab (a practice run should not touch anything outside this computer).
+- Impact: The example does not follow the chosen architecture. Every artifact says it comes from a practice run.
+- Revisit when: People take the example for a real result.
+
+## AUTO-ADR-096: The first pipeline comes from a template that the engine fills in
+
+- Status: Accepted (owner's request)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: Who writes `.gitlab-ci.yml` in a real run?
+- Context: Agents may not touch pipelines, because those run with the project's credentials. But a merge waits for a passing pipeline, so a new repository could not finish.
+- Decision: If a repository has none, the engine adds one from `templates/gitlab-ci/` for Node, Maven or Gradle, as its own commit after the first pass. Only version numbers and the names of known scripts are taken from the repository. A person reads it at G5. An existing pipeline is never changed, and if the build tool is not recognised nothing is added.
+- Alternatives considered: Letting an agent write it (text from a repository could end up running with credentials). Always replacing it (teams own their pipelines).
+- Impact: Repositories with other build tools still need a person. The Maven template downloads its dependencies.
+- Revisit when: Teams want different stages for each product.
+
+## AUTO-ADR-097: Existing source is a folder that is only read
+
+- Status: Accepted (owner's request)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: How does a brownfield iteration find the existing system?
+- Context: The remote had to be written into a file by hand. The owner's case is a project that is already cloned from GitLab, and pointing at it should be enough.
+- Decision: A person enters the folder of the clone, for each part, on the Workspaces page or while creating the iteration. The engine reads its origin, default branch, commit, languages and build files, drops any credential from the address, and works on its own copy of the same GitLab project. It warns about changes that are not pushed. The workspace file still wins where it names a remote. Setting up GitLab then binds the existing project where it is.
+- Alternatives considered: Working in the folder itself (could disturb unfinished work, and an agent would see its git data). Uploading a zip (no history and no project to merge into).
+- Impact: The path is stored on this computer only and does not travel with a package.
+- Revisit when: The service runs somewhere other than the person's computer.
+
+## AUTO-ADR-098: For an existing system the choice is: existing service or new microservice
+
+- Status: Accepted (owner's request)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: How is the place of a change decided?
+- Context: The owner wants the architect to advise, and to be able to keep the change in the existing service whatever the advice is.
+- Decision: The architect chooses between those two and gives a reason. A person decides. Keeping the change in the existing service needs no reason, unlike other differences from the advice. A new microservice goes into `services/<name>` of the backend repository.
+- Alternatives considered: A new GitLab project for each microservice (the change would be spread over several merge requests, and a workspace has one backend project today).
+- Impact: A microservice in the same repository shares its pipeline and release tag until someone splits it off.
+- Revisit when: Workspaces can hold more than one backend project.
+
+## AUTO-ADR-099: The scope of an iteration comes from its requirements
+
+- Status: Accepted (owner's request)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: When is a backend or a frontend left out?
+- Context: A request for an API still led to questions about a frontend architecture, and to a frontend project.
+- Decision: The requirements agent returns the scope with a reason, which is part of what is approved at G1. A person can set it when creating the iteration, and then that holds. In doubt both are built. The part that is not built has no architecture question, no tasks and no code. In simulated runs word rules decide. Setting up GitLab asks which parts the product has, makes no project for the others, and can add one later.
+- Alternatives considered: Asking every time (one more question that the requirements usually answer). Deciding the GitLab projects from one iteration (projects belong to the product).
+- Impact: Word rules can misread an unusual request in a simulated run. The result is shown, and can be chosen by hand.
+- Revisit when: An iteration needs more than one backend or frontend.
+
+## AUTO-ADR-100: The Oracle test is built in, and signs in with a stored password
+
+- Status: Accepted (owner's request)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: How can the Oracle test work without a hand-written command?
+- Context: The test only ran a command from the workspace file, so without one it always failed. The settings had no URL either.
+- Decision: Settings hold the URL. The API signs in as the workspace's schema with the `oracledb` driver in its thin mode and runs one query. The password is read from the credential store of this computer, where `scripts/oracle-password.mjs` puts it. A URL with a user name or password is refused. A workspace that names `oracle_check` keeps using that command, for example for a vault. This replaces the part of AUTO-ADR-068 that required a command.
+- Alternatives considered: A password field on the page (secrets would pass through the browser). JDBC (needs Java). Oracle Instant Client (a large download).
+- Impact: One more dependency, loaded only when a test runs. Its install script is not run. Signing in proves access, not that migrations work.
+- Revisit when: A vault should be supported directly, or the service runs for several people.
+
+## AUTO-ADR-101: Parent groups are chosen from GitLab
+
+- Status: Accepted (owner's request)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: Where does the list of parent groups come from?
+- Context: People had to know and type the exact path.
+- Decision: The groups in which the stored token is at least Developer, read from GitLab when the form opens. A group can still be typed, and is asked for when no token is stored or GitLab does not answer. Each workspace can have its own parent group.
+- Alternatives considered: Keeping a copy of the list (goes stale).
+- Impact: The list shows what the token may see, which can be more than one product.
+- Revisit when: An instance has so many groups that the list needs a search.

@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { useConnections } from '../useConnections.ts';
-import type { Iteration, Role, Workspace } from '../types.ts';
+import type { Iteration, Role, Sources, Workspace } from '../types.ts';
 import { GitLabPanel } from './GitLabPanel.tsx';
 import { OracleReadinessPanel } from './OracleReadinessPanel.tsx';
 import type { SettingsSection } from './SettingsView.tsx';
+import { SourcePanel } from './SourcePanel.tsx';
 import { StatusPill } from './StatusPill.tsx';
 import { flowLabels } from './WorkQueueSidebar.tsx';
 import { button, card, note, page } from './ui.ts';
@@ -24,7 +26,7 @@ interface Props {
 const steps: { title: string; text: string; section?: SettingsSection; action?: string }[] = [
   { title: 'Connect GitLab and Oracle', text: 'Every workspace shares them, so you enter them once. A simulated run needs neither, so you can do this later.', section: 'gitlab', action: 'Open settings' },
   { title: 'Create a workspace', text: 'One for each product. It holds the iterations, the GitLab projects and the database schema.' },
-  { title: 'Start an iteration', text: 'Describe a feature or a defect. The agents write, and you decide at each gate.' },
+  { title: 'Start an iteration', text: 'Describe a feature or a fix. The agents write, and you decide at each gate.' },
 ];
 
 function FirstRun({ canCreate, role, onNewWorkspace, onOpenSettings, onImport }: Pick<Props, 'canCreate' | 'role' | 'onNewWorkspace' | 'onOpenSettings' | 'onImport'>) {
@@ -61,6 +63,8 @@ function FirstRun({ canCreate, role, onNewWorkspace, onOpenSettings, onImport }:
 export function WorkspacesView(props: Props) {
   const { workspaces, iterations, selectedId, role, canCreate } = props;
   const { connections, error } = useConnections();
+  /** Kept with the workspace it belongs to, so another workspace never sees it. */
+  const [known, setKnown] = useState<{ id: string; sources: Sources } | null>(null);
   const workspace = workspaces.find((w) => w.id === selectedId) ?? workspaces.at(-1);
   if (!workspace) return <FirstRun {...props} />;
   const mine = iterations.filter((i) => i.workspace_id === workspace.id).reverse();
@@ -113,10 +117,17 @@ export function WorkspacesView(props: Props) {
               </ul>
             )}
           </section>
+          <section aria-labelledby="source-heading" className={`${card} flex flex-col gap-md`}>
+            <div>
+              <h3 id="source-heading" className="font-h3 text-h3 text-foreground">Existing source</h3>
+              <p className={note}>Only for a product that already has code. A brownfield iteration reads it first and then changes it.</p>
+            </div>
+            <SourcePanel key={workspace.id} folded workspaceId={workspace.id} role={role} onSources={(sources) => setKnown({ id: workspace.id, sources })} />
+          </section>
           {connections && (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-lg items-start">
-              <GitLabPanel key={`gitlab-${workspace.id}`} workspace={workspace} role={role} shared={connections.gitlab} onOpenSettings={() => props.onOpenSettings('gitlab')} />
-              <OracleReadinessPanel key={`oracle-${workspace.id}`} workspaceId={workspace.id} role={role} shared={connections.oracle} onOpenSettings={() => props.onOpenSettings('oracle')} />
+              <GitLabPanel key={`gitlab-${workspace.id}`} workspace={workspace} role={role} shared={connections.gitlab} iterations={mine} sources={known?.id === workspace.id ? known.sources : {}} onOpenSettings={() => props.onOpenSettings('gitlab')} />
+              <OracleReadinessPanel key={`oracle-${workspace.id}`} workspaceId={workspace.id} name={workspace.name} role={role} shared={connections.oracle} onOpenSettings={() => props.onOpenSettings('oracle')} />
             </div>
           )}
         </div>

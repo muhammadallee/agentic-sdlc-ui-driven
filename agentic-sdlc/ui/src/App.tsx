@@ -59,8 +59,8 @@ export function App() {
 
   switch (session.kind) {
     case 'loading': return <Splash status="Connecting…" />;
-    case 'signed_out': return <Message title="You are not signed in" body="Open Mission Control using the link printed when the service starts. Each link works once, and a restart of the service ends existing sessions." />;
-    case 'failed': return <Message title="Mission Control could not connect" body={session.message} />;
+    case 'signed_out': return <Message title="You are not signed in" body="Open Agentic SDLC with the link printed when the service starts. Each link works once, and a restart of the service ends existing sessions." />;
+    case 'failed': return <Message title="Agentic SDLC could not connect" body={session.message} />;
     case 'ready': return <Session actor={session.actor} splashDone={splashDone} onSessionLost={onSessionLost} />;
   }
 }
@@ -104,7 +104,7 @@ function Session({ actor, splashDone, onSessionLost }: { actor: Actor; splashDon
 
 type ConsoleProps = Omit<ReturnType<typeof useLiveData>, 'data'> & { data: LiveData; actor: Actor; onSessionLost: () => void };
 
-function Console({ actor, data, events, connected, failure, refresh, onSessionLost }: ConsoleProps) {
+function Console({ actor, data, events, failure, refresh, onSessionLost }: ConsoleProps) {
   // Open on what waits for a person, or else on the newest work. After that the page stays where the person put it.
   const [selectedId, setSelectedId] = useState<string | null>(() => (data.iterations.filter((i) => needsPerson(i) && !i.handed_off_at).at(-1) ?? data.iterations.at(-1))?.id ?? null);
   const [view, setView] = useState<View>(selectedId ? 'live-flow' : 'workspaces');
@@ -187,7 +187,7 @@ function Console({ actor, data, events, connected, failure, refresh, onSessionLo
 
   return (
     <div className="min-h-screen flex flex-col animate-page-enter">
-      <TopBar actor={actor} view={view} onView={changeView} connected={connected} simulated={onIteration && iteration.mode !== 'live'} hasIterations={data.iterations.length > 0} />
+      <TopBar actor={actor} view={view} onView={changeView} hasIterations={data.iterations.length > 0} />
       <div className="flex-1 flex flex-col md:flex-row">
         {onIteration && <WorkQueueSidebar key={view === 'live-flow' ? 'flow' : 'pages'} folded={view === 'live-flow'} onImport={actor.role === 'owner' ? startImport : undefined} iterations={data.iterations} workspaces={data.workspaces} selectedId={iteration.id} onSelect={open} onNew={() => setDialog({ kind: 'iteration', workspaceId: iteration.workspace_id })} canCreate={canCreate} />}
         <main className="flex-1 min-w-0">
@@ -222,7 +222,7 @@ function Console({ actor, data, events, connected, failure, refresh, onSessionLo
         <NewWorkspaceDialog onClose={() => setDialog(null)} onCreated={(w) => { setWorkspaceId(w.id); setView('workspaces'); setDialog(null); void refresh(); }} />
       )}
       {dialog?.kind === 'iteration' && (
-        <NewIterationWizard workspaces={data.workspaces} initialWorkspace={dialog.workspaceId} onClose={() => setDialog(null)}
+        <NewIterationWizard role={actor.role} workspaces={data.workspaces} initialWorkspace={dialog.workspaceId} onClose={() => setDialog(null)}
           onCreated={(id) => { void refresh().then(() => { setSelectedId(id); setView('live-flow'); setDialog(null); }); }} />
       )}
       {dialog?.kind === 'gate' && dialogIteration && (

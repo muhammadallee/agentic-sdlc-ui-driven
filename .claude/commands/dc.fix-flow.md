@@ -1,5 +1,5 @@
 ---
-description: Start a Defect Fix iteration in Mission Control
+description: Start a Fix iteration in Agentic SDLC
 argument-hint: "--workspace <id> --title <title> --requirements <text> --defect-id <id> --reproduction <text> --expected <text>"
 disable-model-invocation: true
 ---

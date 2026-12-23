@@ -51,7 +51,7 @@ export function discoveryRunner(options: {
       const gitDir = await ensureRepository(options.dataDir, ctx.doc.workspace_id, ctx.doc.id, role, repository, await options.envFor?.(repository.remote));
       found.push({ role, gitDir, commit: (await git(['rev-parse', `refs/heads/${repository.base}`], { gitDir })).trim() });
     }
-    if (found.length === 0) throw new PhaseBlockedError(`A brownfield iteration starts by reading the existing repositories, and none are configured for this workspace. Add them to config/workspaces/${ctx.doc.workspace_id}.json, then unblock.`);
+    if (found.length === 0) throw new PhaseBlockedError(`A brownfield iteration starts by reading the existing repositories, and none are configured for this workspace. Choose the existing source of the workspace on the Workspaces page, then unblock.`);
     return found;
   }
 

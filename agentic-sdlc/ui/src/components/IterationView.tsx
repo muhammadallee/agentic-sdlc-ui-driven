@@ -5,11 +5,12 @@ import { isMoving, needsPerson } from '../flow.ts';
 import { useWork } from '../useWork.ts';
 import type { EngineEvent, Iteration, Policy, Role } from '../types.ts';
 import { ArchitectureSelection } from './ArchitectureSelection.tsx';
+import { ArtifactsView } from './ArtifactsView.tsx';
 import { CodeView } from './CodeView.tsx';
 import { DetailsView } from './DetailsView.tsx';
-import { DocumentsView } from './DocumentsView.tsx';
 import { LiveFlow } from './LiveFlow.tsx';
 import { ManualFixPanel } from './ManualFixPanel.tsx';
+import { Menu } from './Menu.tsx';
 import { ReapprovalPanel } from './ReapprovalPanel.tsx';
 import { StatusPill } from './StatusPill.tsx';
 import type { IterationTab } from './TopBar.tsx';
@@ -36,13 +37,17 @@ function Controls({ iteration, role, act, onCancel }: Pick<Props, 'iteration' | 
   const can = role === 'owner' || role === 'operator';
   const send = (action: 'start' | 'pause' | 'resume') => act(() => api.control(iteration.id, action, iteration.revision));
   const s = iteration.state;
-  if (s === 'COMPLETED' || s === 'CANCELED') return null;
+  const over = s === 'COMPLETED' || s === 'CANCELED' || Boolean(iteration.handed_off_at);
+  const exportPackage = () => act(async () => { const { name, content } = await api.downloadPackage(iteration.id); save(name, content); });
   return (
     <div className="flex flex-wrap gap-sm">
-      {s === 'READY' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('start')}>Start</button>}
-      {runnable.has(s) && <button type="button" className={button.secondary} disabled={!can} onClick={() => send('pause')}>Pause</button>}
-      {s === 'PAUSED' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('resume')}>Resume</button>}
-      <button type="button" className={button.secondary} disabled={!can} onClick={onCancel}>Cancel iteration</button>
+      {!over && s === 'READY' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('start')}>Start</button>}
+      {!over && s === 'PAUSED' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('resume')}>Resume</button>}
+      <Menu label="More actions" items={[
+        ...(!over && runnable.has(s) ? [{ label: 'Pause', icon: 'pause', disabled: !can, onSelect: () => send('pause') }] : []),
+        { label: 'Export package', icon: 'download', onSelect: exportPackage },
+        ...(!over ? [{ label: 'Cancel iteration', icon: 'cancel', disabled: !can, danger: true, onSelect: onCancel }] : []),
+      ]} />
     </div>
   );
 }
@@ -69,7 +74,7 @@ function NeedsYou({ iteration, role, act, onReviewGate, onAnswerQuestion }: Pick
   if (iteration.state === 'WAITING_GATE' && iteration.gate) {
     return (
       <div className="bg-accent-muted border border-accent/30 rounded-lg p-lg flex flex-wrap items-center justify-between gap-md">
-        <p className="font-body text-body text-on-accent-muted">Gate <span className="font-mono">{iteration.gate.id}</span> is waiting for a decision. Read the documents and approve them, or ask for changes.</p>
+        <p className="font-body text-body text-on-accent-muted">Gate <span className="font-mono">{iteration.gate.id}</span> is waiting for a decision. Read the artifacts and approve them, or ask for changes.</p>
         <button type="button" className={button.accent} onClick={() => onReviewGate()}>Review {iteration.gate.id}</button>
       </div>
     );
@@ -110,14 +115,13 @@ function Chip({ iteration }: { iteration: Iteration }) {
   return <span className={`inline-flex items-center gap-xs font-label text-label px-sm py-xs rounded-full ${tone}`}><span className={`w-2 h-2 rounded-full ${dot}`} aria-hidden="true" />{text}</span>;
 }
 
-const pages: [IterationTab, string][] = [['details', 'Overview'], ['documents', 'Documents'], ['code', 'Code']];
+const pages: [IterationTab, string][] = [['details', 'Overview'], ['artifacts', 'Artifacts'], ['code', 'Code']];
 
 export function IterationView(props: Props) {
   const { iteration, policy, events, view, role, act, onReviewGate, onAnswerQuestion } = props;
   const work = useWork(iteration);
-  const [document, setDocument] = useState<string | null>(null);
   const openQuestion = iteration.questions?.items.find((q) => !q.answer);
-  // The longer panels stay on the live flow, so that documents and code are not pushed down the page.
+  // The longer panels stay on the visual flow, so that artifacts and code are not pushed down the page.
   const elsewhere = view === 'live-flow' ? null
     : iteration.state === 'MANUAL_FIX_REQUIRED' ? 'Verification still fails, and the code needs a person.'
       : iteration.state === 'REAPPROVAL_REQUIRED' ? 'Something that was approved has changed, and needs another look.'
@@ -126,24 +130,25 @@ export function IterationView(props: Props) {
     <div className={page}>
       <header className="flex flex-wrap items-start justify-between gap-lg pb-lg border-b border-border">
         <div className="min-w-0">
+          {props.workspaceName && (
+            <p data-testid="workspace-name" className="flex items-center gap-xs font-body text-body text-foreground-muted mb-sm">
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">deployed_code</span>Workspace <strong className="font-semibold text-foreground break-words min-w-0">{props.workspaceName}</strong>
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-sm">
             <span className="inline-flex flex-wrap items-center gap-sm bg-surface border border-border rounded-md px-md py-xs">
               <span className="font-mono text-mono font-bold tabular-nums">{iteration.id}</span>
-              <span className="font-label text-label text-foreground-muted">{props.workspaceName ? `${props.workspaceName}, ` : ''}{flowLabels[iteration.flow].toLowerCase()}</span>
+              <span className="font-label text-label text-foreground-muted">{flowLabels[iteration.flow]}</span>
               <StatusPill state={iteration.state} />
             </span>
             <Chip iteration={iteration} />
+            {iteration.scope && iteration.scope.builds !== 'both' && <span title={iteration.scope.reason} className="font-label text-label text-foreground-muted border border-border rounded-full px-sm py-xs">{iteration.scope.builds === 'backend' ? 'Backend only' : 'Frontend only'}</span>}
             {iteration.mode === 'live' && <span className="font-label text-label text-on-primary-muted bg-primary-muted rounded-full px-sm py-xs">Live run</span>}
-            {iteration.state === 'PAUSED' && iteration.previous_state && <span className="font-label text-label text-foreground-muted">was {iteration.previous_state.replaceAll('_', ' ')}</span>}
+            {iteration.state === 'PAUSED' && iteration.previous_state && <span className="font-label text-label text-foreground-muted">before the pause: {iteration.previous_state.replaceAll('_', ' ').toLowerCase()}</span>}
           </div>
           <h1 className="font-display text-display text-foreground text-balance break-words mt-sm">{iteration.title}</h1>
         </div>
-        <div className="flex flex-wrap gap-sm">
-          <button type="button" className={button.secondary} title="The documents, the code and the state of this iteration, as one zip file. It can be imported again." onClick={() => act(async () => { const { name, content } = await api.downloadPackage(iteration.id); save(name, content); })}>
-            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">download</span>Export package
-          </button>
-          {!iteration.handed_off_at && <Controls iteration={iteration} role={role} act={act} onCancel={props.onCancel} />}
-        </div>
+        <Controls iteration={iteration} role={role} act={act} onCancel={props.onCancel} />
       </header>
 
       {iteration.handed_off_at ? (
@@ -177,8 +182,8 @@ export function IterationView(props: Props) {
         </nav>
       )}
       {view === 'live-flow' && <LiveFlow iteration={iteration} work={work} events={events} onReviewGate={() => onReviewGate()} onAnswer={() => { if (openQuestion) onAnswerQuestion(openQuestion.id); }} />}
-      {view === 'details' && <DetailsView iteration={iteration} work={work} role={role} act={act} onOpenDocument={(path) => { setDocument(path); props.onView('documents'); }} />}
-      {view === 'documents' && <DocumentsView iteration={iteration} role={role} first={document} onReview={onReviewGate} />}
+      {view === 'details' && <DetailsView iteration={iteration} work={work} role={role} act={act} onAllArtifacts={() => props.onView('artifacts')} />}
+      {view === 'artifacts' && <ArtifactsView iteration={iteration} role={role} onReview={onReviewGate} />}
       {view === 'code' && <CodeView iteration={iteration} />}
     </div>
   );

@@ -1,5 +1,5 @@
 /**
- * Mission Control for the M2 browser tests: the real engine, API and built UI, with an in-memory
+ * The service for the M2 browser tests: the real engine, API and built UI, with an in-memory
  * GitLab behind it and a throwaway copy of the guidelines that the test is allowed to edit.
  * usage: node e2e-service.ts <dataDir> <guidelinesDir>
  */

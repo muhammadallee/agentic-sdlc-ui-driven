@@ -1,5 +1,5 @@
 /**
- * Mission Control for the M4 browser test: the real engine, API and built UI, against the in-memory
+ * The service for the M4 browser test: the real engine, API and built UI, against the in-memory
  * GitLab. A second loopback port lets the test do what people and CI would do in GitLab.
  * usage: node e2e-release-service.ts <dataDir>
  */

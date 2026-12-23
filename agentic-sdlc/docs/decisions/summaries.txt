@@ -395,3 +395,43 @@
 091 | background | low | Security | The page also works when an extension changes where requests seem to come from
 = Mission Control goes by what the browser itself says about a request, which web pages cannot fake.
 > The page no longer stays blank on 127.0.0.1. Other sites are still refused.
+
+092 | background | low | Product design | The page says Artifacts, Visual Flow and Fix
+= The new names are used everywhere you look. Names inside stored data stayed, so older work still opens.
+> An open iteration may ask you to approve planning again, because one guideline changed its wording.
+
+093 | background | low | Product design | An artifact shows a summary first
+= The summary is the first paragraph and headings of the artifact itself, so it costs nothing and adds nothing.
+> Open the artifact to read all of it. Gate reviews still show the full text.
+
+094 | background | low | Product design | The work queue is grouped by what needs you
+= Work that waits for you is on top. Completed, canceled and handed-off work is folded away.
+> Pause, export and cancel moved into the More actions menu.
+
+095 | background | low | Product design | A practice run now ends with a small working example
+= It includes tests and a GitLab pipeline, made without calling an agent.
+> The example is not a sample of what the agents would write.
+
+096 | useful | medium | Quality checks | New repositories get a pipeline from a template
+= Agents still may not write pipelines. The tool fills in a template for Node, Maven or Gradle, and you read it before approving.
+> Edit the files in templates/gitlab-ci if your team has its own standard.
+
+097 | useful | medium | Ways of working | For existing systems you point to a folder
+= The tool reads the folder to find the GitLab project, then works on its own copy.
+> Changes you have not pushed are not included. The page warns you about them.
+
+098 | useful | medium | Technology | You decide if a change becomes a new microservice
+= The architect advises and you choose. Keeping it in the existing service needs no explanation.
+> A new microservice gets a folder in the same repository, not a GitLab project of its own.
+
+099 | useful | medium | Product design | Only the parts you need are planned and built
+= An API without screens gets no frontend, and the other way round. If the request is unclear, both are built.
+> Check the line What is built when you approve the requirements.
+
+100 | useful | medium | Database | The Oracle test works without a script of your own
+= It signs in to your schema and asks one question. The password stays in the password store of your computer.
+> You store the password once with a command. It has not been tried on a real Oracle 19c yet.
+
+101 | background | low | Technology | Parent groups come from GitLab as a list
+= You choose a group your token can use, or type one.
+> The list needs a stored GitLab token.

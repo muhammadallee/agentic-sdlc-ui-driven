@@ -67,11 +67,11 @@ test('settings show the limits, the gate rules, the guidelines in force and the 
   await page.screenshot({ path: join(screens, '05-settings.png') });
 });
 
-test('an owner can make approval wait for the documents to be read, and the gate then follows it', async ({ page }) => {
+test('an owner can make approval wait for the artifacts to be read, and the gate then follows it', async ({ page }) => {
   await page.goto(url);
   await button(page, 'Settings').click();
   await button(page, 'Iteration defaults').click();
-  const toggle = page.getByRole('checkbox', { name: /read every document of a gate before approving/i });
+  const toggle = page.getByRole('checkbox', { name: /read every artifact of a gate before approving/i });
   await expect(toggle).not.toBeChecked();
   await toggle.check();
   await page.getByLabel(/spending per iteration/i).fill('4');
@@ -83,7 +83,7 @@ test('an owner can make approval wait for the documents to be read, and the gate
   await page.reload();
   await button(page, 'Settings').click();
   await button(page, 'Iteration defaults').click();
-  await expect(page.getByRole('checkbox', { name: /read every document of a gate before approving/i })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: /read every artifact of a gate before approving/i })).toBeChecked();
   await expect(page.getByLabel(/spending per iteration/i)).toHaveValue('4');
 
   await button(page, 'Workspaces').click();
@@ -97,12 +97,12 @@ test('an owner can make approval wait for the documents to be read, and the gate
   await page.screenshot({ path: join(screens, '09-iteration-limits.png') });
   await button(page, 'Create iteration').click();
   await button(page, 'Details').click();
-  await expect(page.getByRole('main')).toContainText('Started with a spending limit of $4.00, 2 attempts at a failing phase, and approval waits until each document has been read.');
-  await button(page, 'Live Flow').click();
+  await expect(page.getByRole('main')).toContainText('Started with a spending limit of $4.00, 2 attempts at a failing phase, and approval waits until each artifact has been read.');
+  await button(page, 'Visual Flow').click();
   await button(page, 'Start').click();
   await review(page, 'G1');
-  // The document is shown when the dialog opens, which counts as reading it, and Approve then works.
-  await expect(page.getByRole('tablist', { name: 'Documents in this gate' })).toBeVisible();
+  // The artifact is shown when the dialog opens, which counts as reading it, and Approve then works.
+  await expect(page.getByRole('tablist', { name: 'Artifacts in this gate' })).toBeVisible();
   await expect(button(page, 'Approve')).toBeEnabled();
   await button(page, 'Approve').click();
   await question(page, 'Q1');
@@ -127,19 +127,25 @@ test('every screen fits a phone without sideways scrolling and stays accessible'
   await review(page, 'G1');
   await fits('gate dialog');
   await page.keyboard.press('Escape');
-  await fits('live flow');
+  await fits('visual flow');
   await approve(page, 'G1');
   await answer(page, 'Q1');
   await question(page, 'Q2');
   await page.keyboard.press('Escape');
-  for (const view of ['Live Flow', 'Details', 'Workspaces', 'Releases', 'Settings']) {
+  for (const view of ['Visual Flow', 'Details', 'Workspaces', 'Releases', 'Settings']) {
     await button(page, view).click();
     await fits(view);
   }
-  for (const tab of ['Documents', 'Code'] as const) {
+  for (const tab of ['Artifacts', 'Code'] as const) {
     await details(page, tab);
     await fits(tab);
   }
-  await button(page, 'Cancel iteration').click();
+  await details(page, 'Artifacts');
+  await button(page, 'View artifact').click();
+  await fits('artifact dialog');
+  await page.keyboard.press('Escape');
+  await button(page, 'More actions').click();
+  await fits('actions menu');
+  await page.getByRole('menuitem', { name: 'Cancel iteration' }).click();
   await fits('cancel dialog');
 });

@@ -27,6 +27,31 @@ export const isMoving = (iteration: Pick<Iteration, 'state'>) => WORKING.has(ite
 export const needsPerson = (iteration: Pick<Iteration, 'state'>) =>
   ['WAITING_GATE', 'WAITING_CLARIFICATION', 'REAPPROVAL_REQUIRED', 'MANUAL_FIX_REQUIRED', 'BLOCKED'].includes(iteration.state);
 
+/** The stages an iteration goes through, with the gate that closes each one. */
+interface Step { label: string; name: string; gate?: GateId; phases: PhaseName[] }
+const STEPS: Step[] = [
+  { label: 'Intake', name: 'Intake', phases: [] },
+  { label: 'Reqs', name: 'Requirements', gate: 'G1', phases: ['requirements'] },
+  { label: 'Spec', name: 'Specification', gate: 'G2', phases: ['specify', 'clarify_apply'] },
+  { label: 'Arch', name: 'Architecture', gate: 'G3', phases: ['architecture_assess', 'architecture_design'] },
+  { label: 'Plan', name: 'Planning', gate: 'G4', phases: ['planning'] },
+  { label: 'Build', name: 'Implementation and verification', gate: 'G5', phases: ['implementation', 'verification'] },
+  { label: 'Release', name: 'Merge', phases: ['merge'] },
+];
+type Progress = Pick<Iteration, 'flow' | 'gates' | 'phases' | 'reapproval'>;
+/** The steps of this iteration, and which one it is at. -1 when all of them are done. */
+export function progress(iteration: Progress): { steps: Step[]; done: boolean[]; current: number } {
+  const steps = iteration.flow === 'brownfield' ? [...STEPS.slice(0, 1), { label: 'Baseline', name: 'Existing system', gate: 'G0' as const, phases: ['discovery' as const] }, ...STEPS.slice(1)] : STEPS;
+  const reopened = new Set((iteration.reapproval?.gates ?? []).map((g) => g.id));
+  const done = steps.map((s) => (s.gate ? Boolean(iteration.gates[s.gate]) && !reopened.has(s.gate) : s.phases.every((p) => iteration.phases[p].status === 'SUCCEEDED')));
+  return { steps, done, current: done.indexOf(false) };
+}
+/** The step to look at: the one the work is at, or the last one once everything is done. */
+export function currentStep(iteration: Progress): Step {
+  const { steps, current } = progress(iteration);
+  return steps[current] ?? steps[steps.length - 1] ?? { label: '', name: '', phases: [] };
+}
+
 export function duration(ms: number): string {
   if (ms < 1000) return '<1s';
   const s = Math.round(ms / 1000);
@@ -104,13 +129,14 @@ export function buildFlow(iteration: Iteration, work: IterationWork | null): { s
   const lane = (role: 'backend' | 'frontend', top: number, icon: string): Stage => {
     const mine = packages.filter((p) => p.repository === role);
     const runs = (work?.runs ?? []).filter((r) => r.phase === 'implementation' && mine.some((p) => p.id === r.label));
-    const none = packages.length > 0 && mine.length === 0;
+    const outside = Boolean(iteration.scope && iteration.scope.builds !== 'both' && iteration.scope.builds !== role);
+    const none = outside || (packages.length > 0 && mine.length === 0);
     const own: StageState = none ? 'skipped' : build === 'active' && mine.length > 0 && !runs.some((r) => r.status === 'running')
       ? (mine.every((p) => runs.some((r) => r.label === p.id && r.status === 'succeeded')) ? 'done' : 'pending') : build;
     const title = role === 'backend' ? 'Backend' : 'Frontend';
     return {
       id: role, label: title, title: `${title} code`, zone: 'Implement', icon, state: own, badge: own === 'pending' && build === 'active' ? 'QUEUED' : TODAY[own], left: 57.92, top, elapsed: null,
-      description: none ? `The approved plan has no ${role} work.` : mine.length > 0 ? `${mine.length} work ${mine.length === 1 ? 'package' : 'packages'}: ${mine.map((p) => p.title).join(', ')}.` : `Agents write the ${role} code, one work package at a time.`,
+      description: outside ? `Not needed. ${iteration.scope?.reason ?? ''}` : none ? `The approved plan has no ${role} work.` : mine.length > 0 ? `${mine.length} work ${mine.length === 1 ? 'package' : 'packages'}: ${mine.map((p) => p.title).join(', ')}.` : `Agents write the ${role} code, one work package at a time.`,
     };
   };
   const implement: Stage[] = [

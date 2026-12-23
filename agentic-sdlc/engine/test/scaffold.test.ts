@@ -160,8 +160,8 @@ describe('the implementation phase', () => {
     await run([scaffoldPackage()]);
     expect(agentCalls).toBe(0);
     const files = git(clone(), 'ls-tree', '-r', '--name-only', 'feature-agentic/i-0001').split('\n');
-    expect(files).toEqual(expect.arrayContaining(['package.json', 'package-lock.json', 'eslint.config.js', 'src/api/client.ts', '.gitignore', 'README.md']));
-    expect(git(clone(), 'log', '-1', '--format=%B', 'feature-agentic/i-0001')).toContain('Agentic-Work-Package: I-0001/WP-001/pass-1');
+    expect(files).toEqual(expect.arrayContaining(['package.json', 'package-lock.json', 'eslint.config.js', 'src/api/client.ts', '.gitlab-ci.yml', '.gitignore', 'README.md']));
+    expect(git(clone(), 'log', '--format=%B', 'feature-agentic/i-0001')).toContain('Agentic-Work-Package: I-0001/WP-001/pass-1');
     // The README the team's repository started with is theirs.
     expect(git(clone(), 'show', 'feature-agentic/i-0001:README.md')).toBe('empty frontend');
   });
@@ -174,7 +174,7 @@ describe('the implementation phase', () => {
     await run([scaffoldPackage()], install, 1);
     await run([scaffoldPackage()], install, 2);
     expect(installed).toHaveLength(1);
-    expect(git(clone(), 'rev-list', '--count', 'feature-agentic/i-0001')).toBe('2');
+    expect(git(clone(), 'rev-list', '--count', 'feature-agentic/i-0001')).toBe('3');
   });
   it('lets the agent of a scaffold package fix what verification found in a later pass, inside the package paths, without starting the project again', async () => {
     await run([scaffoldPackage()], install, 1);

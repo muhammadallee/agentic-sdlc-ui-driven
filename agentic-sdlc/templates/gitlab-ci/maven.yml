@@ -1,0 +1,21 @@
+# Made by Agentic SDLC from templates/gitlab-ci/maven.yml. It belongs to this repository now: change it as you like.
+# A merge waits for this pipeline to pass. Tests that start containers need a runner that allows it.
+image: maven:3-eclipse-temurin-{{version}}
+
+stages:
+  - test
+
+variables:
+  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+
+cache:
+  key:
+    files:
+      - pom.xml
+  paths:
+    - .m2/repository/
+
+test:
+  stage: test
+  script:
+{{steps}}

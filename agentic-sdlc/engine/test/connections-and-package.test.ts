@@ -54,6 +54,39 @@ describe('shared connections', () => {
     expect(() => engine.setConnections(owner, { gitlab: { base_url: 'https://me:secret@gitlab.example.com', parent_group: 'acme' } })).toThrow(/credentials/);
     expect(() => engine.setConnections(owner, { oracle: { ...oracle, environment: 'production' } })).toThrow(/environment/);
   });
+  it('keep the address of the database, without a user or a password, and with the same service', () => {
+    const url = 'jdbc:oracle:thin:@//db.example.com:1521/APPDB';
+    engine.setConnections(owner, { oracle: { ...oracle, url } });
+    expect(engine.connections().oracle).toEqual({ ...oracle, url });
+    const ws = workspace();
+    expect(engine.linkWorkspaceDatabase(owner, ws, { schema_ref: 'LINKS', credential_ref: 'vault:links' }).profile).toMatchObject({ url });
+    engine.setConnections(owner, { oracle: { ...oracle, url: 'other.example.com:1521/appdb' } });
+    expect(engine.readiness(ws).profile).toMatchObject({ url: 'other.example.com:1521/appdb' });
+    engine.setConnections(owner, { oracle });
+    expect(engine.readiness(ws).profile).not.toHaveProperty('url');
+    for (const bad of ['jdbc:oracle:thin:links/secret@//db.example.com:1521/APPDB', 'links/secret@db.example.com:1521/APPDB', 'db.example.com', 'db.example.com:1521/APPDB?wallet=x']) {
+      expect(() => engine.setConnections(owner, { oracle: { ...oracle, url: bad } })).toThrow(/without a user name or password/);
+    }
+    expect(() => engine.setConnections(owner, { oracle: { ...oracle, url: 'db.example.com:1521/OTHER' } })).toThrow(/not the one in the URL/);
+  });
+  it('offers the groups the stored token may work in', async () => {
+    gl.addGroup('acme/products');
+    expect(await engine.gitlab.groups(owner, gl.url)).toEqual(['acme', 'acme/products']);
+    await expect(engine.gitlab.groups(owner, 'http://127.0.0.1:1')).rejects.toThrow(/No GitLab token is stored/);
+    await expect(engine.gitlab.groups({ id: 'v', role: 'viewer' }, gl.url)).rejects.toThrow(/may not/);
+  });
+  it('a project that exists is bound by its path and left alone', async () => {
+    const existing = gl.addProject('acme/shop/api', { default_branch: 'main', branches: { main: 'a'.repeat(40) } });
+    const ws = workspace('Shop');
+    const input = { base_url: gl.url, parent_group: 'acme', group: 'shop-delivery', create_group_if_missing: true, projects: [{ role: 'orchestration', path: 'agentic-sdlc' }, { role: 'backend', path: 'api', bind_path: 'acme/shop/api' }] };
+    const plan = await engine.gitlab.preview(owner, ws, input);
+    expect(plan.items.find((i) => i.path === 'acme/shop/api')).toMatchObject({ action: 'reuse', steps: [] });
+    const done = await engine.gitlab.apply(owner, ws, { ...input, confirm: plan.hash });
+    expect(done.projects.map((p) => [p.role, p.path])).toEqual(expect.arrayContaining([['backend', 'acme/shop/api'], ['orchestration', 'acme/shop-delivery/agentic-sdlc']]));
+    expect(done.projects).toHaveLength(2);
+    expect(existing.protections.size).toBe(0);
+    await expect(engine.gitlab.preview(owner, workspace('Other'), { ...input, projects: [{ role: 'backend', path: 'api', bind_path: 'acme/shop/none' }] })).rejects.toThrow(/was not found/);
+  });
   it('a workspace adds only its schema and credential', () => {
     const ws = workspace('Saved Links');
     expect(() => engine.linkWorkspaceDatabase(operator, ws, { schema_ref: 'LINKS', credential_ref: 'vault:links' })).toThrow(/shared yet/);
@@ -149,8 +182,8 @@ describe('exporting a package', () => {
     const { name, bytes } = await engine.exportPackage(owner, id);
     expect(name).toBe('I-0001-saved-links-v2.zip');
     const files = unzip(bytes);
-    expect([...files.keys()]).toEqual(['README.md', 'documents/01-requirements.md', 'iteration.json', 'manifest.json']);
-    expect(files.get('documents/01-requirements.md')?.data.toString()).toBe(engine.readArtifact(id, 'requirements', 1));
+    expect([...files.keys()]).toEqual(['README.md', 'artifacts/01-requirements.md', 'iteration.json', 'manifest.json']);
+    expect(files.get('artifacts/01-requirements.md')?.data.toString()).toBe(engine.readArtifact(id, 'requirements', 1));
     expect(files.get('README.md')?.data.toString()).toContain('simulated run');
     const manifest = JSON.parse(files.get('manifest.json')?.data.toString() ?? '') as { files: { path: string; sha256: string }[] };
     for (const f of manifest.files) expect(createHash('sha256').update(files.get(f.path)?.data ?? '').digest('hex')).toBe(f.sha256);

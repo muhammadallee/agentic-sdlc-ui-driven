@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import type { Iteration, ManualFixRepository, RepositoryChange, Role } from '../types.ts';
+import { FormError } from './FormError.tsx';
 import { button, card, sunken } from './ui.ts';
 
 const POLL_MS = 5000;
@@ -62,10 +63,11 @@ export function ManualFixPanel({ iteration, role, act }: { iteration: Iteration;
   return (
     <section aria-labelledby="manual-fix-heading" className={`${card} flex flex-col gap-md`}>
       <h2 id="manual-fix-heading" className="font-h3 text-h3 text-foreground">This needs a person</h2>
+      <FormError>{problem}</FormError>
       <p className="font-body text-body-sm text-foreground">
         Verification still fails after {iteration.passes.used} implementation passes, and no more will run on their own.
         {iteration.mode === 'live' && withWeb.length === 0 && <> Fix the code on the iteration branch and push it, or allow one more pass. The push address is in <span className="font-mono">manual-fix-required.md</span>.</>}
-        {withWeb.length > 0 && <> Fix the code in GitLab on the iteration branch, or allow one more pass. Mission Control notices commits made there.</>}
+        {withWeb.length > 0 && <> Fix the code in GitLab on the iteration branch, or allow one more pass. This page notices commits made there.</>}
       </p>
       {iteration.findings && (
         <pre tabIndex={0} aria-label="What failed" className={`${sunken} font-mono text-mono text-foreground whitespace-pre-wrap overflow-x-auto max-h-[280px]`}>{iteration.findings}</pre>
@@ -112,7 +114,6 @@ export function ManualFixPanel({ iteration, role, act }: { iteration: Iteration;
           ))}
         </div>
       )}
-      {problem && <p role="alert" className="font-label text-label text-on-danger-muted">{problem}</p>}
 
       <div className="flex flex-wrap gap-sm">
         {remoteChanged.length > 0 && (

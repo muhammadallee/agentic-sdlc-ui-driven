@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import { EngineError } from '../engine/errors.ts';
 import type { IterationDoc, PhaseName } from '../engine/types.ts';
 import { git, iterationBranch, repositoryPath, type RepositoryRole } from '../live/repositories.ts';
+import type { SimulatedFile } from '../engine/simulation.ts';
 import { unzip, zip, type ZipEntry } from '../platform/zip.ts';
 import type { CodeBundles, HandoffBundle } from './handoff.ts';
 
@@ -79,25 +80,26 @@ async function readRepository(gitDir: string, role: RepositoryRole, branch: stri
 
 const GATE_WORDS = { APPROVED: 'approved', SKIPPED: 'skipped', NOT_APPLICABLE: 'not needed' };
 
-function readme(doc: IterationDoc, workspace: string, documents: string[], repositories: PackagedRepository[]): string {
+function readme(doc: IterationDoc, workspace: string, documents: string[], repositories: PackagedRepository[], sample: SimulatedFile[]): string {
   const gates = Object.entries(doc.gates).map(([id, g]) => `- ${id}: ${GATE_WORDS[g.status]} by ${g.actor_id} on ${g.timestamp.slice(0, 10)}`);
   const code = repositories.map((r) => `- code/${r.role}: branch ${r.branch}, commit ${r.commit}${r.left_out.length > 0 ? `. Not included: ${r.left_out.join(', ')}` : ''}`);
+  for (const role of ROLES) if (sample.some((f) => f.role === role)) code.push(`- code/${role}: a small working example with its tests and a GitLab pipeline`);
   return [
     `# ${doc.title}`, '',
     `Iteration ${doc.id} of ${workspace}. Status when this was exported: ${doc.state.replaceAll('_', ' ').toLowerCase()}.`,
-    ...(doc.mode === 'live' ? [] : ['', 'This was a simulated run. The documents are placeholders and no code was written.']), '',
+    ...(doc.mode === 'live' ? [] : ['', 'This was a simulated run. The artifacts and the code are examples, and no agent was called.']), '',
     '## Requirements', '', doc.requirements, '',
-    '## Documents', '', ...(documents.length > 0 ? documents.map((d) => `- ${d}`) : ['None yet.']), '',
+    '## Artifacts', '', ...(documents.length > 0 ? documents.map((d) => `- ${d}`) : ['None yet.']), '',
     '## Code', '', ...(code.length > 0 ? code : ['No code on this computer for this iteration.']), '',
     '## Decisions', '', ...(gates.length > 0 ? gates : ['No gate has been decided yet.']), '',
     '## Going on with it', '',
-    'Import this zip in Mission Control with Import package. It puts the iteration back as it was when this was exported.',
+    'Import this zip with Import package on the Workspaces page. It puts the iteration back as it was when this was exported.',
     'iteration.json holds its state and git/ its commits. Leave both as they are.', '',
     'manifest.json lists every file with its SHA-256 checksum.', '',
   ].join('\n');
 }
 
-export async function buildPackage(input: { dataDir: string; doc: IterationDoc; workspace: string; documents: PackageDocument[]; state: HandoffBundle; code: CodeBundles }): Promise<{ name: string; bytes: Uint8Array }> {
+export async function buildPackage(input: { dataDir: string; doc: IterationDoc; workspace: string; documents: PackageDocument[]; state: HandoffBundle; code: CodeBundles; sample?: SimulatedFile[] }): Promise<{ name: string; bytes: Uint8Array }> {
   const { dataDir, doc } = input;
   const repositories: PackagedRepository[] = [];
   for (const role of ROLES) {
@@ -105,12 +107,13 @@ export async function buildPackage(input: { dataDir: string; doc: IterationDoc; 
     if (existsSync(gitDir)) repositories.push(await readRepository(gitDir, role, iterationBranch(doc.id)));
   }
   const documents = input.documents.map((d, i) => ({
-    path: `documents/${String(i + 1).padStart(2, '0')}-${d.phase.replaceAll('_', '-')}.md`, data: Buffer.from(d.content, 'utf8'),
+    path: `artifacts/${String(i + 1).padStart(2, '0')}-${d.phase.replaceAll('_', '-')}.md`, data: Buffer.from(d.content, 'utf8'),
   }));
   const content: ZipEntry[] = [
-    { path: 'README.md', data: Buffer.from(readme(doc, input.workspace, documents.map((d) => d.path), repositories), 'utf8') },
+    { path: 'README.md', data: Buffer.from(readme(doc, input.workspace, documents.map((d) => d.path), repositories, input.sample ?? []), 'utf8') },
     ...documents,
     ...repositories.flatMap((r) => r.files),
+    ...(input.sample ?? []).map((f) => ({ path: `code/${f.role}/${f.path}`, data: Buffer.from(f.content, 'utf8') })),
     { path: STATE, data: Buffer.from(JSON.stringify(input.state), 'utf8') },
     ...ROLES.flatMap((role) => { const data = input.code[role]; return data ? [{ path: bundlePath(role), data }] : []; }),
   ];

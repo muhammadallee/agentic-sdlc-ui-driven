@@ -1,5 +1,5 @@
 ---
-description: Start a Brownfield iteration in Mission Control
+description: Start a Brownfield iteration in Agentic SDLC
 argument-hint: "--workspace <id> --title <title> --requirements-file <path>"
 disable-model-invocation: true
 ---

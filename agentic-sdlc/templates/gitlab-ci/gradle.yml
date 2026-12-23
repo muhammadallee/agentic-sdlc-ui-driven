@@ -1,0 +1,19 @@
+# Made by Agentic SDLC from templates/gitlab-ci/gradle.yml. It belongs to this repository now: change it as you like.
+# A merge waits for this pipeline to pass. Tests that start containers need a runner that allows it.
+image: eclipse-temurin:{{version}}
+
+stages:
+  - test
+
+variables:
+  GRADLE_USER_HOME: "$CI_PROJECT_DIR/.gradle-home"
+
+cache:
+  key: gradle
+  paths:
+    - .gradle-home/caches/
+
+test:
+  stage: test
+  script:
+{{steps}}

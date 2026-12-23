@@ -88,9 +88,9 @@ const recommendation: Recommendation = {
   patterns: { recommended: [], options: [opt('cqrs', 'CQRS')] },
   frontend: { recommended: 'feature_based_spa', rationale: 'f', evidence: [], dependency_rules: [], options: [opt('feature_based_spa', 'Feature-based SPA'), opt('feature_sliced', 'Feature-Sliced Design')] },
 };
-function architecture() {
+function architecture(given = recommendation) {
   const onSelect = vi.fn();
-  render(<ArchitectureSelection recommendation={recommendation} revision={9} role="owner" onSelect={onSelect} />);
+  render(<ArchitectureSelection recommendation={given} revision={9} role="owner" onSelect={onSelect} />);
   return onSelect;
 }
 
@@ -118,5 +118,29 @@ describe('ArchitectureSelection', () => {
     architecture();
     expect(screen.queryByText(/postgres|mysql|h2\b/i)).toBeNull();
     expect(screen.getByText(/Oracle Database/)).toBeTruthy();
+  });
+  it('asks only about the part that is built', () => {
+    const api = { ...recommendation };
+    delete api.frontend;
+    const onSelect = architecture(api);
+    expect(screen.queryByRole('heading', { name: 'Frontend' })).toBeNull();
+    click(/^confirm architecture/i);
+    expect(onSelect).toHaveBeenCalledWith({ backend: { organization: 'feature_based', topology: 'modular_monolith', optional_patterns: [] } }, 9);
+  });
+  it('asks nothing about a backend when only a user interface is built', () => {
+    const ui = { ...recommendation };
+    delete ui.backend;
+    delete ui.topology;
+    delete ui.patterns;
+    const onSelect = architecture(ui);
+    for (const name of ['Backend', 'Deployment', 'Optional patterns']) expect(screen.queryByRole('heading', { name })).toBeNull();
+    click(/^confirm architecture/i);
+    expect(onSelect).toHaveBeenCalledWith({ frontend: { organization: 'feature_based_spa' } }, 9);
+  });
+  it('lets a person keep a change in the existing service without an explanation', () => {
+    const onSelect = architecture({ ...recommendation, topology: { recommended: 'microservices', rationale: 't', options: [opt('existing', 'In the existing service'), opt('microservices', 'As a new microservice')] } });
+    fireEvent.click(screen.getByRole('radio', { name: 'In the existing service' }));
+    click(/^confirm architecture/i);
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ backend: expect.objectContaining({ topology: 'existing' }) }), 9);
   });
 });

@@ -7,7 +7,7 @@ import { button, phaseLabels } from './ui.ts';
 
 type Loaded = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ready'; content: string; previous: string | null };
 
-/** The documents a gate covers, readable where the decision is made. Showing one counts as reading it. */
+/** The artifacts a gate covers, readable where the decision is made. Showing one counts as reading it. */
 export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<Iteration, 'id'>; paths: string[]; onViews?: (views: GateViews) => void }) {
   const [versions, setVersions] = useState<ArtifactVersion[] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -50,13 +50,13 @@ export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<I
     return () => { current = false; };
   }, [iteration.id, open?.path, showChanges, previous?.generation, key]);
 
-  if (failure) return <p role="alert" className="font-body text-body-sm text-on-danger-muted">The documents could not be loaded here: {failure}. You can still decide, or read them in the Documents panel.</p>;
-  if (!versions) return <p className="font-body text-body-sm text-foreground-muted">Loading the documents…</p>;
+  if (failure) return <p role="alert" className="font-body text-body-sm text-on-danger-muted">The artifacts could not be loaded here: {failure}. You can still decide, or read them on the Artifacts page.</p>;
+  if (!versions) return <p className="font-body text-body-sm text-foreground-muted">Loading the artifacts…</p>;
   if (covered.length === 0) return null;
 
   return (
     <div className="flex flex-col gap-sm">
-      <div role="tablist" aria-label="Documents in this gate" className="flex flex-wrap gap-xs border-b border-border">
+      <div role="tablist" aria-label="Artifacts in this gate" className="flex flex-wrap gap-xs border-b border-border">
         {covered.map((v) => (
           <button key={v.path} type="button" role="tab" aria-selected={v.path === open?.path} className={`font-label text-label px-md py-sm -mb-px border-b-2 cursor-pointer ${v.path === open?.path ? 'border-primary text-foreground' : 'border-transparent text-foreground-muted hover:text-foreground'}`}
             onClick={() => { setSelected(v.path); setShowChanges(false); }}>
@@ -67,13 +67,13 @@ export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<I
       {open && previous && (
         <div>
           <button type="button" className={button.secondary} aria-pressed={showChanges} onClick={() => setShowChanges(!showChanges)}>
-            {showChanges ? 'Show the document' : `Changes from version ${previous.generation}`}
+            {showChanges ? 'Show the artifact' : `Changes from version ${previous.generation}`}
           </button>
         </div>
       )}
       <div role="tabpanel" className="py-sm">
         {loaded.kind === 'loading' && <p className="font-body text-body-sm text-foreground-muted">Loading…</p>}
-        {loaded.kind === 'failed' && <p role="alert" className="font-body text-body-sm text-on-danger-muted">This document could not be loaded: {loaded.message}</p>}
+        {loaded.kind === 'failed' && <p role="alert" className="font-body text-body-sm text-on-danger-muted">This artifact could not be loaded: {loaded.message}</p>}
         {loaded.kind === 'ready' && loaded.previous === null && <Markdown text={loaded.content} />}
         {loaded.kind === 'ready' && loaded.previous !== null && (
           <DocumentDiff before={loaded.previous} after={loaded.content} />

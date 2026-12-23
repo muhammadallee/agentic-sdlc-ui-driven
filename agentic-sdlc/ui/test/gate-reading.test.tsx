@@ -155,7 +155,7 @@ describe('the limits chosen when an iteration starts', () => {
     vi.spyOn(api, 'preferences').mockResolvedValue(values);
     const create = vi.spyOn(api, 'createIteration').mockResolvedValue({ job_id: 'j', iteration_id: 'I-0001', revision: 1 });
     const created = vi.fn();
-    render(<NewIterationWizard workspaces={workspaces} onCreated={created} onClose={() => undefined} />);
+    render(<NewIterationWizard role="owner" workspaces={workspaces} onCreated={created} onClose={() => undefined} />);
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Saved links' } });
     fireEvent.change(screen.getByLabelText('Requirements'), { target: { value: 'People can save links.' } });
@@ -185,7 +185,8 @@ describe('the limits chosen when an iteration starts', () => {
     const attempts = screen.getByLabelText(/attempts at a phase that fails/i) as HTMLInputElement;
     fireEvent.change(attempts, { target: { value: '5' } });
     fireEvent.click(screen.getByRole('button', { name: /use the defaults/i }));
-    expect(attempts.value).toBe('3');
+    fireEvent.click(await screen.findByText(/limits for this iteration/i));
+    expect((screen.getByLabelText(/attempts at a phase that fails/i) as HTMLInputElement).value).toBe('3');
   });
   it('refuses a value outside the bounds before anything is created', async () => {
     const { create } = await toStepTwo();

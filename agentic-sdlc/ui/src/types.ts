@@ -24,14 +24,15 @@ export interface Recommendation {
   simulated: boolean;
   requirements_revision: string;
   missing_information: string[];
-  backend: { recommended: string; rationale: string; evidence: string[]; options: Option[]; dependency_rules: string[] };
-  topology: { recommended: string; rationale: string; options: Option[] };
-  patterns: { recommended: string[]; options: Option[] };
-  frontend: { recommended: string; rationale: string; evidence: string[]; options: Option[]; dependency_rules: string[] };
+  /** The backend parts are absent when no backend is built, and the frontend when none is built. */
+  backend?: { recommended: string; rationale: string; evidence: string[]; options: Option[]; dependency_rules: string[] };
+  topology?: { recommended: string; rationale: string; options: Option[] };
+  patterns?: { recommended: string[]; options: Option[] };
+  frontend?: { recommended: string; rationale: string; evidence: string[]; options: Option[]; dependency_rules: string[] };
 }
 export interface SelectionInput {
-  backend: { organization: string; topology: string; optional_patterns: string[] };
-  frontend: { organization: string };
+  backend?: { organization: string; topology: string; optional_patterns: string[] };
+  frontend?: { organization: string };
   rationale?: string;
 }
 export interface Question {
@@ -42,6 +43,20 @@ export interface Question {
   recommended: string;
   answer: { text: string; actor_id: string; timestamp: string } | null;
 }
+export type Builds = 'both' | 'backend' | 'frontend';
+/** A clone of an existing GitLab project on this computer. It is only read. */
+export interface Source {
+  path: string;
+  remote: string;
+  role: 'backend' | 'frontend';
+  base: string;
+  commit: string;
+  files: number;
+  languages: string[];
+  build: string[];
+}
+export type Sources = Partial<Record<Source['role'], Source>>;
+export type SourceReport = Source & { warnings: string[] };
 export interface Iteration {
   /** The limits and review rule this iteration started with. */
   settings?: Preferences;
@@ -50,6 +65,8 @@ export interface Iteration {
   title: string;
   flow: 'feature' | 'defect_fix' | 'brownfield';
   requirements: string;
+  /** What is built. Absent until the requirements are written, unless a person chose it. */
+  scope?: { builds: Builds; decided_by: 'requirements' | 'person'; reason: string };
   state: IterationState;
   previous_state: IterationState | null;
   revision: number;
@@ -147,7 +164,7 @@ export interface ProvisionInput {
   parent_group: string;
   group: string;
   create_group_if_missing: boolean;
-  projects: { role: 'orchestration' | 'frontend' | 'backend'; path: string }[];
+  projects: { role: 'orchestration' | 'frontend' | 'backend'; path: string; bind_path?: string }[];
 }
 export interface ProvisionPlan {
   items: { kind: 'group' | 'project'; path: string; action: 'create' | 'finish' | 'reuse'; steps: string[] }[];
@@ -167,8 +184,10 @@ export interface Policy {
 export interface OracleReadiness {
   database_engine: 'oracle';
   status: 'NOT_CONFIGURED' | 'READY' | 'BLOCKED';
-  profile: { profile_id: string; oracle_version: string; service_name: string; environment: string; schema_ref: string } | null;
+  profile: { profile_id: string; oracle_version: string; service_name: string; environment: string; schema_ref: string; url?: string } | null;
   reasons: string[];
+  /** What the last test said when it passed. */
+  detail?: string;
   /** When the Oracle check last ran, or null. */
   checked_at: string | null;
 }
@@ -180,6 +199,8 @@ export interface SharedOracle {
   oracle_version: string;
   service_name: string;
   environment: 'dev' | 'test' | 'staging';
+  /** Where the database answers, as host:port/service. Never with a user name or password. */
+  url?: string;
 }
 /** What every workspace shares. Tokens and passwords are never part of it. */
 export interface Connections {

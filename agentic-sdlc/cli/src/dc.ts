@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `dc`: a thin client for a running Mission Control. It has no rules of its own; every
+ * `dc`: a thin client for a running Agentic SDLC service. It has no rules of its own; every
  * command goes through the same API as the UI.
  *
  * Exit codes: 0 ok, 10 awaiting a human decision, 20 blocked, 1 failure, 2 invalid input.
@@ -99,7 +99,7 @@ async function main(): Promise<number> {
     try {
       server = JSON.parse(readFileSync(join(resolve(values['data-dir']), 'server.json'), 'utf8')) as typeof server;
     } catch {
-      throw new Exit(EXIT.blocked, 'Mission Control is not running. Start it with scripts/mission-control.');
+      throw new Exit(EXIT.blocked, 'Agentic SDLC is not running. Start it with scripts/mission-control.');
     }
   }
   async function api<T>(path: string, body?: unknown, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
@@ -107,7 +107,7 @@ async function main(): Promise<number> {
       headers: { authorization: `Bearer ${server.token}`, ...(body === undefined ? {} : { 'content-type': 'application/json', 'idempotency-key': randomUUID() }) },
       ...(body === undefined ? {} : { method, body: JSON.stringify(body) }),
     }).catch(() => {
-      throw new Exit(EXIT.blocked, 'Mission Control is not running (its last instance did not answer).');
+      throw new Exit(EXIT.blocked, 'Agentic SDLC is not running (its last instance did not answer).');
     });
     const json = (await res.json()) as T & { error?: { message: string } };
     if (!res.ok) throw new Exit(res.status === 422 ? EXIT.invalid : EXIT.failure, json.error?.message ?? res.statusText);

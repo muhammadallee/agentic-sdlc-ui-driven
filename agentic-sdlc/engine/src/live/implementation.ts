@@ -15,6 +15,7 @@ import { runCheck } from './verification.ts';
 import { data, preamble } from './prompt.ts';
 import { agentFor, type Agent } from './runner.ts';
 import { applyDependencies, describeTrailer, LOCKFILE, REQUEST_FILE, takeRequests, trailerFor, TRAILER, type DependencyRequest } from './dependency-requests.ts';
+import { PIPELINE_FILE, renderPipeline } from './pipeline.ts';
 import { applyScaffold, npmLockOnly, type Installer } from './scaffold.ts';
 import { executionOrder, isProtectedPath, matchesAllowed, mayOverlap, parsePlanBlock, type PlannedPackage } from './work-packages.ts';
 
@@ -286,23 +287,42 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
     const missing = (['CLAUDE.md', 'AGENTS.md'] as const).filter((name) => !present.has(name.toLowerCase()));
     if (missing.length === 0) return null;
 
+    await commitFiles(ctx, gitDir, head, missing.map((name) => ({ name, content: rendered[name] })));
+    return `Added ${missing.map((name) => `\`${name}\``).join(' and ')}.`;
+  }
+
+  /** Puts files of the engine's own at the top of the iteration branch, as one commit on `head`. */
+  async function commitFiles(ctx: PhaseContext, gitDir: string, head: string, files: { name: string; content: string }[]): Promise<void> {
+    const branch = `refs/heads/${iterationBranch(ctx.doc.id)}`;
     const scratch = mkdtempSync(join(options.dataDir, 'work', `${ctx.doc.id}-context-`));
     try {
       const at = { gitDir, indexFile: join(scratch, 'index') };
       await git(['read-tree', head], at);
-      for (const name of missing) {
+      for (const { name, content } of files) {
         const file = join(scratch, name);
-        writeFileSync(file, rendered[name]);
+        writeFileSync(file, content);
         const blob = (await git(['hash-object', '-w', '--no-filters', '--', file], { gitDir })).trim();
         await git(['update-index', '--add', '--cacheinfo', `100644,${blob},${name}`], at);
       }
       const tree = (await git(['write-tree'], at)).trim();
-      const commit = (await git(['commit-tree', tree, '-p', head, '-m', `Add ${missing.join(' and ')}`], { gitDir })).trim();
+      const commit = (await git(['commit-tree', tree, '-p', head, '-m', `Add ${files.map((f) => f.name).join(' and ')}`], { gitDir })).trim();
       await git(['update-ref', branch, commit, head], { gitDir });
     } finally {
       rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
-    return `Added ${missing.map((name) => `\`${name}\``).join(' and ')}.`;
+  }
+
+  /** A repository without a pipeline can never have a passing one, and a merge waits for that. A pipeline that exists is not touched. */
+  async function addPipeline(ctx: PhaseContext, config: WorkspaceLiveConfig, role: RepositoryRole, gitDir: string): Promise<string | null> {
+    const branch = `refs/heads/${iterationBranch(ctx.doc.id)}`;
+    if (!(await git(['diff', '--name-only', `refs/heads/${config.repositories[role]?.base ?? 'main'}...${branch}`], { gitDir })).trim()) return null;
+    const head = (await git(['rev-parse', branch], { gitDir })).trim();
+    const present = new Set((await git(['ls-tree', '--name-only', '-z', head], { gitDir })).split('\0'));
+    if (present.has(PIPELINE_FILE)) return null;
+    const content = await renderPipeline(options.templatesDir ?? join(options.guidelinesDir, '..', 'templates'), (path) => present.has(path) ? git(['show', `${head}:${path}`], { gitDir }) : Promise.resolve(null));
+    if (content === null) return `The repository has no \`${PIPELINE_FILE}\`, and it is not clear how it is built and tested, so none was added. A merge needs a pipeline that passes.`;
+    await commitFiles(ctx, gitDir, head, [{ name: PIPELINE_FILE, content }]);
+    return `Added \`${PIPELINE_FILE}\` from a template, filled in for this repository. Read it before you approve.`;
   }
 
   return {
@@ -323,8 +343,8 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
 
       const notes = new Map<RepositoryRole, string>();
       for (const [role, gitDir] of gitDirs) {
-        const note = await addContextFiles(ctx, config, role, gitDir);
-        if (note) notes.set(role, note);
+        const added = [await addContextFiles(ctx, config, role, gitDir), await addPipeline(ctx, config, role, gitDir)].filter((note) => note !== null);
+        if (added.length > 0) notes.set(role, added.join('\n\n'));
       }
 
       const sections = [`# Implementation, pass ${ctx.doc.passes.used}`];

@@ -37,7 +37,7 @@ export function releaseDocuments(facts: DocumentFacts): ReleaseDocument[] {
     `# Release notes ${facts.version}`,
     `Release ${facts.release_id}.`,
     section('Features', list(of('feature'), 'None.')),
-    section('Defect fixes', list(of('defect_fix'), 'None.')),
+    section('Fixes', list(of('defect_fix'), 'None.')),
     section('Baselined existing work', list(of('brownfield'), 'None.')),
     section('Repositories', list(facts.components.map(participation), 'None.')),
     section('Verification', 'Each changed repository is tagged only after its required pipelines succeeded for the exact commit. Pipeline and job ids are recorded in the release manifest.'),

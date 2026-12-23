@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 
 /**
- * A small Markdown renderer for reading generated documents. Everything is built as React elements from text,
- * so nothing in a document can become markup or a script. Links are kept only if they are web addresses.
+ * A small Markdown renderer for reading generated artifacts. Everything is built as React elements from text,
+ * so nothing in an artifact can become markup or a script. Links are kept only if they are web addresses.
  */
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\([^)\s]+\))/g;
 

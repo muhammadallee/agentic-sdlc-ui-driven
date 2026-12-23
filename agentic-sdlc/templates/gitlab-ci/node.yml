@@ -1,0 +1,18 @@
+# Made by Agentic SDLC from templates/gitlab-ci/node.yml. It belongs to this repository now: change it as you like.
+# A merge waits for this pipeline to pass.
+image: node:{{version}}
+
+stages:
+  - test
+
+cache:
+  key:
+    files:
+      - {{lockfile}}
+  paths:
+    - .npm/
+
+test:
+  stage: test
+  script:
+{{steps}}

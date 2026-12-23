@@ -58,8 +58,7 @@ function route(from: Stage, to: Stage, size: { width: number; height: number }):
 }
 
 function motion(stage: Stage, moving: boolean): string {
-  if (!moving) return '';
-  if (stage.state === 'active') return stage.icon === 'all_inclusive' ? 'animate-spin-slow' : ['biotech', 'draw'].includes(stage.icon) ? 'animate-active-tilt' : 'animate-active-bob';
+  if (moving && stage.state === 'active') return stage.icon === 'all_inclusive' ? 'animate-spin-slow' : ['biotech', 'draw'].includes(stage.icon) ? 'animate-active-tilt' : 'animate-active-bob';
   return stage.id === 'release' ? 'flow-rocket' : 'flow-icon';
 }
 
@@ -171,7 +170,7 @@ function Telemetry({ work }: { work: IterationWork | null }) {
   const longest = Math.max(1, ...[...rows.values()].map((r) => r.ms));
   const total = [...rows.values()].reduce((sum, r) => sum + r.ms, 0);
   return (
-    <section aria-labelledby="telemetry-heading" className="bg-surface-sunken border border-border rounded-lg p-lg flex flex-col gap-md">
+    <section aria-labelledby="telemetry-heading" className="h-full bg-surface-sunken border border-border rounded-lg p-lg flex flex-col gap-md">
       <div className="flex items-center justify-between gap-sm">
         <h2 id="telemetry-heading" className="font-h3 text-h3 text-foreground">Execution telemetry</h2>
         {rows.size > 0 && <span className="font-mono text-mono text-foreground-muted tabular-nums">{duration(total)} of work</span>}
@@ -244,7 +243,7 @@ export function LiveFlow({ iteration, work, events, onReviewGate, onAnswer }: { 
       <section aria-labelledby="flow-heading" className="bg-surface border border-border rounded-lg p-lg md:p-xl flex flex-col gap-md">
         <div className="flex flex-wrap items-center justify-between gap-md">
           <div className="flex flex-wrap items-center gap-md">
-            <h2 id="flow-heading" className="font-h2 text-h2 text-foreground">Live delivery flow</h2>
+            <h2 id="flow-heading" className="font-h2 text-h2 text-foreground">Visual Flow</h2>
             <span className="font-mono text-mono text-foreground-muted tabular-nums">{completed} of {stages.length} stages complete</span>
           </div>
           <div className="flex flex-wrap items-center gap-sm">
@@ -258,7 +257,7 @@ export function LiveFlow({ iteration, work, events, onReviewGate, onAnswer }: { 
           </div>
         </div>
         <Graph stages={stages} edges={edges} moving={moving} selected={stage.id} traced={new Set(tracing === null ? [] : steps[tracing])} onSelect={(s) => { setPicked(s.id); act(s); }} />
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg">
           <section aria-label="Selected stage" className="lg:col-span-7 bg-surface-sunken border border-border rounded-lg p-lg flex flex-col gap-md">
             <div className="flex items-start justify-between gap-md">
               <div className="flex items-start gap-md min-w-0">
@@ -275,7 +274,7 @@ export function LiveFlow({ iteration, work, events, onReviewGate, onAnswer }: { 
               </div>
             </div>
             <p className="font-body text-body text-foreground whitespace-pre-line break-words">{stage.description}</p>
-            <div className="flex flex-wrap items-center justify-between gap-sm pt-md border-t border-border">
+            <div className="flex flex-wrap items-center justify-between gap-sm pt-md mt-auto border-t border-border">
               <span className={note}>Stage {index + 1} of {stages.length}: {spoken(stage.badge)}</span>
               {stage.opens && <button type="button" className={button.accent} onClick={() => act(stage)}>{stage.opens === 'review' ? 'Open the review' : 'Answer the question'}</button>}
               {!stage.opens && picked && !needsPerson(iteration) && <button type="button" className={button.secondary} onClick={() => setPicked(null)}>Follow the work</button>}

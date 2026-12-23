@@ -46,6 +46,8 @@ export interface BranchProtection {
 export interface GitLabClient {
   token(): Promise<z.infer<typeof Token>>;
   group(path: string): Promise<GitLabGroup | null>;
+  /** The groups the token may work in, by path. */
+  groups(): Promise<GitLabGroup[]>;
   createSubgroup(parentId: number, path: string, description: string): Promise<void>;
   project(idOrPath: number | string): Promise<GitLabProject | null>;
   createProject(namespaceId: number, path: string, description: string): Promise<void>;
@@ -127,6 +129,16 @@ export function createGitLabClient(options: { baseUrl: string; token: string; ti
       return found;
     },
     group: (path) => get(Group, `/groups/${enc(path)}`),
+    async groups() {
+      const found: GitLabGroup[] = [];
+      // 30 is Developer. Below that, nothing can be created in a group.
+      for (let page = 1; page <= 10; page++) {
+        const some = (await get(z.array(Group), `/groups?min_access_level=30&order_by=path&sort=asc&per_page=100&page=${page}`)) ?? [];
+        found.push(...some);
+        if (some.length < 100) break;
+      }
+      return found;
+    },
     async createSubgroup(parentId, path, description) {
       await request('POST', '/groups', { parent_id: parentId, path, name: path, description, visibility: 'private' });
     },

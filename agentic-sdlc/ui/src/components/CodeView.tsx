@@ -75,21 +75,20 @@ export function CodeView({ iteration }: { iteration: Iteration }) {
   const [failure, setFailure] = useState<string | null>(null);
   const live = iteration.mode === 'live';
   useEffect(() => {
-    if (!live) return;
     let current = true;
     api.changes(iteration.id).then((c) => { if (current) { setChanges(c); setFailure(null); } }, (e: Error) => { if (current) setFailure(e.message); });
     // This one asks GitLab. Without an answer the code is still readable.
-    api.manualFixStatus(iteration.id).then((r) => { if (current) setRemotes(r); }, () => undefined);
+    if (live) api.manualFixStatus(iteration.id).then((r) => { if (current) setRemotes(r); }, () => undefined);
     return () => { current = false; };
   }, [iteration.id, iteration.revision, live]);
 
-  if (!live) return <div className={card}><p className="font-body text-body text-foreground-muted">This is a simulated iteration, so no code is written. A live iteration shows its changed files here, with links to edit them in GitLab.</p></div>;
   if (failure) return <p role="alert" className="font-body text-body-sm text-on-danger-muted">The code could not be loaded: {failure}</p>;
   if (!changes) return <p className={note}>Loading the code…</p>;
   if (changes.length === 0) return <div className={card}><p className="font-body text-body text-foreground-muted">There is no code yet. It appears here once implementation starts, after the plan is approved at G4.</p></div>;
   return (
     <>
-      {iteration.state !== 'MANUAL_FIX_REQUIRED' && <p className={note}>Commits you make in GitLab are brought in when the iteration waits for a manual fix. At a gate, request a fix instead.</p>}
+      {!live && <p className={note}>A small working example made for this practice run, with its tests and a GitLab pipeline. Export the package to get the files.</p>}
+      {live && iteration.state !== 'MANUAL_FIX_REQUIRED' && <p className={note}>Commits you make in GitLab are brought in when the iteration waits for a manual fix. At a gate, request a fix instead.</p>}
       {changes.map((c) => <Repository key={c.role} change={c} remote={remotes.find((r) => r.role === c.role)} />)}
     </>
   );

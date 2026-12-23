@@ -1,5 +1,5 @@
 ---
-description: Show Mission Control iterations and what they are waiting for
+description: Show Agentic SDLC iterations and what they are waiting for
 argument-hint: "[iteration]"
 disable-model-invocation: false
 ---

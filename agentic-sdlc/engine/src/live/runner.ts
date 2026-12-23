@@ -2,13 +2,14 @@
  * Does the work of the document phases of a live iteration: requirements, specification,
  * clarification, architecture and planning. Phases that touch source code are delegated.
  */
+import { rolesOf } from '../engine/scope.ts';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { openCoordinator } from '../artifacts/coordinator.ts';
 import {
   BACKEND_ORGANIZATIONS, FRONTEND_ORGANIZATIONS, OPTIONAL_PATTERNS, TOPOLOGIES,
-  simulatedRecommendation, type Recommendation,
+  forExistingSystem, simulatedRecommendation, type Recommendation,
 } from '../architecture/catalogue.ts';
 import { ImpactSchema, PhaseBlockedError, type PhaseContext, type PhaseOutput, type PhaseRunner } from '../engine/phase-runner.ts';
 import type { Preferences } from '../engine/preferences.ts';
@@ -102,6 +103,14 @@ const Assessment = z.strictObject({
   frontend: side(FRONTEND_ORGANIZATIONS),
   missing_information: z.array(text),
 });
+const Scope = z.strictObject({ builds: z.enum(['both', 'backend', 'frontend']), reason: text });
+
+/** Asks only about what is built. A change to an existing system goes into it or beside it. */
+function assessmentFor(roles: readonly string[], existing: boolean): z.ZodType<Partial<z.output<typeof Assessment>> & { missing_information: string[] }> {
+  const asked = existing ? Assessment.extend({ topology: z.strictObject({ recommended: z.enum(['existing', 'microservices']), rationale: text }) }) : Assessment;
+  if (!roles.includes('frontend')) return asked.omit({ frontend: true });
+  return roles.includes('backend') ? asked : asked.omit({ backend: true, topology: true, patterns: true });
+}
 
 const Design = z.strictObject({
   document: text,
@@ -216,6 +225,8 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
     });
   }
 
+  const scopeQuestion = 'Also return the scope: whether the requirements need a backend, a frontend or both, with a one-sentence reason a person can check. A request for an API, a job or an integration that mentions no user interface is `backend`. A change to pages that use an API that already exists, or need none, is `frontend`. Do not add a part because products usually have one. If the intake says what is or is not wanted, that decides it.';
+
   const phases: Partial<Record<PhaseName, (ctx: PhaseContext) => Promise<PhaseOutput>>> = {
     async requirements(ctx) {
       const task = [
@@ -226,15 +237,16 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       ];
       const { defect } = ctx.doc;
       if (!defect) {
-        const answer = await ask(ctx, z.strictObject({ document: text }), task.join('\n\n'));
-        return { content: `${answer.document}\n` };
+        const answer = await ask(ctx, z.strictObject({ document: text, scope: Scope }), [...task, scopeQuestion].join('\n\n'));
+        return { content: `${answer.document}\n`, scope: answer.scope };
       }
-      const answer = await ask(ctx, z.strictObject({ document: text, impact: ImpactSchema }), [
+      const answer = await ask(ctx, z.strictObject({ document: text, impact: ImpactSchema, scope: Scope }), [
         ...task,
+        scopeQuestion,
         data('defect', `Defect: ${defect.id}\n\nHow to reproduce it:\n${defect.reproduction}\n\nWhat should happen instead:\n${defect.expected}`),
         'This is a defect fix. Also return the impact assessment: whether fixing it changes the specified behaviour (specification) and whether it changes the approved architecture (architecture), each with a one-sentence rationale. If you are not sure, say it is affected. A person decides which stages to leave out.',
       ].join('\n\n'));
-      return { content: `${answer.document}\n`, impact: answer.impact };
+      return { content: `${answer.document}\n`, impact: answer.impact, scope: answer.scope };
     },
 
     async specify(ctx) {
@@ -263,27 +275,30 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
     },
 
     async architecture_assess(ctx) {
-      const assessment = await ask(ctx, Assessment, [
+      const existing = ctx.doc.flow === 'brownfield';
+      const roles = rolesOf(ctx.doc);
+      const assessment = await ask(ctx, assessmentFor(roles, existing), [
         preamble(options.guidelinesDir, ctx),
-        'Recommend a backend organisation, a deployment topology, optional patterns and a frontend organisation for this specification. Recommend the simplest option that satisfies the real requirements and tie each rationale to requirement ids. Persistence is Oracle Database and is not up for choice. A person makes the final selection.',
+        `Recommend ${roles.length > 1 ? 'a backend organisation, a deployment topology, optional patterns and a frontend organisation' : roles[0] === 'backend' ? 'a backend organisation, a deployment topology and optional patterns' : 'a frontend organisation'} for this specification. Recommend the simplest option that satisfies the real requirements and tie each rationale to requirement ids. Persistence is Oracle Database and is not up for choice. A person makes the final selection.`,
+        ...(existing && roles.includes('backend') ? ['This changes an existing system. For the topology, decide where the change goes: `existing` puts it in the existing service, `microservices` makes it a new microservice beside it. Recommend a new microservice only if the baseline and the requirements give a concrete reason, such as separate releases, scaling, ownership or data. Name that reason in the rationale. A person can still decide to keep it in the existing service.'] : []),
         inputs(ctx, 'discovery', 'requirements', 'clarify_apply'),
       ].join('\n\n'));
-      const catalogue = simulatedRecommendation(ctx.doc.requirements);
+      const catalogue = existing ? forExistingSystem(simulatedRecommendation(ctx.doc.requirements)) : simulatedRecommendation(ctx.doc.requirements);
       const recommendation: Recommendation = {
         simulated: false,
         requirements_revision: `${ctx.doc.id}.g${ctx.generation}`,
         missing_information: assessment.missing_information,
-        backend: { ...assessment.backend, options: catalogue.backend.options },
-        topology: { ...assessment.topology, options: catalogue.topology.options },
-        patterns: { ...assessment.patterns, options: catalogue.patterns.options },
-        frontend: { ...assessment.frontend, options: catalogue.frontend.options },
+        ...(assessment.backend ? { backend: { ...assessment.backend, options: catalogue.backend.options } } : {}),
+        ...(assessment.topology ? { topology: { ...assessment.topology, options: catalogue.topology.options } } : {}),
+        ...(assessment.patterns ? { patterns: { ...assessment.patterns, options: catalogue.patterns.options } } : {}),
+        ...(assessment.frontend ? { frontend: { ...assessment.frontend, options: catalogue.frontend.options } } : {}),
       };
       const content = [
         '# Architecture assessment',
-        `## Backend: ${assessment.backend.recommended}\n\n${assessment.backend.rationale}`,
-        `## Deployment: ${assessment.topology.recommended}\n\n${assessment.topology.rationale}`,
-        `## Optional patterns\n\n${assessment.patterns.recommended.join(', ') || 'None recommended.'}`,
-        `## Frontend: ${assessment.frontend.recommended}\n\n${assessment.frontend.rationale}`,
+        ...(assessment.backend ? [`## Backend: ${assessment.backend.recommended}\n\n${assessment.backend.rationale}`] : []),
+        ...(assessment.topology ? [`## Deployment: ${assessment.topology.recommended}\n\n${assessment.topology.rationale}`] : []),
+        ...(assessment.patterns ? [`## Optional patterns\n\n${assessment.patterns.recommended.join(', ') || 'None recommended.'}`] : []),
+        ...(assessment.frontend ? [`## Frontend: ${assessment.frontend.recommended}\n\n${assessment.frontend.rationale}`] : []),
         `## Missing information\n\n${assessment.missing_information.map((m) => `- ${m}`).join('\n') || 'None.'}`,
       ].join('\n\n');
       return { content: `${content}\n`, recommendation };
@@ -294,6 +309,9 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       if (!selection) throw new PhaseBlockedError('No architecture has been selected by a person, so there is nothing to design.');
       const answer = await ask(ctx, Design, [
         preamble(options.guidelinesDir, ctx),
+        ...(ctx.doc.flow === 'brownfield' && selection.backend ? [selection.backend.topology === 'microservices'
+          ? 'The change becomes a new microservice. Design it in a directory of its own, `services/<name>`, in the backend repository, with its own build and its own data, and say how the existing system calls it. Change existing code only where it has to call the new service.'
+          : 'The change goes into the existing service. Keep its structure and conventions, and do not split anything off.'] : []),
         `A person selected this architecture. Design for it, even where it differs from the recommendation:\n${JSON.stringify({ backend: selection.backend, frontend: selection.frontend, rationale: selection.rationale }, null, 2)}`,
         'Return the technical design in Markdown (module tree, dependency rules, data model, API outline, testing strategy) and one ADR per significant decision.',
         inputs(ctx, 'clarify_apply', 'architecture_assess'),
@@ -346,7 +364,11 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         data('plan', read('PLAN')),
         data('tasks', read('TASKS')),
       ].join('\n\n');
-      const structural = (packages: z.output<typeof Packages>['work_packages']) => [...planProblems(packages), ...scaffoldProblems(packages, templatesDir)];
+      const structural = (packages: z.output<typeof Packages>['work_packages']) => [
+        ...planProblems(packages),
+        ...packages.filter((p) => !rolesOf(ctx.doc).includes(p.repository)).map((p) => `${p.id} is for the ${p.repository}, but this iteration builds none`),
+        ...scaffoldProblems(packages, templatesDir),
+      ];
       let answer = await ask(ctx, Packages, question);
       const problems = structural(answer.work_packages);
       if (problems.length > 0) throw new Error(problems.join('; '));

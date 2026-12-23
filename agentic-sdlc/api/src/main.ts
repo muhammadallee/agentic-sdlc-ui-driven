@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Starts Mission Control: engine, scheduler, API and the built UI, on loopback only. */
+/** Starts Agentic SDLC: engine, scheduler, API and the built UI, on loopback only. */
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,9 +7,10 @@ import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { assertSpecKitVersion, claudeAgent, createLiveService, EngineError, initSpecKit, openEngine, releaseClaim, type Engine, type LiveService } from '@agentic-sdlc/engine';
+import { assertSpecKitVersion, claudeAgent, createLiveService, EngineError, initSpecKit, openEngine, oracleCheckFor, releaseClaim, type Engine, type LiveService } from '@agentic-sdlc/engine';
 import { createAuth } from './auth.ts';
 import { gitlabTokens } from './credentials.ts';
+import { oracleConnection } from './oracle.ts';
 import { buildServer } from './server.ts';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -79,11 +80,11 @@ if (values.live) {
 
 let engine: Engine;
 try {
-  engine = openEngine({ dataDir, iterationBudgetUsd, ...(live ? { agentDefaults: { model: values['live-model'], call_budget_usd: Number(values['live-budget']), call_timeout_minutes: Number(values['live-timeout-minutes']) } } : {}), phaseDelayMs: Number(values['phase-delay']), gitlab, claimWriter: releaseClaim({ dataDir, tokenFor: (origin) => gitlab.tokenFor(origin) }), ...(live ? { liveRunner: live.runner, portable: live.portable, changes: live.changes, manualFix: live.manualFix, oracleCheck: live.oracleCheck } : {}) });
+  engine = openEngine({ dataDir, iterationBudgetUsd, ...(live ? { agentDefaults: { model: values['live-model'], call_budget_usd: Number(values['live-budget']), call_timeout_minutes: Number(values['live-timeout-minutes']) } } : {}), phaseDelayMs: Number(values['phase-delay']), gitlab, oracleCheck: oracleCheckFor({ dataDir, connect: oracleConnection() }), claimWriter: releaseClaim({ dataDir, tokenFor: (origin) => gitlab.tokenFor(origin) }), ...(live ? { liveRunner: live.runner, portable: live.portable, changes: live.changes, manualFix: live.manualFix } : {}) });
   live?.attach(engine);
 } catch (e) {
   if (e instanceof EngineError && e.code === 'locked') {
-    console.error(`Mission Control is already running for ${dataDir}. Stop that instance first.`);
+    console.error(`Agentic SDLC is already running for ${dataDir}. Stop that instance first.`);
     process.exit(20);
   }
   throw e;
@@ -103,7 +104,7 @@ const url = `http://127.0.0.1:${port}/#token=${auth.issueLaunchToken(actor)}`;
 const serverFile = join(dataDir, 'server.json');
 writeFileSync(serverFile, JSON.stringify({ port, pid: process.pid, token: auth.issueBearerToken(actor) }), { mode: 0o600 });
 
-console.log(`Mission Control is running. Open this link (it works once):\n\n  ${url}\n\nPress Ctrl+C to stop.`);
+console.log(`Agentic SDLC is running. Open this link (it works once):\n\n  ${url}\n\nPress Ctrl+C to stop.`);
 if (!values['no-open']) {
   const [cmd, args] = process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] as const
     : process.platform === 'darwin' ? ['open', [url]] as const

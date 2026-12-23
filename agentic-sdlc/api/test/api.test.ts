@@ -218,7 +218,7 @@ describe('reads', () => {
     it('reports a failing run as BLOCKED with the reason', async () => {
       await reopen(false);
       const ws = await workspace();
-      expect((await post(`/api/v1/workspaces/${ws.id}/database/check`, {})).json()).toMatchObject({ status: 'BLOCKED', reasons: ['The last check failed: ORA-12541: no listener'] });
+      expect((await post(`/api/v1/workspaces/${ws.id}/database/check`, {})).json()).toMatchObject({ status: 'BLOCKED', reasons: ['The last test failed: ORA-12541: no listener'] });
     });
     it('is refused to a viewer, and needs an Idempotency-Key', async () => {
       await reopen(true);
@@ -406,7 +406,7 @@ describe('M2 routes', () => {
   it('lists artifact versions and serves their content', async () => {
     const id = await atG1();
     expect((await get(`/api/v1/iterations/${id}/artifacts`)).json()).toEqual([{ phase: 'requirements', generation: 1, path: `artifacts/${id}/requirements.g1.md`, current: true }]);
-    expect((await get(`/api/v1/iterations/${id}/artifacts/requirements/1`)).json<{ content: string }>().content).toContain('Generation 1');
+    expect((await get(`/api/v1/iterations/${id}/artifacts/requirements/1`)).json<{ content: string }>().content).toContain('# Requirements: Bookmarks');
   });
   it.each(['requirements/2', 'requirements/abc', '..%2F..%2Fjournal/1'])('artifact %s is 404', async (path) => {
     const id = await atG1();
@@ -429,15 +429,30 @@ describe('M2 routes', () => {
     await app.close();
     engine.close();
     const change = { role: 'frontend' as const, base: 'main', head: 'a'.repeat(40), files: [{ status: 'A', path: 'src/a.ts' }], diff: '+a\n', truncated: false };
-    engine = openEngine({ dataDir, changes: (workspaceId, iterationId) => Promise.resolve(workspaceId.length > 0 && iterationId === id ? [change] : []) });
+    engine = openEngine({ dataDir, liveRunner: { run: () => Promise.reject(new Error('not run here')) }, changes: (workspaceId, iterationId) => Promise.resolve(workspaceId.length > 0 && iterationId === 'I-0002' ? [change] : []) });
     app = buildServer({ engine, auth, port: () => PORT });
     ({ cookie, csrf } = await signIn('owner'));
-    expect((await get(`/api/v1/iterations/${id}/changes`)).json()).toEqual([change]);
+    const ws = engine.listWorkspaces()[0]?.id;
+    await post('/api/v1/iterations', { workspace_id: ws, title: 'Live', flow: 'feature', requirements: 'r', mode: 'live' });
+    expect((await get('/api/v1/iterations/I-0002/changes')).json()).toEqual([change]);
+    // A simulated iteration has an example of its own, once it has written it.
+    expect((await get(`/api/v1/iterations/${id}/changes`)).json()).toEqual([]);
     expect((await get('/api/v1/iterations/I-9999/changes')).statusCode).toBe(404);
   });
   it('reapprove is refused with 409 when nothing is waiting for it', async () => {
     const id = await atG1();
     expect((await post(`/api/v1/iterations/${id}/reapprove`, { expected_revision: revision(id) })).statusCode).toBe(409);
+  });
+  it('keeps existing source per workspace, and explains a folder it cannot use', async () => {
+    const ws = (await post('/api/v1/workspaces', { name: 'Shop' })).json<{ id: string }>().id;
+    expect((await get(`/api/v1/workspaces/${ws}/sources`)).json()).toEqual({});
+    const refused = await app.inject({ method: 'PUT', url: `/api/v1/workspaces/${ws}/sources`, headers: { host, origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() }, payload: { path: 'shop' } });
+    expect(refused.statusCode).toBe(422);
+    expect(refused.json()).toMatchObject({ error: { message: expect.stringContaining('full path') } });
+  });
+  it('lists GitLab groups only for a known address with a stored token', async () => {
+    expect((await get('/api/v1/connections/gitlab/groups')).statusCode).toBe(403);
+    expect((await get('/api/v1/connections/gitlab/groups?base_url=https%3A%2F%2Fgitlab.example.com')).json()).toMatchObject({ error: { message: expect.stringContaining('No GitLab token is stored') } });
   });
   it('repositories of a new workspace are empty', async () => {
     const ws = (await post('/api/v1/workspaces', { name: 'Payments' })).json<{ id: string }>();

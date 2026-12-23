@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { approve, button, describe, details, firstIteration, newIteration, putAway, question, review } from './helpers.ts';
+import { approve, button, describe, details, firstIteration, more, newIteration, putAway, question, review } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m1/evidence/screens', import.meta.url));
@@ -63,7 +63,7 @@ test('a feature goes from intake to completed, surviving a killed service while 
 
   await createAndStart(page);
   await putAway(page, 'G1');
-  await noAxeViolations(page, 'live flow at G1');
+  await noAxeViolations(page, 'visual flow at G1');
   await page.screenshot({ path: join(screens, '01-live-flow-g1.png') });
   await approve(page, 'G1');
 
@@ -91,14 +91,14 @@ test('a feature goes from intake to completed, surviving a killed service while 
   await approve(page, 'G4');
   await putAway(page, 'G5');
 
-  await button(page, 'Pause').click();
+  await more(page, 'Pause');
   await expect(button(page, 'Resume')).toBeVisible();
 
   await kill();
-  await expect(page.getByText('Disconnected, retrying')).toBeVisible();
+  await expect(page.getByRole('alert')).toBeVisible();
   await page.goto('about:blank');
   await page.goto(await start());
-  await expect(page.getByText('was WAITING GATE')).toBeVisible();
+  await expect(page.getByText('before the pause: waiting gate')).toBeVisible();
   await button(page, 'Resume').click();
 
   await review(page, 'G5');
@@ -115,14 +115,29 @@ test('a feature goes from intake to completed, surviving a killed service while 
 
   await expect(page.getByTestId('spending')).toBeVisible();
 
-  await details(page, 'Documents');
-  await expect(page.getByRole('navigation', { name: 'Documents' }).getByRole('button')).not.toHaveCount(0);
-  await page.getByRole('navigation', { name: 'Documents' }).getByRole('button', { name: /^Requirements/ }).click();
+  await details(page, 'Artifacts');
+  await expect(page.getByRole('navigation', { name: 'Artifacts' }).getByRole('button')).toHaveCount(9);
+  await page.getByRole('navigation', { name: 'Artifacts' }).getByRole('button', { name: /^Requirements/ }).click();
   await expect(page.getByRole('article')).toContainText('Approved at G1');
-  await noAxeViolations(page, 'documents');
-  await page.screenshot({ path: join(screens, '06-documents.png') });
+  await expect(page.getByRole('article')).toContainText('What it covers');
+  await noAxeViolations(page, 'artifacts');
+  await page.screenshot({ path: join(screens, '06-artifacts.png') });
+  await button(page, 'View artifact').click();
+  await expect(page.getByRole('dialog').getByRole('table')).toBeVisible();
+  await noAxeViolations(page, 'artifact, formatted');
+  await page.screenshot({ path: join(screens, '08-artifact-dialog.png') });
+  await page.getByRole('tab', { name: 'Raw' }).click();
+  await expect(page.getByTestId('raw')).toContainText('| REQ-001 |');
+  await noAxeViolations(page, 'artifact, raw');
+  await page.keyboard.press('Escape');
+
+  // A simulated iteration has code with a pipeline too.
+  await details(page, 'Code');
+  await expect(page.getByRole('list', { name: 'Changed backend files' })).toContainText('.gitlab-ci.yml');
+  await noAxeViolations(page, 'simulated code');
+  await page.screenshot({ path: join(screens, '09-code.png') });
   const downloading = page.waitForEvent('download');
-  await button(page, 'Export package').click();
+  await more(page, 'Export package');
   expect((await downloading).suggestedFilename()).toBe('I-0001-saved-bookmarks.zip');
 
   await button(page, 'Workspaces').click();
@@ -141,9 +156,9 @@ test('a decision made against a stale view is refused and the person is told', a
   const other = await context.newPage();
   await other.goto(new URL('/', url).href);
   await putAway(other, 'G1');
-  await button(other, 'Pause').click();
+  await more(other, 'Pause');
   await button(other, 'Resume').click();
-  await expect(button(other, 'Pause')).toBeVisible();
+  await expect(button(other, 'Resume')).toBeHidden();
 
   await button(page, 'Approve').click();
   await expect(page.getByRole('alert')).toContainText('Nothing was changed');
@@ -168,7 +183,7 @@ test('an approval goes to the iteration the person was looking at, even if a new
   await button(page, 'Create iteration').click();
   await button(page, 'Start').click();
   await review(page, 'G1');
-  // The reviewer's page knows about the newer one by now. The queue behind the dialog is folded away on the live flow.
+  // The reviewer's page knows about the newer one by now. The queue behind the dialog is folded away on the visual flow.
   await expect(reviewer.getByText('Work queue, 2 items')).toBeAttached();
 
   await reviewer.getByRole('dialog').getByRole('button', { name: 'Approve', exact: true }).click();
@@ -210,7 +225,7 @@ test('a canceled iteration comes back from the package that was exported with it
   await page.getByText('Log', { exact: true }).click();
   await expect(page.getByLabel('Event log')).toContainText('gate.opened');
 
-  await button(page, 'Cancel iteration').click();
+  await more(page, 'Cancel iteration');
   await expect(page.getByRole('checkbox', { name: /Export the package first/ })).toBeChecked();
   await noAxeViolations(page, 'cancel dialog');
   const downloading = page.waitForEvent('download');

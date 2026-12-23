@@ -36,10 +36,10 @@ export const RecommendationSchema: z.ZodType<Recommendation, Recommendation> = z
   simulated: z.boolean(),
   requirements_revision: text,
   missing_information: z.array(text),
-  backend: Organization,
-  topology: z.strictObject({ recommended: text, rationale: text, options: z.array(Option).min(1) }),
-  patterns: z.strictObject({ recommended: z.array(text), options: z.array(Option) }),
-  frontend: Organization,
+  backend: Organization.optional(),
+  topology: z.strictObject({ recommended: text, rationale: text, options: z.array(Option).min(1) }).optional(),
+  patterns: z.strictObject({ recommended: z.array(text), options: z.array(Option) }).optional(),
+  frontend: Organization.optional(),
 });
 
 const Assessed = z.strictObject({ affected: z.boolean(), rationale: text });
@@ -48,6 +48,8 @@ export const ImpactSchema = z.strictObject({ specification: Assessed, architectu
 export const PhaseOutputSchema = z.strictObject({
   /** Discovery of a brownfield iteration: the facts the engine itself acts on. */
   baseline: z.strictObject({ database: z.enum(['oracle', 'none', 'other', 'unknown']) }).optional(),
+  /** Requirements: which parts have to be built. */
+  scope: z.strictObject({ builds: z.enum(['both', 'backend', 'frontend']), reason: text }).optional(),
   /** Requirements of a defect fix: which later stages the defect touches. */
   impact: ImpactSchema.optional(),
   /** The document a person will read and approve. Kept exactly as produced, so it is not trimmed. */

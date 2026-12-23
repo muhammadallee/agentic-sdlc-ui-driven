@@ -65,7 +65,7 @@ function scripted(request: AgentRequest<unknown>): unknown {
     return { remaining: [] };
   } else if (p.includes('Turn the intake below into a requirements document')) {
     note('requirements');
-    return { document: '# Requirements\n\nREQ-001 A person can see their saved links.' };
+    return { document: '# Requirements\n\nREQ-001 A person can see their saved links.', scope: { builds: 'both', reason: 'r' } };
   } else if (p.includes('Recommend a backend organisation')) {
     note('assess');
     return {

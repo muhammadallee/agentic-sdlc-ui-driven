@@ -1,5 +1,5 @@
 /**
- * Two separate Mission Control services with separate data, sharing only a git remote.
+ * Two separate services with separate data, sharing only a git remote.
  *
  * Set AGENTIC_E2E_LINUX to the name of a WSL distribution to run the second computer on Linux (AC-24).
  * The distribution needs a user `tester`, Node at /opt/node and this branch checked out and built at /home/tester/work.
@@ -11,7 +11,7 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { approve, button, describe, firstIteration, putAway, review } from './helpers.ts';
+import { approve, button, describe, firstIteration, more, putAway, review } from './helpers.ts';
 
 const script = fileURLToPath(new URL('../../api/test/fixtures/e2e-handoff-service.ts', import.meta.url));
 const linux = process.env.AGENTIC_E2E_LINUX;
@@ -88,8 +88,8 @@ async function noAxeViolations(page: Page, where: string) {
 test('over the spending limit, raised by a person, handed off and finished on another computer', async ({ page, browser }) => {
   await page.goto(await serve('laptop'));
   await firstIteration(page, 'Links');
-  await describe(page, 'Saved links', 'Show my saved links.');
   await page.getByRole('radio', { name: /^Live/ }).check();
+  await describe(page, 'Saved links', 'Show my saved links.');
   await button(page, 'Create iteration').click();
   await button(page, 'Start').click();
 
@@ -115,7 +115,7 @@ test('over the spending limit, raised by a person, handed off and finished on an
 
   // Only offered once nothing is running.
   await expect(button(page, 'Hand off to another computer')).toBeDisabled();
-  await button(page, 'Pause').click();
+  await more(page, 'Pause');
   await expect(state(page)).toHaveText('PAUSED');
   const downloading = page.waitForEvent('download');
   await button(page, 'Hand off to another computer').click();
