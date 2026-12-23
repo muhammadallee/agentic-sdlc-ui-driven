@@ -86,6 +86,19 @@ describe('browser attacks', () => {
   it.each(['evil.example', `evil.example:${PORT}`, '127.0.0.1:9999'])('refuses Host %s (DNS rebinding)', async (badHost) => {
     expect((await get('/api/v1/iterations', { host: badHost })).statusCode).toBe(403);
   });
+  it('accepts its own page when an extension has rewritten Origin, going by what the browser says', async () => {
+    const rewritten = { origin: 'http://127.0.0.1', 'sec-fetch-site': 'same-origin' };
+    expect((await get('/api/v1/session', rewritten)).statusCode).toBe(200);
+    expect((await post('/api/v1/workspaces', { name: 'x' }, rewritten)).statusCode).toBe(201);
+    expect((await post('/api/v1/workspaces', { name: 'y' }, { ...rewritten, 'x-csrf-token': '' })).statusCode).toBe(403);
+    expect((await get('/api/v1/session', { ...rewritten, host: 'evil.example' })).statusCode).toBe(403);
+  });
+  it.each(['same-site', 'cross-site', 'none', ''])('refuses a foreign Origin when the browser says %j', async (site) => {
+    expect((await get('/api/v1/session', { origin: 'http://127.0.0.1', 'sec-fetch-site': site })).statusCode).toBe(403);
+  });
+  it.each(['same-site', 'cross-site'])('refuses a %s request even when Origin was rewritten to look like ours', async (site) => {
+    expect((await post('/api/v1/workspaces', { name: 'x' }, { 'sec-fetch-site': site })).statusCode).toBe(403);
+  });
   it('refuses to exchange a launch token for another origin', async () => {
     const res = await app.inject({ method: 'POST', url: '/api/v1/session', headers: { host, origin: 'https://evil.example' }, payload: { token: auth.issueLaunchToken({ id: 'x', role: 'owner' }) } });
     expect(res.statusCode).toBe(403);

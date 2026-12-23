@@ -1037,3 +1037,14 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: No focus mark at all (keyboard users would be lost). Remembering the open queue on the live flow for ever (the owner asked for it to fold on arrival).
 - Impact: The lists of documents and code are one click further away. Tooltips in the flow are not shown for keyboard focus; the same text is in the panel below the graph.
 - Revisit when: Errors are wanted beside the control that caused them instead.
+
+## AUTO-ADR-091: The browser's own word decides whether a request is ours
+
+- Status: Accepted (auto-default)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: The page was blank on 127.0.0.1 but worked on localhost. How can the origin check stay strict and still work?
+- Context: A browser extension rewrote the `Origin` header to `http://127.0.0.1`, without the port, on every request to that address. The service then refused its own script and stylesheet with 403 `bad_origin`.
+- Decision: When a request has an `Origin` and the browser also sends `Sec-Fetch-Site`, that header decides: only `same-origin` is accepted. Without it, `Origin` must match exactly, as before. The checks on Host, session and CSRF token are unchanged.
+- Alternatives considered: Accepting `http://127.0.0.1` without a port (any other local page affected by the same extension would pass). Dropping the origin check (loses a layer). Asking people to turn the extension off (it would come back with the next one).
+- Impact: Mission Control works beside such extensions. A page on another port of this computer is refused even if its `Origin` was rewritten to look like ours.
+- Revisit when: Mission Control is opened to other computers; browsers do not send `Sec-Fetch-Site` over plain HTTP there.

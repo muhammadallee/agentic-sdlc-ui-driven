@@ -54,7 +54,11 @@ export function buildServer(options: ServerOptions) {
     const hosts = allowedHosts();
     if (!hosts.includes(req.headers.host ?? '')) return fail(reply, 403, 'bad_host', 'this service only answers on its loopback address');
     const origin = req.headers.origin;
-    if (origin !== undefined && !hosts.some((h) => origin === `http://${h}`)) return fail(reply, 403, 'bad_origin', 'cross-origin requests are not allowed');
+    // Some extensions (Page Assist, for one) rewrite Origin on 127.0.0.1. Sec-Fetch-Site is set by the browser itself
+    // and no page can forge it, so it decides when it is there; Host was checked above.
+    const site = req.headers['sec-fetch-site'];
+    const ours = site === undefined ? hosts.some((h) => origin === `http://${h}`) : site === 'same-origin';
+    if (origin !== undefined && !ours) return fail(reply, 403, 'bad_origin', 'cross-origin requests are not allowed');
     reply.header('x-content-type-options', 'nosniff');
     reply.header('x-frame-options', 'DENY');
     reply.header('content-security-policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'");

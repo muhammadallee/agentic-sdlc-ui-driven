@@ -391,3 +391,7 @@
 004 | background | low | Cost | Early tests could make a few paid Claude calls
 = Only short, cheap and limited runs were allowed.
 > This applied to the first milestone only.
+
+091 | background | low | Security | The page also works when an extension changes where requests seem to come from
+= Mission Control goes by what the browser itself says about a request, which web pages cannot fake.
+> The page no longer stays blank on 127.0.0.1. Other sites are still refused.

@@ -89,3 +89,9 @@ At the owner's request (AUTO-ADR-089 and 090): the exported zip can be imported,
 Verified locally: engine 1,326 passed and 5 skipped in three parts run together (one test timed out there and one stub had to be completed; both files were rerun and passed), API 96, CLI 19, UI 96, browser tests 17, lint, types, schemas and the decision page clean. The live flow was looked at by eye at 1280, 1920 and 2560px. The browser tests overwrite older evidence screenshots; those were put back.
 
 Known limits: iteration numbers still clash between computers, so a package is refused where its number belongs to another iteration. A live iteration that was canceled cannot be moved to another computer, because canceling keeps the writer lease; hand it off instead. Nothing was sent to a real Claude, GitLab or Oracle. The same files as before are left out of the commit.
+
+## Checkpoint · 23 December, blank page on 127.0.0.1 (Claude)
+
+The owner's 403 was reproduced in their own Chrome: an extension rewrote `Origin` without the port, so the service refused its own assets. The check in api/src/server.ts now goes by `Sec-Fetch-Site` when the browser sends it (AUTO-ADR-091). The API still listens on this computer only.
+
+Verified locally: API 103, browser tests 17, lint, types and the decision page clean, and the page loaded in the owner's Chrome with the extension active. Engine, CLI and UI unit tests were not rerun; their code did not change.
