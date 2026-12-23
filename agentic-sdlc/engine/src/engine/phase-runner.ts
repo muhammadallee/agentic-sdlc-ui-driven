@@ -6,6 +6,7 @@
  */
 import { z } from 'zod';
 import type { Recommendation } from '../architecture/catalogue.ts';
+import { ServiceFit, type CatalogueContext } from '../catalogue/fit.ts';
 import type { IterationDoc, PhaseName } from './types.ts';
 
 /** Records the agent runs of a phase and refuses to start one once the iteration's spending limit is reached. */
@@ -24,6 +25,8 @@ export interface PhaseContext {
   findings: string | null;
   signal: AbortSignal;
   agents?: AgentRuns;
+  /** The services that exist, for the stages in which the architect decides about them. */
+  catalogue?: CatalogueContext;
 }
 
 const text = z.string().trim().min(1);
@@ -46,8 +49,12 @@ const Assessed = z.strictObject({ affected: z.boolean(), rationale: text });
 export const ImpactSchema = z.strictObject({ specification: Assessed, architecture: Assessed });
 
 export const PhaseOutputSchema = z.strictObject({
+  /** The architect's advice on which service the work belongs in. */
+  service_fit: ServiceFit.optional(),
+  /** Merge: whether the backend changed, and the API contracts its merged code holds. Absent when that was not looked at. */
+  delivered: z.strictObject({ backend: z.boolean(), contracts: z.array(z.strictObject({ path: text, text: z.string() })) }).optional(),
   /** Discovery of a brownfield iteration: the facts the engine itself acts on. */
-  baseline: z.strictObject({ database: z.enum(['oracle', 'none', 'other', 'unknown']) }).optional(),
+  baseline: z.strictObject({ database: z.enum(['oracle', 'none', 'other', 'unknown']), requirements: Assessed.optional() }).optional(),
   /** Requirements: which parts have to be built. */
   scope: z.strictObject({ builds: z.enum(['both', 'backend', 'frontend']), reason: text }).optional(),
   /** Requirements of a defect fix: which later stages the defect touches. */
@@ -73,7 +80,9 @@ export class PhaseBlockedError extends Error {
 }
 
 /** What each phase must return in addition to its document. */
-const REQUIRED: Partial<Record<PhaseName, 'questions' | 'recommendation' | 'verification' | 'baseline'>> = {
+const REQUIRED: Partial<Record<PhaseName, 'questions' | 'recommendation' | 'verification' | 'baseline' | 'service_fit'>> = {
+  service_fit: 'service_fit',
+  service_check: 'service_fit',
   discovery: 'baseline',
   specify: 'questions',
   architecture_assess: 'recommendation',

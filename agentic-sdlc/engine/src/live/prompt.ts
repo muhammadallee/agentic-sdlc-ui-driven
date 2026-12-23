@@ -1,5 +1,6 @@
 /** The parts of an agent prompt that every live phase shares. */
 import { rolesOf } from '../engine/scope.ts';
+import { choiceInWords } from '../catalogue/fit.ts';
 import type { PhaseContext } from '../engine/phase-runner.ts';
 import { loadGuidelines, stagesFor } from '../guidelines/guidelines.ts';
 
@@ -25,6 +26,7 @@ export function preamble(guidelinesDir: string, ctx: PhaseContext): string {
     RULES,
     ...guidelines,
     ...(only && more.length === 0 ? [`This iteration builds only a ${only}. There is no ${other}: do not design, plan or ask about one, and leave out what the guidelines say about it.`] : []),
+    ...(ctx.doc.service?.decision && only !== 'frontend' ? [choiceInWords(ctx.doc.service.decision)] : []),
     ...(fixes.length > 0 ? [`A person reviewed an earlier version and asked for these changes. They take precedence over the guidelines:\n${fixes.join('\n')}`] : []),
   ].join('\n\n');
 }

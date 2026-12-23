@@ -174,6 +174,21 @@ export function buildServer(options: ServerOptions) {
     return engine.runOracleCheck(actorOf(req), req.params.id);
   });
 
+  // The service catalogue, over all workspaces, with the API contract of each service.
+  app.get('/api/v1/services', () => engine.services());
+  app.get<{ Params: { id: string } }>('/api/v1/services/:id', (req) => engine.service(req.params.id));
+  app.put<{ Params: { id: string } }>('/api/v1/services/:id', { bodyLimit: 4 * 1024 * 1024 }, (req) => {
+    keyOf(req);
+    return engine.editService(actorOf(req), req.params.id, bodyOf(req));
+  });
+  app.get<{ Params: { id: string }; Querystring: { version?: string } }>('/api/v1/services/:id/openapi', (req, reply) => {
+    const { version } = req.query;
+    if (version !== undefined && !/^[1-9]\d{0,8}$/.test(version)) throw new EngineError('invalid', 'version must be a whole number');
+    const contract = engine.serviceContract(req.params.id, version === undefined ? undefined : Number(version));
+    // The id is a slug the engine made, so it is safe in a file name.
+    return reply.header('content-type', 'application/json; charset=utf-8').header('content-disposition', `attachment; filename="${engine.service(req.params.id).id}-openapi.json"`).send(JSON.stringify(contract, null, 2));
+  });
+
   app.get('/api/v1/iterations', () => engine.listIterations());
   app.get<{ Params: { id: string } }>('/api/v1/iterations/:id', (req) => engine.getIteration(req.params.id));
   app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/architecture/recommendations', (req) => {
@@ -274,6 +289,7 @@ export function buildServer(options: ServerOptions) {
   command('manual-fix/capture', () => ({ type: 'capture_fix' }));
   command('manual-fix/authorize', () => ({ type: 'authorize_new_run' }));
   command('architecture/selection', (selection) => ({ type: 'select_architecture', selection }));
+  command('service/decision', (decision) => ({ type: 'decide_service', decision }));
   command('gates/:gateId/decision', (decision, p) => ({ type: 'decide_gate', gate_id: p.gateId, decision }));
 
   app.get<{ Querystring: { after?: string } }>('/api/v1/events', (req, reply) => {

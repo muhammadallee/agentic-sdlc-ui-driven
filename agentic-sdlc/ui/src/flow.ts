@@ -1,5 +1,5 @@
 /** The delivery flow as the graph shows it. Everything here is read from the iteration and its journal; nothing is estimated. */
-import type { GateId, Iteration, IterationWork, PhaseName } from './types.ts';
+import type { GateId, Iteration, IterationWork, PhaseName, Question } from './types.ts';
 
 export type StageState = 'done' | 'active' | 'gate' | 'failed' | 'skipped' | 'pending';
 export interface Stage {
@@ -27,23 +27,42 @@ export const isMoving = (iteration: Pick<Iteration, 'state'>) => WORKING.has(ite
 export const needsPerson = (iteration: Pick<Iteration, 'state'>) =>
   ['WAITING_GATE', 'WAITING_CLARIFICATION', 'REAPPROVAL_REQUIRED', 'MANUAL_FIX_REQUIRED', 'BLOCKED'].includes(iteration.state);
 
+/** The questions a person is asked right now. */
+export function askedQuestions(i: Pick<Iteration, 'state' | 'waiting_for' | 'questions' | 'service'>): Question[] {
+  if (i.state !== 'WAITING_CLARIFICATION') return [];
+  return (i.waiting_for === 'questions' ? i.questions?.items : i.waiting_for === 'service_questions' ? i.service?.questions : null) ?? [];
+}
+
 /** The stages an iteration goes through, with the gate that closes each one. */
 interface Step { label: string; name: string; gate?: GateId; phases: PhaseName[] }
+const REQUIREMENTS: Step = { label: 'Reqs', name: 'Requirements', gate: 'G1', phases: ['requirements'] };
 const STEPS: Step[] = [
   { label: 'Intake', name: 'Intake', phases: [] },
-  { label: 'Reqs', name: 'Requirements', gate: 'G1', phases: ['requirements'] },
   { label: 'Spec', name: 'Specification', gate: 'G2', phases: ['specify', 'clarify_apply'] },
   { label: 'Arch', name: 'Architecture', gate: 'G3', phases: ['architecture_assess', 'architecture_design'] },
   { label: 'Plan', name: 'Planning', gate: 'G4', phases: ['planning'] },
   { label: 'Build', name: 'Implementation and verification', gate: 'G5', phases: ['implementation', 'verification'] },
   { label: 'Release', name: 'Merge', phases: ['merge'] },
 ];
-type Progress = Pick<Iteration, 'flow' | 'gates' | 'phases' | 'reapproval'>;
+type Placed = Pick<Iteration, 'service' | 'flow' | 'phases' | 'first_service' | 'scope'>;
+/** Whether it is said anywhere in which service the work belongs. */
+const placesService = (i: Placed) => Boolean(i.phases.service_fit ?? i.service?.decision) || (i.first_service === true && i.scope?.builds !== 'frontend');
+/** The start of the flow in the order it really happens: where the work belongs is decided before or after the requirements. */
+function opening<T>(i: Placed, service: T, baseline: T, requirements: T): T[] {
+  const late = i.service?.first?.action === 'unsure';
+  const [s, b] = [placesService(i) ? [service] : [], i.flow === 'brownfield' ? [baseline] : []];
+  return !late ? [...s, ...b, requirements] : i.service?.adds_baseline ? [requirements, ...s, ...b] : [...b, requirements, ...s];
+}
+type Progress = Pick<Iteration, 'first_service' | 'scope' | 'service' | 'flow' | 'gates' | 'phases' | 'reapproval'>;
 /** The steps of this iteration, and which one it is at. -1 when all of them are done. */
 export function progress(iteration: Progress): { steps: Step[]; done: boolean[]; current: number } {
-  const steps = iteration.flow === 'brownfield' ? [...STEPS.slice(0, 1), { label: 'Baseline', name: 'Existing system', gate: 'G0' as const, phases: ['discovery' as const] }, ...STEPS.slice(1)] : STEPS;
+  const steps: Step[] = [
+    ...STEPS.slice(0, 1),
+    ...opening<Step>(iteration, { label: 'Service', name: 'Service', phases: [] }, { label: 'Baseline', name: 'Existing system', gate: 'G0', phases: ['discovery'] }, REQUIREMENTS),
+    ...STEPS.slice(1),
+  ];
   const reopened = new Set((iteration.reapproval?.gates ?? []).map((g) => g.id));
-  const done = steps.map((s) => (s.gate ? Boolean(iteration.gates[s.gate]) && !reopened.has(s.gate) : s.phases.every((p) => iteration.phases[p].status === 'SUCCEEDED')));
+  const done = steps.map((s) => (s.gate ? Boolean(iteration.gates[s.gate]) && !reopened.has(s.gate) : s.phases.every((p) => iteration.phases[p]?.status === 'SUCCEEDED') && !(s.label === 'Service' && !iteration.service?.decision && !iteration.first_service)));
   return { steps, done, current: done.indexOf(false) };
 }
 /** The step to look at: the one the work is at, or the last one once everything is done. */
@@ -69,8 +88,9 @@ export function elapsedIn(work: IterationWork | null, phases: readonly PhaseName
 
 interface Definition { id: string; label: string; title: string; icon: string; phases: PhaseName[]; gate?: GateId; about: string }
 const BASELINE: Definition = { id: 'baseline', label: 'Baseline', title: 'Existing system', icon: 'manage_search', phases: ['discovery'], gate: 'G0', about: 'The existing code is read and described before anything is planned.' };
+const SERVICE: Definition = { id: 'service', label: 'Service', title: 'Service', icon: 'hub', phases: ['service_fit'], about: 'The architect compares the request with the services that exist, and a person decides where the work belongs. If the request does not say enough, that waits until the requirements are approved.' };
+const REQS: Definition = { id: 'reqs', label: 'Reqs', title: 'Requirements', icon: 'checklist_rtl', phases: ['requirements'], gate: 'G1', about: 'The request becomes numbered requirements with acceptance criteria.' };
 const FOUNDATION: Definition[] = [
-  { id: 'reqs', label: 'Reqs', title: 'Requirements', icon: 'checklist_rtl', phases: ['requirements'], gate: 'G1', about: 'The request becomes numbered requirements with acceptance criteria.' },
   { id: 'spec', label: 'Spec', title: 'Specification', icon: 'draw', phases: ['specify', 'clarify_apply'], gate: 'G2', about: 'The specification is written, and open questions are put to a person.' },
   { id: 'arch', label: 'Arch', title: 'Architecture', icon: 'account_tree', phases: ['architecture_assess', 'architecture_design'], gate: 'G3', about: 'Options are compared, a person chooses, and the design is written.' },
   { id: 'plan', label: 'Plan', title: 'Planning', icon: 'view_timeline', phases: ['planning'], gate: 'G4', about: 'The work is split into packages that say which files they may change.' },
@@ -80,7 +100,7 @@ const TODAY: Record<StageState, string> = { done: 'DONE', active: 'ACTIVE', gate
 
 export function buildFlow(iteration: Iteration, work: IterationWork | null): { stages: Stage[]; edges: Edge[]; completed: number } {
   const { gates, state } = iteration;
-  const status = (p: PhaseName) => iteration.phases[p].status;
+  const status = (p: PhaseName) => iteration.phases[p]?.status ?? 'PENDING';
   const reopened = new Set(state === 'REAPPROVAL_REQUIRED' ? (iteration.reapproval?.gates ?? []).map((g) => g.id) : []);
 
   /** The state of a stage from its phases, and the gate after them if it has one. */
@@ -95,7 +115,28 @@ export function buildFlow(iteration: Iteration, work: IterationWork | null): { s
     if (!gate && all.every((s) => s === 'SUCCEEDED' || s === 'SKIPPED')) return 'done';
     return 'pending';
   }
-  const problem = (phases: PhaseName[]) => phases.map((p) => iteration.phases[p].error).find(Boolean);
+  const problem = (phases: PhaseName[]) => phases.map((p) => iteration.phases[p]?.error).find(Boolean);
+
+  /** Two looks at the same question: at the request, and at the approved requirements. */
+  function serviceStage(d: Definition): Stage {
+    const phases: PhaseName[] = ['service_fit', 'service_check'];
+    const present = phases.filter((p) => iteration.phases[p]);
+    const { decision, earlier, first } = iteration.service ?? {};
+    const waiting = state === 'WAITING_CLARIFICATION' && (iteration.waiting_for === 'service_decision' || iteration.waiting_for === 'service_questions') ? iteration.waiting_for : null;
+    const own: StageState = waiting ? 'gate' : present.some((p) => status(p) === 'FAILED' || status(p) === 'BLOCKED') ? 'failed' : present.some((p) => status(p) === 'RUNNING') ? 'active'
+      : decision || (iteration.first_service && present.length === 0) ? 'done' : 'pending';
+    const said = !decision ? null : `${decision.action === 'enhance' ? `Extends ${decision.service?.name ?? 'an existing service'}` : decision.action === 'new' ? `Builds a new service, ${decision.name ?? ''}` : 'Changes no service'}.${decision.actor_id === 'engine' ? ' The approved requirements need no backend.' : ` Decided by ${decision.actor_id}.`}${iteration.phases.service_check?.status === 'PENDING' ? ' It is checked again once the requirements are approved.' : ''}`;
+    return {
+      id: d.id, label: d.label, title: d.title, zone: 'Foundation', icon: d.icon, state: own, left: 0, top: 50, elapsed: elapsedIn(work, phases),
+      badge: waiting === 'service_questions' ? 'QUESTIONS' : waiting ? 'YOUR CHOICE' : TODAY[own],
+      description: own === 'failed' ? (problem(present) ?? iteration.blocker ?? 'It stopped and needs a person.')
+        : waiting === 'service_questions' ? 'The request does not say enough to tell where it belongs. Answer the questions first.'
+          : waiting ? (earlier ? 'The approved requirements point to another place. Decide again to continue.' : 'Decide where the work belongs to continue.')
+            : said ?? (present.length === 0 && iteration.first_service ? 'There were no services yet when this started, so it becomes the first one.'
+              : first?.action === 'unsure' ? 'The request does not say enough. The architect looks again once the requirements are approved.' : d.about),
+      ...(waiting === 'service_questions' ? { opens: 'question' as const } : {}),
+    };
+  }
 
   const intake: Stage = {
     id: 'intake', label: 'Intake', title: 'Intake', zone: 'Foundation', icon: 'move_to_inbox', left: 0, top: 50, elapsed: null,
@@ -103,8 +144,9 @@ export function buildFlow(iteration: Iteration, work: IterationWork | null): { s
       ? { state: 'gate' as const, badge: 'READY', description: 'The request is recorded. Press Start when you want the work to begin.' }
       : { state: 'done' as const, badge: 'DONE', description: 'The request is recorded and the work has started.' }),
   };
-  const chain = iteration.flow === 'brownfield' ? [BASELINE, ...FOUNDATION] : FOUNDATION;
+  const chain = [...opening(iteration, SERVICE, BASELINE, REQS), ...FOUNDATION];
   const foundation = [intake, ...chain.map((d): Stage => {
+    if (d.id === 'service') return serviceStage(d);
     let own = stateOf(d.phases, d.gate);
     if (state === 'WAITING_CLARIFICATION' && ((d.id === 'spec' && iteration.waiting_for === 'questions') || (d.id === 'arch' && iteration.waiting_for === 'architecture_selection'))) own = 'gate';
     const decision = d.gate && gates[d.gate];

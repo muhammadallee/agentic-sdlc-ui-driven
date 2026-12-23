@@ -8,6 +8,8 @@ export type { ProvisionPlan, PlanItem } from './gitlab/provision.ts';
 export type { ArtifactVersion } from './engine/engine.ts';
 export { claudeAgent } from './live/runner.ts';
 export { createLiveService, oracleCheckFor, releaseClaim, type LiveService } from './live/service.ts';
+export type { ContractVersion, ServiceDetail, ServiceView } from './catalogue/store.ts';
+export type { ServiceChoice, ServiceFit } from './catalogue/fit.ts';
 export type { SourceReport, Sources } from './live/source.ts';
 export type { RepositoryChange } from './live/changes.ts';
 export type { ManualFixImport, ManualFixRepository } from './live/manual-fix.ts';

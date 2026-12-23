@@ -1,6 +1,6 @@
 import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
-import { currentStep, needsPerson } from '../flow.ts';
+import { askedQuestions, currentStep, needsPerson } from '../flow.ts';
 import type { Iteration, Workspace } from '../types.ts';
 import { StatusPill } from './StatusPill.tsx';
 import { button } from './ui.ts';
@@ -27,7 +27,7 @@ function next(i: Iteration): string {
   if (i.handed_off_at) return 'Continues on another computer.';
   switch (i.state) {
     case 'WAITING_GATE': return `Gate ${i.gate?.id ?? ''} is waiting for a decision.`;
-    case 'WAITING_CLARIFICATION': return i.waiting_for === 'architecture_selection' ? 'The architecture is waiting to be chosen.' : `${i.questions?.items.filter((q) => !q.answer).length ?? 0} questions are waiting for an answer.`;
+    case 'WAITING_CLARIFICATION': return i.waiting_for === 'service_decision' ? 'Which service the work belongs in is waiting to be decided.' : i.waiting_for === 'architecture_selection' ? 'The architecture is waiting to be chosen.' : `${askedQuestions(i).filter((q) => !q.answer).length} questions are waiting for an answer.`;
     case 'BLOCKED': return `Stopped: ${i.blocker ?? 'it needs a person.'}`;
     case 'MANUAL_FIX_REQUIRED': return 'Verification still fails, and the code needs a person.';
     case 'REAPPROVAL_REQUIRED': return 'Something that was approved has changed.';

@@ -447,3 +447,27 @@
 104 | background | low | Ways of working | Approve waits until the page knows what you have read
 = If that cannot be checked, the page says so and the service decides.
 > A tick beside an artifact now means the service has counted it.
+
+105 | useful | medium | Product design | An existing repository belongs to one workspace
+= The tool refuses a repository that another workspace uses, and tells you which one.
+> Start work on that code in the workspace that has it.
+
+106 | first | high | Product design | One list of all services, with their API contracts
+= It is updated after each merge, from the code or else from the approved design. You can correct it.
+> Enter the addresses where services run yourself. An exported package does not include the list.
+
+107 | first | high | Ways of working | The architect first checks if a service exists already
+= It advises to extend a service or build a new one. You decide, with a reason if you disagree.
+> Each iteration with a backend has one more decision and one more agent run.
+
+108 | useful | medium | Ways of working | Work moves to the workspace of the service it extends
+= The code is there, so the iteration goes there too. The page tells you before you confirm.
+> The settings and spending of that workspace apply from then on.
+
+109 | first | high | Ways of working | The architect can say it is not sure yet
+= It then asks about your business, and looks again once you approve the requirements. You decide once.
+> You are asked a second time only if the requirements point to another service. Each iteration has one more agent run.
+
+110 | useful | medium | Ways of working | Existing code is read before it is extended, even late
+= If you choose the service after G1, its code is read then, and you approve what was found.
+> You approve the requirements again only if the code shows they have to change.

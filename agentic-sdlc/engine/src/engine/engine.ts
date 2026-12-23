@@ -13,10 +13,10 @@ import { forExistingSystem, onlyFor, simulatedRecommendation, validateSelection 
 import { MutationEnvelope, OracleProfileRef } from '../contracts/index.ts';
 import { ORACLE_URL } from '../contracts/oracle-url.ts';
 import { ConnectionsPatch, SharedGitLab, SharedOracle, WorkspaceDatabase, type Connections } from './connections.ts';
-import { inspectSource, readSources, SourceInput, withoutCredential, writeSource, writtenRemote, type SourceReport, type Sources } from '../live/source.ts';
+import { inspectSource, readContract, readSources, repositoryName, SourceInput, withoutCredential, writeSource, writtenRemote, type SourceReport, type Sources } from '../live/source.ts';
 import { parsePlanBlock } from '../live/work-packages.ts';
 import { rolesOf, scopeFromText } from './scope.ts';
-import { hasSimulatedCode, simulatedArtifact, simulatedChanges, simulatedFiles } from './simulation.ts';
+import { hasSimulatedCode, simulatedArtifact, simulatedChanges, simulatedFiles, simulatedServices, statements } from './simulation.ts';
 import { buildPackage, openPackage } from '../portable/package.ts';
 import { workspaceGitLab, type GitLabOptions, type WorkspaceGitLab } from '../gitlab/service.ts';
 import { parseBaseUrl } from '../gitlab/client.ts';
@@ -37,9 +37,13 @@ import { resolveTransition, TransitionError } from '../state/machine.ts';
 import type { Role } from '../state/states.ts';
 import { iterationTransitions, phaseTransitions } from '../state/transitions.ts';
 import { EngineError } from './errors.ts';
+import { parseDrafts, renderDrafts } from '../catalogue/drafts.ts';
+import { decideService, simulatedFit, stillStands, type CatalogueContext, type ServiceChoice, type ServiceFit } from '../catalogue/fit.ts';
+import { parseContract, type OpenApi } from '../catalogue/openapi.ts';
+import { holdsExistingCode, repositoryKey, serviceCatalogue, type NewContract, type Service, type ServiceDetail, type ServiceView } from '../catalogue/store.ts';
 import { parsePhaseOutput, PhaseBlockedError, type AgentRuns, type PhaseRunner } from './phase-runner.ts';
 import {
-  ALL_PHASES, Command, CreateIterationInput, CreateWorkspaceInput, GATE_AFTER, phasesOf,
+  ALL_PHASES, Command, CreateIterationInput, CreateWorkspaceInput, GATE_AFTER, phasesOf, stagesOf,
   type Accepted, type Actor, type EngineEvent, type GateId, type Impact, type IterationDoc, type PhaseName,
   type PhaseRecord, type Question, type Workspace,
 } from './types.ts';
@@ -131,6 +135,13 @@ export interface Engine {
   sources(workspaceId: string): Sources;
   /** Looks at a folder with a clone from GitLab and keeps it as the existing source of the workspace. Owner or operator. */
   linkSource(actor: Actor, workspaceId: string, input: unknown): Promise<SourceReport>;
+  /** Every service that was built or pointed at, over all workspaces. */
+  services(): ServiceView[];
+  service(id: string): ServiceDetail;
+  /** One version of a service's API contract, or the latest. */
+  serviceContract(id: string, version?: number): OpenApi;
+  /** Corrects what the catalogue says about a service. Owner or operator. */
+  editService(actor: Actor, id: string, input: unknown): ServiceDetail;
   /** Gives a workspace its schema and credential on the shared database. Owner or operator. */
   linkWorkspaceDatabase(actor: Actor, workspaceId: string, input: unknown): OracleReadiness;
   /** The documents and code of an iteration as one zip. */
@@ -210,7 +221,8 @@ type NextAction =
   | { kind: 'reapproval'; packet: Reapproval }
   | { kind: 'idle' }
   | { kind: 'run'; phase: PhaseName }
-  | { kind: 'ask'; waitingFor: 'questions' | 'architecture_selection' }
+  | { kind: 'ask'; waitingFor: 'questions' | 'architecture_selection' | 'service_questions' | 'service_decision' }
+  | { kind: 'no_service_check' }
   | { kind: 'open_gate'; gate: GateId }
   | { kind: 'begin_verification' }
   | { kind: 'verification_failed' }
@@ -498,9 +510,14 @@ export function openEngine(options: EngineOptions): Engine {
     }
     if (doc.state === 'FIX_REQUESTED') return { kind: 'fix_dispatch' };
     if (doc.state !== 'RUNNING' && doc.state !== 'VERIFYING') return { kind: 'idle' };
-    for (const phase of phasesOf(doc.flow)) {
+    for (const phase of stagesOf(doc)) {
       const record = doc.phases[phase];
       if (record.status === 'SUCCEEDED' || record.status === 'SKIPPED') {
+        if (phase === 'service_fit' || phase === 'service_check') {
+          if (doc.service?.questions?.some((q) => !q.answer)) return { kind: 'ask', waitingFor: 'service_questions' };
+          // Unsure is no advice to decide on. The check after the requirements always has an answer.
+          if (doc.service && !doc.service.decision && doc.service.recommendation.action !== 'unsure') return { kind: 'ask', waitingFor: 'service_decision' };
+        }
         if (phase === 'specify' && !doc.questions?.items.every((q) => q.answer)) return { kind: 'ask', waitingFor: 'questions' };
         if (phase === 'architecture_assess' && record.status !== 'SKIPPED' && !doc.architecture?.selection) return { kind: 'ask', waitingFor: 'architecture_selection' };
         const gate = GATE_AFTER[phase];
@@ -519,6 +536,8 @@ export function openEngine(options: EngineOptions): Engine {
         if (doc.state === 'RUNNING') return { kind: 'begin_verification' };
         if (record.status === 'FAILED' && record.error_class === 'verification_failed') return { kind: 'verification_failed' };
       }
+      // The approved requirements need no backend, so there is no service to look for.
+      if (phase === 'service_check' && !rolesOf(doc).includes('backend') && (record.status === 'PENDING' || record.status === 'STALE')) return { kind: 'no_service_check' };
       if (doc.mode === 'live' && !options.liveRunner) return { kind: 'block', reason: NO_LIVE_RUNNER };
       if (record.status === 'FAILED') {
         if (record.error_class === 'needs_person') return { kind: 'block', reason: record.error ?? `${phase} needs a person to look at it` };
@@ -537,7 +556,7 @@ export function openEngine(options: EngineOptions): Engine {
 
   /** Marks `target` and everything after it as needing to run again, and withdraws the approvals that covered them. */
   function invalidateFrom(doc: IterationDoc, target: PhaseName): void {
-    const order = phasesOf(doc.flow);
+    const order = stagesOf(doc);
     const from = order.indexOf(target);
     for (const phase of order.slice(from)) {
       const record = doc.phases[phase];
@@ -580,16 +599,22 @@ export function openEngine(options: EngineOptions): Engine {
           break;
         case 'ask':
           if (action.waitingFor === 'questions') doc.questions ??= { items: simulatedQuestions(doc) };
-          else {
+          else if (action.waitingFor === 'architecture_selection') {
             const all = simulatedRecommendation(sha256(doc.requirements));
-            doc.architecture ??= { recommendation: onlyFor(doc.flow === 'brownfield' ? forExistingSystem(all) : all, rolesOf(doc)), selection: null };
+            const place = placeOf(doc);
+            doc.architecture ??= { recommendation: onlyFor(place ? forExistingSystem(all, place === 'open' ? undefined : place) : all, rolesOf(doc)), selection: null };
           }
           doc.waiting_for = action.waitingFor;
-          move(doc, 'ask_clarification', ENGINE_ACTOR, [], { kind: action.waitingFor });
+          move(doc, 'ask_clarification', ENGINE_ACTOR, [], { kind: action.waitingFor, ...(action.waitingFor === 'service_decision' && doc.service?.earlier ? { again: true } : {}) });
+          break;
+        case 'no_service_check':
+          movePhase(doc, 'service_check', 'skip', ['human_skip_or_non_applicability_recorded']);
+          if (doc.service && !doc.service.decision) doc.service.decision = { action: 'none', reason: null, followed_advice: true, actor_id: ENGINE_ACTOR.id, timestamp: now() };
           break;
         case 'open_gate': {
           const hashes: Record<string, string> = {};
-          for (const artifact of Object.values(doc.artifacts)) hashes[artifact.path] = artifact.sha256;
+          // The service advice is decided on apart from the gates, so none of them asks for it.
+          for (const [phase, artifact] of Object.entries(doc.artifacts)) if (phase !== 'service_fit' && phase !== 'service_check') hashes[artifact.path] = artifact.sha256;
           doc.gate = { id: action.gate, opened_at: now(), artifact_hashes: hashes, guideline_hashes: guidelineHashes(doc, action.gate) };
           move(doc, 'open_gate', ENGINE_ACTOR, [], { gate_id: action.gate });
           break;
@@ -645,7 +670,15 @@ export function openEngine(options: EngineOptions): Engine {
     if (options.phaseDelayMs) await new Promise((r) => setTimeout(r, options.phaseDelayMs));
     await options.hooks?.beforeSideEffect?.(phase);
     const path = `artifacts/${doc.id}/${phase}.g${generation}.md`;
-    const content = simulatedArtifact(doc.scope ? doc : { ...doc, scope: simulatedScope(doc) }, phase, generation);
+    const scoped = doc.scope ? doc : { ...doc, scope: simulatedScope(doc) };
+    const fit = phase === 'service_fit' || phase === 'service_check' ? simulatedFit(
+      { ...doc, preferred: doc.preferred_service, frontend_only: scoped.scope?.builds === 'frontend' }, catalogue.offeredTo(doc.mode),
+      phase === 'service_check' ? { requirements: statements(doc.requirements), answers: (doc.service?.questions ?? []).map((q) => q.answer?.text ?? '') } : undefined,
+    ) : null;
+    const target = doc.service?.decision?.service;
+    const drafts = phase === 'architecture_design' && rolesOf(scoped).includes('backend') && doc.service?.decision?.action !== 'none'
+      ? simulatedServices(doc, target ? catalogue.offeredTo(doc.mode).find((s) => s.id === target.id) ?? null : null, target ? catalogue.contract(target.id) : null) : [];
+    const content = simulatedArtifact(fit ? { ...scoped, service: { recommendation: fit, decision: null } } : scoped, phase, generation) + (drafts.length > 0 ? `\n${renderDrafts(drafts)}\n` : '');
     const hash = sha256(content);
     // Reconcile before acting: an earlier attempt may have done this and died before committing.
     let sideEffect: 'written' | 'reconciled' = 'reconciled';
@@ -656,7 +689,7 @@ export function openEngine(options: EngineOptions): Engine {
       sideEffect = 'written';
     }
     await options.hooks?.afterSideEffect?.(phase);
-    return { path, sha256: hash, side_effect: sideEffect, output: null };
+    return { path, sha256: hash, side_effect: sideEffect, output: fit ? { content, service_fit: fit } : null };
   }
 
   /** The output an earlier attempt at this generation already saved, if it is complete and untouched. */
@@ -674,7 +707,7 @@ export function openEngine(options: EngineOptions): Engine {
   /** Hash the same bytes we pass to the runner. Never adopt edits to a reviewed generation. */
   function verifiedInputs(doc: IterationDoc): Partial<Record<PhaseName, string>> {
     const inputs: Partial<Record<PhaseName, string>> = {};
-    for (const phase of phasesOf(doc.flow)) {
+    for (const phase of stagesOf(doc)) {
       const artifact = doc.artifacts[phase];
       if (!artifact) continue;
       let bytes: Buffer;
@@ -702,7 +735,7 @@ export function openEngine(options: EngineOptions): Engine {
     let output = savedOutput(phase, path, sidecar);
     const sideEffect = output ? 'reconciled' : 'written';
     if (!output) {
-      output = parsePhaseOutput(phase, await runner.run({ doc, phase, generation, inputs, findings: doc.findings ?? null, signal, agents: agentRuns(doc.id, phase) }));
+      output = parsePhaseOutput(phase, await runner.run({ doc, phase, generation, inputs, findings: doc.findings ?? null, signal, agents: agentRuns(doc.id, phase), ...(CATALOGUE_PHASES.has(phase) ? { catalogue: catalogueFor(doc) } : {}) }));
       if (closed) throw new Error('the engine closed while this phase was running');
       const absolute = resolveInside(options.dataDir, path);
       mkdirSync(dirname(absolute), { recursive: true });
@@ -776,6 +809,18 @@ export function openEngine(options: EngineOptions): Engine {
         record.error_class = null;
         record.error = null;
         if (phase === 'verification') doc.findings = null;
+        if (phase === 'service_fit' && outcome.output?.service_fit) {
+          const fit = outcome.output.service_fit;
+          doc.service = { recommendation: fit, first: fit, decision: null, ...(fit.action === 'unsure' && fit.questions.length > 0 ? { questions: fit.questions.map((q) => ({ ...q, answer: null })) } : {}) };
+        }
+        if (phase === 'service_check' && outcome.output?.service_fit) {
+          const fit = outcome.output.service_fit;
+          const before = doc.service;
+          const decided = before?.decision ?? null;
+          const stands = before && decided && stillStands(decided, before.recommendation, fit);
+          doc.service = { ...before, recommendation: fit, decision: stands ? decided : null, ...(decided && !stands ? { earlier: decided } : {}) };
+        }
+        if (phase === 'merge') publishServices(doc, outcome.output?.delivered);
         if (phase === 'specify' && outcome.output?.questions) doc.questions = { items: outcome.output.questions.map((q) => ({ ...q, answer: null })) };
         if (phase === 'architecture_assess' && outcome.output?.recommendation) doc.architecture = { recommendation: outcome.output.recommendation, selection: null };
         if (phase === 'requirements' && !doc.scope) {
@@ -793,14 +838,77 @@ export function openEngine(options: EngineOptions): Engine {
     });
   }
 
+  const CATALOGUE_PHASES: ReadonlySet<PhaseName> = new Set(['service_fit', 'service_check', 'architecture_assess', 'architecture_design']);
+
+  /** What exists and what is being built, for the architect. */
+  function catalogueFor(doc: IterationDoc): CatalogueContext {
+    const target = doc.service?.decision?.service;
+    return {
+      services: catalogue.offeredTo(doc.mode),
+      in_progress: engine.listIterations()
+        .filter((i) => i.id !== doc.id && i.mode === doc.mode && i.state !== 'COMPLETED' && i.state !== 'CANCELED' && rolesOf(i).includes('backend') && i.service?.decision?.action !== 'none')
+        .map((i) => ({ iteration_id: i.id, title: i.title, service: i.service?.decision?.service?.name ?? i.service?.decision?.name ?? 'not decided yet' })),
+      ...(target ? { contract: catalogue.contract(target.id) } : {}),
+    };
+  }
+
+  /**
+   * Whether the place of a backend change is settled: in the existing service, in a new one, still `open` (an existing
+   * system without a decision about its service), or null when there is no existing system.
+   */
+  function placeOf(doc: IterationDoc): 'existing' | 'microservices' | 'open' | null {
+    const action = doc.service?.decision?.action;
+    if (action === 'enhance') return 'existing';
+    if (doc.flow !== 'brownfield') return null;
+    return action === 'new' ? 'microservices' : 'open';
+  }
+
+  /** Puts what a finished iteration built into the catalogue. Runs inside the transaction that records the merge. */
+  function publishServices(doc: IterationDoc, delivered: Produced['delivered']): void {
+    const decision = doc.service?.decision;
+    if (delivered?.backend === false || !rolesOf(doc).includes('backend') || decision?.action === 'none') return;
+    const design = doc.artifacts.architecture_design;
+    let drafts: ReturnType<typeof parseDrafts> = [];
+    if (design && artifactUnchanged(design.path, design.sha256)) {
+      try {
+        drafts = parseDrafts(readFileSync(resolveInside(options.dataDir, design.path), 'utf8'));
+      } catch { /* A design from before there was a catalogue. */ }
+    }
+    const contractAt = (path: string): NewContract => {
+      const file = delivered?.contracts.find((c) => c.path === path);
+      const read = file ? parseContract(file.text) : null;
+      return read?.ok ? { document: read.document, source: 'code' } : null;
+    };
+    const iteration = { id: doc.id, title: doc.title, workspace_id: doc.workspace_id, simulated: doc.mode !== 'live' };
+    const record = (service: Service | null) => {
+      if (service) emit(doc, service.history.length > 1 ? 'catalogue.service_updated' : 'catalogue.service_added', ENGINE_ACTOR, { service_id: service.id, name: service.name });
+    };
+    for (const { openapi, ...draft } of drafts) record(catalogue.publish({ iteration, draft, contract: contractAt(draft.contract_path) ?? { document: openapi, source: 'design' } }));
+    if (drafts.length > 0 || !decision) return;
+    // Without a design of its own, as in a fix that left the architecture out, only the decision and the code are known.
+    const { service } = decision;
+    const contract_path = service?.contract_path ?? 'openapi.json';
+    record(catalogue.publish({
+      iteration, contract: contractAt(contract_path), keepWords: true,
+      draft: { service_id: service?.id ?? null, name: service?.name ?? decision.name ?? doc.title.slice(0, 80), description: doc.requirements.slice(0, 1500), capabilities: [], security: 'Not described yet.', directory: service?.directory ?? '', contract_path },
+    }));
+  }
+
   function recover(): void {
+    // Source that was chosen before there was a catalogue is a service too.
+    atomically(() => {
+      for (const { id } of engine.listWorkspaces()) {
+        const { backend } = readSources(options.dataDir, id);
+        if (backend) catalogueSource(ENGINE_ACTOR, id, backend, null);
+      }
+    });
     atomically(() => {
       sql.interruptJobs.run(now());
       sql.interruptRuns.run(now());
       for (const row of sql.listIterations.all()) {
         const doc = JSON.parse(row.doc) as IterationDoc;
         let changed = false;
-        for (const phase of phasesOf(doc.flow)) {
+        for (const phase of stagesOf(doc)) {
           if (doc.phases[phase].status !== 'RUNNING') continue;
           interruptPhase(doc, phase, 'the engine stopped while this phase was running');
           changed = true;
@@ -820,14 +928,14 @@ export function openEngine(options: EngineOptions): Engine {
         break;
       case 'unblock': {
         if (command.note) {
-          const stopped = phasesOf(doc.flow).filter((phase) => doc.phases[phase].status === 'FAILED');
+          const stopped = stagesOf(doc).filter((phase) => doc.phases[phase].status === 'FAILED');
           if (stopped.length === 0) throw new EngineError('invalid', 'no phase of this iteration has stopped, so there is nothing to give this answer to');
           for (const phase of stopped) (doc.overrides ??= []).push({ target_phase: phase, comment: command.note, actor_id: actor.id, actor_role: actor.role, timestamp: now() });
         }
         move(doc, 'unblock', actor, ['blocker_resolved', 'previous_state_recorded']);
         doc.blocker = null;
         // A person looked at it and chose to continue: failed phases get a fresh set of attempts.
-        for (const phase of phasesOf(doc.flow)) {
+        for (const phase of stagesOf(doc)) {
           const record = doc.phases[phase];
           if (record.status === 'FAILED' && record.error_class !== 'verification_failed') {
             record.generation += 1;
@@ -837,11 +945,12 @@ export function openEngine(options: EngineOptions): Engine {
         break;
       }
       case 'answer': {
-        const question = doc.questions?.items.find((q) => q.id === command.question_id);
-        if (doc.state !== 'WAITING_CLARIFICATION' || doc.waiting_for !== 'questions') throw new EngineError('conflict', 'this iteration is not waiting for clarification answers');
+        const asked = askedOf(doc);
+        const question = asked?.find((q) => q.id === command.question_id);
+        if (doc.state !== 'WAITING_CLARIFICATION' || !asked) throw new EngineError('conflict', 'this iteration is not waiting for clarification answers');
         if (!question) throw new EngineError('not_found', `question ${command.question_id} does not exist`);
         question.answer = { text: command.answer.trim(), actor_id: actor.id, timestamp: now() };
-        if (doc.questions?.items.every((q) => q.answer)) {
+        if (asked.every((q) => q.answer)) {
           doc.waiting_for = null;
           move(doc, 'clarifications_answered', actor, ['no_open_questions']);
         } else {
@@ -851,8 +960,9 @@ export function openEngine(options: EngineOptions): Engine {
         break;
       }
       case 'defer': {
-        if (doc.state !== 'WAITING_CLARIFICATION' || doc.waiting_for !== 'questions') throw new EngineError('conflict', 'this iteration is not waiting for clarification answers');
-        if (!doc.questions?.items.some((q) => q.id === command.question_id && !q.answer)) throw new EngineError('not_found', `open question ${command.question_id} does not exist`);
+        const asked = askedOf(doc);
+        if (doc.state !== 'WAITING_CLARIFICATION' || !asked) throw new EngineError('conflict', 'this iteration is not waiting for clarification answers');
+        if (!asked.some((q) => q.id === command.question_id && !q.answer)) throw new EngineError('not_found', `open question ${command.question_id} does not exist`);
         doc.blocker = command.reason.trim();
         move(doc, 'defer_clarification', actor, [], { question_id: command.question_id });
         break;
@@ -864,6 +974,20 @@ export function openEngine(options: EngineOptions): Engine {
         doc.architecture.selection = { ...result.selection, actor_id: actor.id, timestamp: now() };
         doc.waiting_for = null;
         move(doc, 'clarifications_answered', actor, ['no_open_questions'], { kind: 'architecture_selection' });
+        break;
+      }
+      case 'decide_service': {
+        if (doc.state !== 'WAITING_CLARIFICATION' || doc.waiting_for !== 'service_decision' || !doc.service) throw new EngineError('conflict', 'this iteration is not waiting for a decision about its service');
+        const result = decideService(command.decision, doc.service.recommendation, catalogue.offeredTo(doc.mode), doc.workspace_id);
+        if (!result.ok) throw new EngineError('invalid', result.message);
+        const { choice } = result;
+        const from = doc.workspace_id;
+        const moved = moveToService(doc, choice);
+        studyExisting(doc, choice, moved);
+        doc.service.decision = { ...choice, actor_id: actor.id, timestamp: now() };
+        delete doc.service.earlier;
+        doc.waiting_for = null;
+        move(doc, 'clarifications_answered', actor, ['no_open_questions'], { kind: 'service_decision', action: choice.action, followed_advice: choice.followed_advice, ...(choice.service ? { service_id: choice.service.id } : {}), ...(moved ? { moved_from: from } : {}) });
         break;
       }
       case 'decide_gate':
@@ -911,6 +1035,66 @@ export function openEngine(options: EngineOptions): Engine {
     }
   }
 
+  /** The questions a person is asked right now, if any. */
+  function askedOf(doc: IterationDoc): Question[] | null {
+    return (doc.waiting_for === 'questions' ? doc.questions?.items : doc.waiting_for === 'service_questions' ? doc.service?.questions : null) ?? null;
+  }
+
+  /** The code of a service is in its own workspace, so that is where work on it happens. Nothing was written elsewhere yet. */
+  function moveToService(doc: IterationDoc, choice: ServiceChoice): boolean {
+    const home = choice.service?.workspace_id;
+    if (home === undefined || home === doc.workspace_id) return false;
+    if (!sql.getWorkspace.get(home)) throw new EngineError('not_found', `the workspace of ${choice.service?.name ?? 'that service'} does not exist on this computer`);
+    assertNotHandedOver(home);
+    doc.workspace_id = home;
+    setSource(doc);
+    if (doc.inherited_architecture) {
+      // The architecture that a fix keeps is the one of the workspace it is in now. Without one it is needed after all.
+      const kept = approvedArchitecture(doc);
+      if (kept) doc.inherited_architecture = kept;
+      else {
+        doc.inherited_architecture = null;
+        delete doc.gates.G3;
+        for (const phase of ['architecture_assess', 'architecture_design'] as const) {
+          movePhase(doc, phase, 'invalidate', ['upstream_changed']);
+          doc.phases[phase].generation += 1;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** Code that was there before is read, and its baseline approved, before a change to it is planned. A fix goes without. */
+  function studyExisting(doc: IterationDoc, choice: ServiceChoice, moved: boolean): void {
+    const read = 'discovery' in doc.phases;
+    if (read && moved && doc.phases.discovery.status !== 'PENDING') {
+      // What was read is the code of the workspace it came from.
+      if (doc.phases.discovery.status === 'SUCCEEDED') movePhase(doc, 'discovery', 'invalidate', ['upstream_changed']);
+      doc.phases.discovery.generation += 1;
+      delete doc.artifacts.discovery;
+      delete doc.gates.G0;
+      doc.baseline = null;
+    }
+    if (read || !choice.service || doc.flow === 'defect_fix' || !holdsExistingCode(catalogue.detail(choice.service.id))) return;
+    doc.flow = 'brownfield';
+    doc.phases.discovery = freshPhase();
+    if (doc.service) doc.service.adds_baseline = true;
+    setSource(doc);
+    // An approval stands, although its stage now also counts the guidelines for existing systems.
+    for (const [gate, record] of Object.entries(doc.gates) as [GateId, NonNullable<IterationDoc['gates'][GateId]>][]) {
+      if (record.guideline_hashes) record.guideline_hashes = { ...guidelineHashes(doc, gate), ...record.guideline_hashes };
+    }
+  }
+
+  function approvedArchitecture(doc: IterationDoc): NonNullable<IterationDoc['inherited_architecture']> | null {
+    const source = engine.listIterations()
+      .filter((i) => i.workspace_id === doc.workspace_id && i.mode === doc.mode && i.state === 'COMPLETED' && i.architecture?.selection)
+      .sort((a, b) => (a.updated_at < b.updated_at ? -1 : 1))
+      .at(-1);
+    const selection = source?.architecture?.selection;
+    return source && selection ? { iteration_id: source.id, ...(selection.backend ? { backend: selection.backend } : {}), ...(selection.frontend ? { frontend: selection.frontend } : {}) } : null;
+  }
+
   /** Records that a defect fix does not need some stages. Refused unless the assessment on record says so. */
   function omitStages(doc: IterationDoc, gateId: GateId, omitted: ('specification' | 'architecture')[], record: { actor_id: string; actor_role: Actor['role']; timestamp: string }): void {
     if (doc.flow !== 'defect_fix') throw new EngineError('policy', 'only a defect fix can leave stages out');
@@ -921,13 +1105,9 @@ export function openEngine(options: EngineOptions): Engine {
       if (assessed.affected) throw new EngineError('policy', `the assessment says the ${stage} is affected by this defect (${assessed.rationale}), so it cannot be left out`);
     }
     if (omitted.includes('architecture')) {
-      const source = engine.listIterations()
-        .filter((i) => i.workspace_id === doc.workspace_id && i.mode === doc.mode && i.state === 'COMPLETED' && i.architecture?.selection)
-        .sort((a, b) => (a.updated_at < b.updated_at ? -1 : 1))
-        .at(-1);
-      const selection = source?.architecture?.selection;
-      if (!source || !selection) throw new EngineError('policy', 'this workspace has no approved architecture for the fix to keep, so the architecture stage cannot be left out');
-      doc.inherited_architecture = { iteration_id: source.id, ...(selection.backend ? { backend: selection.backend } : {}), ...(selection.frontend ? { frontend: selection.frontend } : {}) };
+      const kept = approvedArchitecture(doc);
+      if (!kept) throw new EngineError('policy', 'this workspace has no approved architecture for the fix to keep, so the architecture stage cannot be left out');
+      doc.inherited_architecture = kept;
     }
     const stages = {
       specification: { phases: ['specify', 'clarify_apply'], gate: 'G2' },
@@ -976,6 +1156,15 @@ export function openEngine(options: EngineOptions): Engine {
     return { ...preferences(), ...doc.settings };
   }
 
+  /** Notes the existing source of the part that is built. With both, the backend: that is where a change can go into the service or beside it. */
+  function setSource(doc: IterationDoc): void {
+    delete doc.source;
+    const known = doc.flow === 'brownfield' ? readSources(options.dataDir, doc.workspace_id) : {};
+    const builds = doc.scope?.decided_by === 'person' ? doc.scope.builds : 'both';
+    const linked = builds === 'both' ? known.backend ?? known.frontend : known[builds];
+    if (linked) doc.source = { name: repositoryName(linked.remote), role: linked.role, base: linked.base, commit: linked.commit, files: linked.files, languages: linked.languages, build: linked.build };
+  }
+
   /** Every document of the open gate with whether it has been read in the form it has now. */
   function unreadDocuments(doc: IterationDoc, all = false): { path: string; viewed: boolean }[] {
     if (!doc.gate) return [];
@@ -1007,6 +1196,8 @@ export function openEngine(options: EngineOptions): Engine {
         if (decision.omit?.length) omitStages(doc, gateId, [...new Set(decision.omit)], record);
         move(doc, 'gate_approve', actor, verified, { gate_id: gateId });
         doc.gates[gateId] = { status: 'APPROVED', ...record, comment: decision.comment?.trim() || null, ...(open?.guideline_hashes ? { guideline_hashes: open.guideline_hashes } : {}) };
+        // The requirements were approved before the existing code was read. They are written again only if it changes them.
+        if (gateId === 'G0' && doc.baseline?.requirements?.affected && doc.phases.requirements.status === 'SUCCEEDED') invalidateFrom(doc, 'requirements');
         break;
       case 'SKIP':
         if (!rules.skippable) throw new EngineError('policy', rules.skip_forbidden_reason ?? `${gateId} cannot be skipped`);
@@ -1034,7 +1225,7 @@ export function openEngine(options: EngineOptions): Engine {
       case 'answer': return 'clarifications_answered';
       case 'defer': return 'defer_clarification';
       // Confirming an architecture is an approval-grade decision.
-      case 'select_architecture': return 'gate_approve';
+      case 'select_architecture': case 'decide_service': return 'gate_approve';
       // So is allowing more money to be spent.
       case 'raise_budget': return 'gate_approve';
       case 'reapprove': return 'reapprove';
@@ -1052,6 +1243,39 @@ export function openEngine(options: EngineOptions): Engine {
     },
     record: (actor, workspaceId, data) => atomically(() => emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'gitlab.provisioned', actor, data, false)),
   });
+  /** Where the code of a workspace is, as far as it is known here. */
+  function addressesOf(workspaceId: string): { repository_url: string | null; gitlab_project_url: string | null } {
+    const project = gitlab.repositories(workspaceId).projects.find((p) => p.role === 'backend')?.web_url ?? null;
+    const written = writtenRemote(options.dataDir, workspaceId, 'backend');
+    const repository = (written ? withoutCredential(written) : null) ?? readSources(options.dataDir, workspaceId).backend?.remote ?? (project ? `${project}.git` : null);
+    return { repository_url: repository, gitlab_project_url: project };
+  }
+  const catalogue = serviceCatalogue({
+    db, now,
+    workspace: (id) => {
+      const row = sql.getWorkspace.get(id);
+      return { name: row ? (JSON.parse(row.doc) as Workspace).name : 'A workspace that is not on this computer', ...addressesOf(id) };
+    },
+  });
+  /** Source a person pointed at is a service that exists already. */
+  function catalogueSource(actor: Actor, workspaceId: string, source: NonNullable<Sources['backend']>, contract: { path: string; document: OpenApi } | null): void {
+    const name = repositoryName(source.remote).replace(/[\r\n`"<>]+/g, ' ').slice(0, 80) || 'backend';
+    const service = catalogue.link({
+      workspace_id: workspaceId, name, remote: source.remote, contract: contract ? { document: contract.document, source: 'code' } : null, contract_path: contract?.path ?? null,
+      about: `Existing source${source.languages.length > 0 ? `, mostly ${source.languages.join(', ')}` : ''}. Nobody has described what it does yet.`,
+    });
+    if (service) emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'catalogue.service_added', actor, { service_id: service.id, name: service.name }, false);
+  }
+  /** The other workspace a repository belongs to, if there is one. */
+  function ownerOf(remote: string, except: string): Workspace | null {
+    const key = repositoryKey(remote);
+    return engine.listWorkspaces().find((w) => w.id !== except && [
+      ...Object.values(readSources(options.dataDir, w.id)).map((s) => s.remote),
+      ...(['backend', 'frontend'] as const).map((role) => writtenRemote(options.dataDir, w.id, role)),
+      ...gitlab.repositories(w.id).projects.map((p) => p.web_url),
+    ].some((address) => address && repositoryKey(address) === key)) ?? null;
+  }
+
   const releases = releaseService({
     db,
     iterations: () => sql.listIterations.all().map((r) => JSON.parse(r.doc) as IterationDoc),
@@ -1139,7 +1363,7 @@ export function openEngine(options: EngineOptions): Engine {
         for (const r of bundle.agent_runs) sql.importRun.run(r.id, incoming.id, r.phase, r.label, r.status, r.cost_usd, r.error, r.started_at, r.ended_at);
         const doc: IterationDoc = { ...incoming, handed_off_at: null, revision: Math.max(incoming.revision, existing?.revision ?? 0) + 1 };
         emit(doc, 'iteration.imported', actor);
-        for (const phase of phasesOf(doc.flow)) if (doc.phases[phase].status === 'RUNNING') interruptPhase(doc, phase, 'the package was exported while this phase was running');
+        for (const phase of stagesOf(doc)) if (doc.phases[phase].status === 'RUNNING') interruptPhase(doc, phase, 'the package was exported while this phase was running');
         // What waited for a person still waits. What was working starts again only when a person says so.
         if (WORKING.has(doc.state)) {
           doc.previous_state = doc.state;
@@ -1326,10 +1550,14 @@ export function openEngine(options: EngineOptions): Engine {
         if (!sql.getWorkspace.get(parsed.data.workspace_id)) throw new EngineError('not_found', `workspace ${parsed.data.workspace_id} does not exist`);
         assertNotHandedOver(parsed.data.workspace_id);
         const at = now();
-        const { defect, limits, builds, ...input } = parsed.data;
-        // The part that is built. With both, the backend: that is where a change can go into the service or beside it.
-        const known = input.flow === 'brownfield' ? readSources(options.dataDir, input.workspace_id) : {};
-        const linked = builds === 'backend' || builds === 'frontend' ? known[builds] : known.backend ?? known.frontend;
+        const { defect, limits, builds, service_id, ...input } = parsed.data;
+        const offered = catalogue.offeredTo(input.mode);
+        const named = service_id === undefined ? undefined : offered.find((s) => s.id === service_id);
+        if (service_id !== undefined && !named) throw new EngineError('not_found', `service ${service_id} is not in the catalogue for a ${input.mode} iteration`);
+        // Where a defect is, is a fact and no advice.
+        const settled = named && input.flow === 'defect_fix' ? named : undefined;
+        // Nothing to compare with, or no service involved: then there is nothing to advise on.
+        const compares = builds !== 'frontend' && offered.length > 0 && !settled;
         const base = preferences();
         const settings: Preferences = {
           require_documents_viewed: limits?.require_documents_viewed ?? base.require_documents_viewed,
@@ -1346,14 +1574,24 @@ export function openEngine(options: EngineOptions): Engine {
           ...input,
           ...(defect ? { defect } : {}),
           ...(builds ? { scope: { builds, decided_by: 'person', reason: 'Chosen when the iteration was created.' } } : {}),
-          ...(linked ? { source: { name: linked.remote.replace(/\/+$/, '').split(/[/\\:]/).at(-1)?.replace(/\.git$/, '') ?? linked.role, role: linked.role, base: linked.base, commit: linked.commit, files: linked.files, languages: linked.languages, build: linked.build } } : {}),
           state: 'DRAFT', previous_state: null, revision: 0, waiting_for: null,
-          phases: Object.fromEntries(phasesOf(parsed.data.flow).map((p) => [p, freshPhase()])) as IterationDoc['phases'],
+          phases: Object.fromEntries(phasesOf(parsed.data.flow, compares).map((p) => [p, freshPhase()])) as IterationDoc['phases'],
           passes: { used: 0, max: settings.max_implementation_passes, current_counted: false },
           settings,
           gate: null, gates: {}, questions: null, architecture: null, artifacts: {}, fix: null, blocker: null,
           policy_hash: policy.hash, created_at: at, updated_at: at,
         };
+        if (named && !settled) doc.preferred_service = named.id;
+        if (builds !== 'frontend' && offered.length === 0) doc.first_service = true;
+        if (settled) {
+          const rationale = 'It was named as the service with the defect when the iteration was created.';
+          const advice: ServiceFit = { action: 'enhance', service_id: settled.id, new_name: null, rationale, considered: [], existing_endpoints: [], new_endpoints: [], coverage: [], follow_ups: [], questions: [] };
+          const result = decideService({ action: 'enhance', service_id: settled.id }, advice, offered, doc.workspace_id);
+          if (!result.ok) throw new EngineError('invalid', result.message);
+          moveToService(doc, result.choice);
+          doc.service = { recommendation: advice, decision: { ...result.choice, actor_id: actor.id, timestamp: at } };
+        }
+        setSource(doc);
         move(doc, 'provision', actor, [], { settings, overridden: Object.keys(limits ?? {}) });
         move(doc, 'provisioned', ENGINE_ACTOR, ['resources_verified']);
         save(doc);
@@ -1440,6 +1678,22 @@ export function openEngine(options: EngineOptions): Engine {
       if (!sql.getWorkspace.get(workspaceId)) throw new EngineError('not_found', `workspace ${workspaceId} does not exist`);
       return readSources(options.dataDir, workspaceId);
     },
+    services: () => catalogue.list(),
+    service: (id) => catalogue.detail(id),
+    serviceContract(id, version) {
+      const { contract } = catalogue.detail(id);
+      if (version !== undefined) return catalogue.contractVersion(id, version);
+      if (!contract) throw new EngineError('not_found', 'this service has no API contract yet');
+      return contract;
+    },
+    editService(actor, id, input) {
+      if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not change the service catalogue`);
+      return atomically(() => {
+        const service = catalogue.edit(id, input, actor.id);
+        emit({ id: null, workspace_id: service.workspace_id, revision: 0 }, 'catalogue.service_edited', actor, { service_id: service.id, name: service.name }, false);
+        return catalogue.detail(id);
+      });
+    },
     async linkSource(actor, workspaceId, raw) {
       if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not choose the existing source`);
       if (!sql.getWorkspace.get(workspaceId)) throw new EngineError('not_found', `workspace ${workspaceId} does not exist`);
@@ -1447,12 +1701,18 @@ export function openEngine(options: EngineOptions): Engine {
       if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
       const report = await inspectSource(parsed.data);
       const source = { path: report.path, remote: report.remote, role: report.role, base: report.base, commit: report.commit, files: report.files, languages: report.languages, build: report.build };
+      const contract = source.role === 'backend' ? await readContract(report.path, report.commit) : null;
       return whileOccupied(workspaceId, async () => {
+        const owned = ownerOf(source.remote, workspaceId);
+        if (owned) throw new EngineError('conflict', `This project belongs to the workspace ${owned.name}. A repository belongs to one workspace, so start the work there.`);
         const before = readSources(options.dataDir, workspaceId)[source.role];
         const open = engine.listIterations().find((i) => i.workspace_id === workspaceId && i.mode === 'live' && i.state !== 'COMPLETED' && i.state !== 'CANCELED');
         if (open && before && (before.remote !== source.remote || before.base !== source.base)) throw new EngineError('conflict', `${open.id} is still working on ${before.remote}. Finish or cancel it before you choose another source.`);
         await writeSource(options.dataDir, workspaceId, source);
-        atomically(() => emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'source.linked', actor, { role: source.role, remote: source.remote, base: source.base }));
+        atomically(() => {
+          emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'source.linked', actor, { role: source.role, remote: source.remote, base: source.base });
+          if (source.role === 'backend') catalogueSource(actor, workspaceId, source, contract);
+        });
         const written = writtenRemote(options.dataDir, workspaceId, source.role);
         return written && written !== source.remote ? { ...report, warnings: [...report.warnings, `config/workspaces/${workspaceId}.json names another ${source.role} repository, ${withoutCredential(written)}, and live work uses that one. Take the remote out of the file to use this source.`] } : report;
       });

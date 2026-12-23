@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api.ts';
 import { save } from '../download.ts';
-import { isMoving, needsPerson } from '../flow.ts';
+import { askedQuestions, isMoving, needsPerson } from '../flow.ts';
 import { useWork } from '../useWork.ts';
 import type { EngineEvent, Iteration, Policy, Role } from '../types.ts';
 import { ArchitectureSelection } from './ArchitectureSelection.tsx';
@@ -12,6 +12,7 @@ import { LiveFlow } from './LiveFlow.tsx';
 import { ManualFixPanel } from './ManualFixPanel.tsx';
 import { Menu } from './Menu.tsx';
 import { ReapprovalPanel } from './ReapprovalPanel.tsx';
+import { ServiceDecisionPanel, ServiceUndecided } from './ServiceDecisionPanel.tsx';
 import { StatusPill } from './StatusPill.tsx';
 import type { IterationTab } from './TopBar.tsx';
 import { flowLabels } from './WorkQueueSidebar.tsx';
@@ -23,6 +24,7 @@ interface Props {
   onCancel: () => void;
   workspaceName?: string;
   iteration: Iteration;
+  iterations?: Iteration[];
   policy: Policy;
   events: EngineEvent[];
   role: Role;
@@ -79,12 +81,13 @@ function NeedsYou({ iteration, role, act, onReviewGate, onAnswerQuestion }: Pick
       </div>
     );
   }
-  if (iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'questions' && iteration.questions) {
+  const questions = askedQuestions(iteration);
+  if (questions.length > 0) {
     return (
       <div className={`${card} flex flex-col gap-md`}>
         <h2 className="font-h3 text-h3 text-foreground">Questions to answer</h2>
         <ul className="flex flex-col gap-sm">
-          {iteration.questions.items.map((q) => (
+          {questions.map((q) => (
             <li key={q.id} className={`${sunken} flex flex-wrap items-center justify-between gap-sm`}>
               <span className="font-body text-body-sm text-foreground">{q.question}</span>
               {q.answer
@@ -120,12 +123,14 @@ const pages: [IterationTab, string][] = [['details', 'Overview'], ['artifacts', 
 export function IterationView(props: Props) {
   const { iteration, policy, events, view, role, act, onReviewGate, onAnswerQuestion } = props;
   const work = useWork(iteration);
-  const openQuestion = iteration.questions?.items.find((q) => !q.answer);
+  const openQuestion = askedQuestions(iteration).find((q) => !q.answer);
+  const undecided = iteration.service && !iteration.service.decision && iteration.service.recommendation.action === 'unsure' && iteration.state !== 'CANCELED';
   // The longer panels stay on the visual flow, so that artifacts and code are not pushed down the page.
   const elsewhere = view === 'live-flow' ? null
     : iteration.state === 'MANUAL_FIX_REQUIRED' ? 'Verification still fails, and the code needs a person.'
       : iteration.state === 'REAPPROVAL_REQUIRED' ? 'Something that was approved has changed, and needs another look.'
-        : iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'architecture_selection' ? 'The architecture is waiting to be chosen.' : null;
+        : iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'architecture_selection' ? 'The architecture is waiting to be chosen.'
+          : iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'service_decision' ? 'Which service the work belongs in is waiting to be decided.' : null;
   return (
     <div className={page}>
       <header className="flex flex-wrap items-start justify-between gap-lg pb-lg border-b border-border">
@@ -166,6 +171,11 @@ export function IterationView(props: Props) {
           )}
           {view === 'live-flow' && iteration.state === 'MANUAL_FIX_REQUIRED' && <ManualFixPanel iteration={iteration} role={role} act={act} />}
           {view === 'live-flow' && iteration.state === 'REAPPROVAL_REQUIRED' && <ReapprovalPanel iteration={iteration} policy={policy} role={role} act={act} />}
+          {view === 'live-flow' && iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'service_decision' && iteration.service && (
+            <ServiceDecisionPanel key={iteration.service.earlier ? 'again' : 'first'} iteration={iteration} service={iteration.service} iterations={props.iterations ?? []} role={role}
+              onDecide={(decision, revision) => act(() => api.decideService(iteration.id, decision, revision))} />
+          )}
+          {view === 'live-flow' && undecided && iteration.service && <ServiceUndecided fit={iteration.service.recommendation} />}
           {view === 'live-flow' && iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'architecture_selection' && iteration.architecture && (
             <ArchitectureSelection recommendation={iteration.architecture.recommendation} revision={iteration.revision} role={role}
               onSelect={(selection, revision) => act(() => api.select(iteration.id, selection, revision))} />

@@ -15,6 +15,7 @@ import { portability, type Portability } from '../portable/handoff.ts';
 import { withWriterLease } from '../portable/lease.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { readChanges, type RepositoryChange } from './changes.ts';
+import { readDelivered } from './delivered.ts';
 import { readCodeContext } from './code-context.ts';
 import { runOracleCheck } from './oracle-check.ts';
 import { discoveryRunner } from './discovery.ts';
@@ -197,6 +198,9 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
     return { client: createGitLabClient({ baseUrl: bound.base_url, token }), origin, projectIds };
   }
 
+  const merge = mergeRunner({ dataDir, configFor, gitlabFor, pipelineWait: { totalMs: 180_000, everyMs: 10_000 } });
+  /** Once it is merged, the contracts in the code are what the service catalogue takes over. */
+  const mergeAndRead: PhaseRunner = { run: async (ctx) => ({ ...await merge.run(ctx), delivered: await readDelivered({ dataDir, ctx, configFor }) }) };
   const runner = createLiveRunner({
     dataDir, guidelinesDir, agent, specKitInit,
     codeContext: (ctx) => readCodeContext({ dataDir, workspaceId: ctx.doc.workspace_id, iterationId: ctx.doc.id, configFor, envFor }),
@@ -210,7 +214,7 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
           return { ready: readiness.status === 'READY', reason: readiness.reasons.join(' ') };
         },
       }),
-      merge: leased(mergeRunner({ dataDir, configFor, gitlabFor, pipelineWait: { totalMs: 180_000, everyMs: 10_000 } })),
+      merge: leased(mergeAndRead),
     },
   });
   return {

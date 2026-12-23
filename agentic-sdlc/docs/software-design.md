@@ -127,7 +127,7 @@ There are three kinds:
 |---|---|---|
 | Feature | `feature` | The normal path. No discovery and no G0 |
 | Fix | `defect_fix` | At G1 you may leave out the specification and architecture stages, if the assessment says the fix does not touch them |
-| Brownfield | `brownfield` | Starts with discovery of the existing code, approved at G0 |
+| Brownfield | `brownfield` | Has a discovery of the existing code, approved at G0. A feature becomes this when a person decides to extend code that was there before |
 
 **State changes are data.** `state/transitions.ts` lists every allowed change: the command, the states it may start from, the state it leads to, and the roles that may give it. No row gives anything to an agent. A change that is not in the table cannot happen.
 
@@ -240,6 +240,41 @@ A new microservice goes into `services/<name>` in the backend repository, with i
 
 The code is in `live/source.ts` and `live/discovery.ts`.
 
+### The service catalogue
+
+The catalogue answers one question before anything is designed: does a service for this exist already? Keeping it is a duty of the architect, on top of recommending and designing the architecture.
+
+```mermaid
+flowchart LR
+  R[New request] --> A[First look]
+  C[(Catalogue and work in progress)] --> A
+  A -->|clear| P{Person decides}
+  A -->|unsure| Q[Questions]
+  P --> G[Requirements, approved at G1]
+  Q --> G
+  G --> K[Check, requirement by requirement]
+  C --> K
+  K -->|agrees| D
+  K -->|nothing decided, or it disagrees| P2{Person decides}
+  P2 --> D[Design with API contract, approved at G3]
+  D --> M[Merge]
+  M --> C
+```
+
+- **One catalogue, many workspaces.** Each service belongs to one workspace, and each repository does too. That keeps the owner of a service clear.
+- **Two stages, one decision.** `service_fit` looks at the request and `service_check` at the approved requirements. A short request often does not say enough, and a forced answer would be a guess, so only the first look may be `unsure`. Both are added when an iteration is created, if there is a service to compare with and a backend may be built. Iterations from before this keep their stages.
+- **Questions are about the business, not about services.** They are answered before the requirements are written, so the answers end up in the requirements.
+- **The check is quiet when it agrees.** It also stays quiet when it repeats advice that a person already turned down with a reason.
+- **A late choice can bring a late baseline.** Extending code that was there before adds `discovery` to the iteration, after G1 if that is when it was decided. Discovery then also says whether the approved requirements still hold. Only if they do not, approving G0 sends the work back to the requirements.
+- **A named service.** A person can name it when creating the iteration. For a feature it is a preference the architect may argue against. For a defect it settles the matter.
+- **A person decides.** The decision stores who, when, the reason and whether it followed the advice. Later agents get it as a fact.
+- **Choosing a service of another workspace moves the iteration there.** No repository has been written to at that point. A baseline of the first workspace is dropped and made again.
+- **The contract is approved, then checked against the code.** The design carries the entry as a JSON block, so G3 covers it. After the merge the engine reads the contract file from the merged code, and falls back to the design. The entry is saved in the same transaction as the merge result.
+- **Contracts are versions.** Nothing is overwritten, and an unchanged contract makes no new version.
+- **Practice runs stay apart.** Live iterations are never told about services from practice runs.
+
+The code is in `engine/src/catalogue/`: `openapi.ts` reads contracts, `drafts.ts` holds the block in the design, `fit.ts` the advice and decision, and `store.ts` the tables.
+
 ## 10. GitLab: projects, pipelines and merging
 
 **Setting up.** A workspace has up to three projects: backend, frontend, and an orchestration project called `agentic-sdlc` for the records. You choose the parent group from a list of the groups your token can use. The engine shows a preview, and creates only what you confirm. Existing projects are connected without changing their settings. Every step can be repeated safely after an interruption.
@@ -293,6 +328,7 @@ Everything is in one data folder, `runtime/mission-control` by default. The fold
 | What | Where |
 |---|---|
 | Workspaces, iterations, events, jobs, agent runs, releases, defaults | `journal.db`, a SQLite file |
+| Service catalogue and every version of each API contract | `journal.db`. It is not part of an exported package |
 | Artifacts | Files, one version for each time a phase ran |
 | Checks for a workspace | `config/workspaces/<id>.json`, written by a person |
 | Existing source | `config/sources/<id>.json`, written by the page |

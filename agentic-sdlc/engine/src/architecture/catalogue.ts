@@ -33,8 +33,15 @@ export function onlyFor(rec: Recommendation, roles: readonly ('backend' | 'front
 
 const o = (id: string, label: string, fits: string, tradeoff: string): Option => ({ id, label, fits, tradeoff });
 
-/** Where a change to an existing system goes: the only two topologies such a change can choose between. */
-export function forExistingSystem(rec: FullRecommendation): FullRecommendation {
+/**
+ * Where a change to an existing system goes: the only two topologies such a change can choose between. When a person has
+ * decided about the service already, only that one is left, so nobody is asked the same thing twice.
+ */
+export function forExistingSystem(rec: FullRecommendation, decided?: 'existing' | 'microservices'): FullRecommendation {
+  if (decided) {
+    const both = forExistingSystem(rec);
+    return { ...both, topology: { recommended: decided, rationale: 'A person decided this at the start, when the architect compared the request with the service catalogue.', options: both.topology.options.filter((o) => o.id === decided) } };
+  }
   return {
     ...rec,
     topology: {

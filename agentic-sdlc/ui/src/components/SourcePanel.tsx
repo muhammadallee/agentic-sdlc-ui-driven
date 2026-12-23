@@ -62,7 +62,7 @@ export function SourcePanel({ workspaceId, role, folded = false, onSources }: { 
         <div role="group" aria-label="Existing source" className="flex flex-col gap-md">
           <label className="flex flex-col gap-xs font-label text-label text-foreground">Folder of the existing source
             <input className={`${field} font-mono`} value={path} disabled={busy} placeholder="For example D:\work\shop-api" onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); link(); } }} />
-            <span className={note}>The folder on this computer that you cloned from GitLab. It is only read. The work happens on a separate copy of the same project.</span>
+            <span className={note}>The folder on this computer that you cloned from GitLab. It is only read. The work happens on a separate copy of the same project. A project belongs to one workspace.</span>
           </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-md">
             <div className="flex flex-col gap-xs">

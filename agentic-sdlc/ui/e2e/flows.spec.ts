@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { answer, approve, button, describe, details, firstIteration, newIteration, putAway, review } from './helpers.ts';
+import { answer, approve, button, confirmService, describe, details, firstIteration, newIteration, putAway, question, review } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m6/evidence/screens', import.meta.url));
@@ -44,9 +44,9 @@ async function noAxeViolations(page: Page, where: string) {
   const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
   expect(result.violations.map((v) => `${where}: ${v.id} (${v.nodes.map((n) => n.html).slice(0, 3).join(' | ')})`)).toEqual([]);
 }
-async function deliverAFeature(page: Page) {
+async function deliverAFeature(page: Page, title = 'Saved links', requirements = 'People can save links.') {
   await firstIteration(page, 'Links');
-  await describe(page, 'Saved links', 'People can save links.');
+  await describe(page, title, requirements);
   await button(page, 'Create iteration').click();
   await button(page, 'Start').click();
   await approve(page, 'G1');
@@ -79,6 +79,7 @@ test('a fix leaves out what the assessment allows and keeps the delivered archit
   await page.screenshot({ path: join(screens, '01-defect-intake.png') });
   await button(page, 'Create iteration').click();
   await button(page, 'Start').click();
+  await confirmService(page);
 
   const dialog = await review(page, 'G1');
   await expect(dialog).toContainText('the fix stays inside one component');
@@ -104,7 +105,8 @@ test('a fix leaves out what the assessment allows and keeps the delivered archit
 test('a brownfield iteration asks for the baseline to be approved before anything else', async ({ page }) => {
   await page.goto(url);
   await firstIteration(page, 'Legacy shop');
-  await page.getByRole('radio', { name: /^Brownfield/ }).check();
+  await page.getByLabel('Service it is about, if you know it').click();
+  await page.getByRole('option', { name: /^Existing code/ }).click();
   // A clone of what is in GitLab now. Only the folder is given.
   const [origin, clone] = [join(dataDir, 'origin'), join(dataDir, 'shop')];
   const git = (...args: string[]) => void execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...args]);
@@ -125,6 +127,7 @@ test('a brownfield iteration asks for the baseline to be approved before anythin
   await page.getByLabel('Requirements', { exact: true }).fill('Orders can be exported as CSV.');
   await button(page, 'Create iteration').click();
   await button(page, 'Start').click();
+  await confirmService(page);
 
   await putAway(page, 'G0');
   await expect(page.getByRole('region', { name: 'Visual Flow' })).toContainText('Baseline');
@@ -141,7 +144,9 @@ test('a brownfield iteration asks for the baseline to be approved before anythin
   await answer(page, 'Q2');
   await approve(page, 'G2');
   await expect(page.getByRole('heading', { name: 'Where the change goes' })).toBeVisible();
-  await expect(page.getByRole('radio', { name: /^In the existing service/ })).toBeChecked();
+  // Decided at the start, so it is stated and not asked again.
+  await expect(page.getByText('In the existing service')).toBeVisible();
+  await expect(page.getByRole('radio', { name: /^In the existing service/ })).toHaveCount(0);
   await noAxeViolations(page, 'where the change goes');
 });
 
@@ -197,4 +202,65 @@ test('the longest question an agent may ask is answered without scrolling', asyn
   expect(hidden).toEqual([0]);
   await noAxeViolations(page, 'long question');
   await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('a delivered service is in the catalogue, and the next request is compared with it', async ({ page }) => {
+  await page.goto(url);
+  await deliverAFeature(page);
+  await button(page, 'Services').click();
+  const service = page.getByRole('article', { name: 'Saved links' });
+  await expect(service.getByText('signedIn: HTTP bearer (JWT)')).toBeVisible();
+  await service.getByRole('button', { name: /POST/ }).click();
+  await expect(service.getByText('Request, application/json, NewItem')).toBeVisible();
+  await noAxeViolations(page, 'service catalogue');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.screenshot({ path: join(screens, '11-services.png') });
+  await service.getByRole('button', { name: 'Edit' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel(/Where it runs/).fill('Test https://test.example.com/links');
+  await noAxeViolations(page, 'edit a service');
+  await page.screenshot({ path: join(screens, '12-service-edit.png') });
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(service.getByRole('link', { name: 'https://test.example.com/links' })).toBeVisible();
+
+  await button(page, 'Visual Flow').click();
+  await newIteration(page);
+  await describe(page, 'Share saved links', 'People can share their saved links.');
+  await button(page, 'Create iteration').click();
+  await button(page, 'Start').click();
+  await expect(button(page, 'Extend Saved links')).toBeVisible({ timeout: 30_000 });
+  await noAxeViolations(page, 'service decision');
+  await page.screenshot({ path: join(screens, '13-service-decision.png'), fullPage: true });
+  await button(page, 'Choose differently').click();
+  await page.getByRole('radio', { name: 'Build a new service' }).check();
+  await noAxeViolations(page, 'another choice');
+  await page.getByLabel('Name of the new service').fill('Sharing');
+  await button(page, 'Confirm this choice').click();
+  await expect(page.getByRole('alert')).toContainText('Say why');
+  await page.getByLabel(/Why this differs/).fill('Another team releases it.');
+  await button(page, 'Confirm this choice').click();
+  await putAway(page, 'G1');
+  await details(page, 'Overview');
+  await expect(page.getByRole('main')).toContainText('Builds a new service, Sharing.');
+});
+
+test('an unclear request is asked about, and placed once the requirements are approved', async ({ page }) => {
+  await page.goto(url);
+  await deliverAFeature(page, 'Reading list', 'People can save links to articles.');
+  await newIteration(page);
+  await describe(page, 'Weekly digest', 'People get a digest of new articles by mail.');
+  await button(page, 'Create iteration').click();
+  await button(page, 'Start').click();
+  await question(page, 'S1');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading', { name: 'Where this belongs is not clear yet' })).toBeVisible();
+  await noAxeViolations(page, 'not clear yet');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.screenshot({ path: join(screens, '14-service-unclear.png'), fullPage: true });
+  await answer(page, 'S1');
+  await approve(page, 'G1');
+  await expect(page.getByRole('region', { name: 'Where this belongs', exact: true })).toContainText('1 of 1 fit here.', { timeout: 30_000 });
+  await page.screenshot({ path: join(screens, '15-service-check.png'), fullPage: true });
+  await confirmService(page);
+  await answer(page, 'Q1');
 });

@@ -10,7 +10,7 @@ import type { IterationDoc, PhaseName } from '../engine/types.ts';
 
 export const STAGES = [
   'requirements', 'spec', 'clarify', 'architecture', 'planning', 'implementation',
-  'converge', 'capture-fix', 'security', 'brownfield',
+  'converge', 'capture-fix', 'security', 'brownfield', 'catalogue',
 ] as const;
 export type Stage = (typeof STAGES)[number];
 
@@ -22,6 +22,9 @@ export interface Guideline {
 }
 
 const PHASE_STAGES: Record<PhaseName, readonly Stage[]> = {
+  // Apart from the architecture stage: that one is approved at a gate, and this is not.
+  service_fit: ['catalogue'],
+  service_check: ['catalogue'],
   discovery: ['brownfield'],
   requirements: ['requirements'],
   specify: ['spec'],

@@ -3,6 +3,8 @@
  * clarification, architecture and planning. Phases that touch source code are delegated.
  */
 import { rolesOf } from '../engine/scope.ts';
+import { ServiceDraft, draftProblems, renderDrafts, withoutMarker } from '../catalogue/drafts.ts';
+import { ServiceFit, fitProblem, type CatalogueContext } from '../catalogue/fit.ts';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -112,8 +114,9 @@ const Assessment = z.strictObject({
 const Scope = z.strictObject({ builds: z.enum(['both', 'backend', 'frontend']), reason: text });
 
 /** Asks only about what is built. A change to an existing system goes into it or beside it. */
-function assessmentFor(roles: readonly string[], existing: boolean): z.ZodType<Partial<z.output<typeof Assessment>> & { missing_information: string[] }> {
+function assessmentFor(roles: readonly string[], existing: boolean, settled: boolean): z.ZodType<Partial<z.output<typeof Assessment>> & { missing_information: string[] }> {
   const asked = existing ? Assessment.extend({ topology: z.strictObject({ recommended: z.enum(['existing', 'microservices']), rationale: text }) }) : Assessment;
+  if (settled) return roles.includes('frontend') ? asked.omit({ topology: true }) : asked.omit({ topology: true, frontend: true });
   if (!roles.includes('frontend')) return asked.omit({ frontend: true });
   return roles.includes('backend') ? asked : asked.omit({ backend: true, topology: true, patterns: true });
 }
@@ -122,6 +125,21 @@ const Design = z.strictObject({
   document: text,
   adrs: z.array(z.strictObject({ title: text, context: text, decision: text, alternatives: text, consequences: text, related_requirements: text })).min(1),
 });
+
+const DesignWithServices = Design.extend({ services: z.array(ServiceDraft).min(1).max(12) });
+
+/** Enough to compare with. The full contract is given only for the service that is extended. */
+const MAX_LISTED_ENDPOINTS = 40;
+const MAX_CONTRACT_IN_PROMPT = 120_000;
+function catalogueText({ services, in_progress }: CatalogueContext, own: string): string {
+  return JSON.stringify({
+    services: services.map((s) => ({
+      id: s.id, name: s.name, workspace: s.workspace_name, in_this_workspace: s.workspace_id === own, description: s.description, capabilities: s.capabilities, security: [...s.security_schemes, s.security].filter(Boolean),
+      endpoints: s.endpoints.slice(0, MAX_LISTED_ENDPOINTS).map((e) => `${e.method} ${e.path}${e.summary ? `: ${e.summary}` : ''}`), ...(s.endpoints.length > MAX_LISTED_ENDPOINTS ? { more_endpoints: s.endpoints.length - MAX_LISTED_ENDPOINTS } : {}),
+    })),
+    being_built_now: in_progress,
+  }, null, 1);
+}
 
 const Analysis = z.strictObject({
   findings: z.array(z.strictObject({ severity: z.enum(['low', 'medium', 'high', 'critical']), summary: text })),
@@ -233,13 +251,69 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
 
   const scopeQuestion = 'Also return the scope: whether the requirements need a backend, a frontend or both, with a one-sentence reason a person can check. A request for an API, a job or an integration that mentions no user interface is `backend`. A change to pages that use an API that already exists, or need none, is `frontend`. Do not add a part because products usually have one. If the intake says what is or is not wanted, that decides it.';
 
+  /** The architect compares the work with the services that exist: first the request, and again once there are approved requirements. */
+  async function compare(ctx: PhaseContext, final: boolean): Promise<PhaseOutput> {
+    const catalogue = ctx.catalogue ?? { services: [], in_progress: [] };
+    const { defect, service, preferred_service } = ctx.doc;
+    const named = catalogue.services.find((s) => s.id === preferred_service);
+    const answer = await ask(ctx, ServiceFit, [
+      preamble(options.guidelinesDir, ctx),
+      `You are the architect. ${final ? 'A person approved the requirements below. Compare each of them' : 'Before anything is planned, compare the request'} with the services that already exist, and advise where the backend work belongs. Use \`enhance\` with the service_id when an existing service should be extended, \`new\` with a short new_name when it needs a service of its own, and \`none\` when no service has to change. A service of another workspace may be the right place: the work then continues in that workspace. Look at what the work is for, not at single words. In \`considered\`, name the services that came close and why each is or is not the place. Leave service_id and new_name null when they do not apply. A person makes the decision.`,
+      final
+        ? 'You have to give an answer now: `unsure` is not allowed. In `coverage`, list every requirement with its id: `has` when the recommended service does it already, `adds` when the work adds it there, `elsewhere` when it belongs somewhere else, each with a short note. If the requirements contradict an earlier decision, say so plainly in the rationale. If they do not, keep to it.'
+        : 'Use `unsure` when the request does not settle it, for example because it is vague, or because two services could own it and it depends on whose data or rules it is about. A guess is worse than `unsure`: you look again once the requirements are approved. Then return in `questions` at most three questions whose answers would settle it, with ids S1, S2, ... Ask about the business, such as which records change or who owns a rule, in words a product owner understands. Never ask which service to use. Give each at most 6 options with the recommended one word for word among them. Leave `questions` empty in every other case.',
+      'In `existing_endpoints`, list the endpoints of the recommended service that already do part of this, as "GET /path", and in `new_endpoints` those the work would add. An iteration changes one service. When others have to change too, recommend the main one and name each of the others in `follow_ups`, as a separate piece of work.',
+      `The kind of work: ${{ feature: 'new behaviour', defect_fix: 'a fix of a defect', brownfield: 'a change to an existing system' }[ctx.doc.flow]}.`,
+      ...(named ? [`The person who asked for this named the service ${named.name} (${named.id}). Recommend it unless there is a concrete reason against it, and give that reason.`] : []),
+      data('request', `${ctx.doc.title}\n\n${ctx.doc.requirements}${defect ? `\n\nHow to reproduce the defect:\n${defect.reproduction}\n\nExpected instead:\n${defect.expected}` : ''}`),
+      ...(final ? [inputs(ctx, 'discovery', 'requirements'), ...answersOf(ctx), ...(service?.first ? [data('first_look', `${service.first.action}: ${service.first.rationale}`)] : [])] : []),
+      data('service_catalogue', catalogueText(catalogue, ctx.doc.workspace_id)),
+    ].join('\n\n'));
+    const problem = fitProblem(answer, catalogue.services, final);
+    if (problem) throw new Error(`the service advice cannot be used: ${problem}`);
+    const chosen = catalogue.services.find((s) => s.id === answer.service_id);
+    // Shown as what exists, so only what is in the contract is kept.
+    const known = new Map((chosen?.endpoints ?? []).map((e) => [`${e.method} ${e.path}`.toLowerCase(), `${e.method} ${e.path}`]));
+    const fit: ServiceFit = {
+      ...answer,
+      existing_endpoints: [...new Set(answer.existing_endpoints.flatMap((e) => known.get(e.trim().toLowerCase()) ?? []))],
+      questions: answer.action === 'unsure' ? answer.questions.map((q, i) => ({ ...q, id: `S${i + 1}`, options: offered(q) })) : [],
+    };
+    const called = (id: string | null) => { const s = catalogue.services.find((x) => x.id === id); return s ? `${s.name} (${s.workspace_name})` : ''; };
+    const section = (title: string, lines: string[]) => (lines.length > 0 ? [`## ${title}\n\n${lines.map((l) => `- ${l}`).join('\n')}`] : []);
+    const content = [
+      final ? '# Service check' : '# Service advice',
+      fit.action === 'unsure' ? 'It cannot be told from the request alone. It is decided once the requirements are approved.' : fit.action === 'enhance' ? `Extend the existing service ${called(fit.service_id)}.` : fit.action === 'new' ? `Build a new service: ${fit.new_name ?? ''}.` : 'No service has to change.',
+      `## Why\n\n${fit.rationale}`,
+      ...section('Requirement by requirement', fit.coverage.map((c) => `**${c.requirement}**: ${c.note}`)),
+      ...section('Endpoints that already do part of it', fit.existing_endpoints),
+      ...section('Endpoints this would add', fit.new_endpoints),
+      ...section('Separate work on other services', fit.follow_ups.map((f) => `**${f.title}**${f.service_id ? ` in ${called(f.service_id)}` : ''}: ${f.reason}`)),
+      ...section('What has to be known first', fit.questions.map((q) => q.question)),
+      `## Compared with\n\n${fit.considered.map((c) => `- **${called(c.service_id)}**: ${c.reason}`).join('\n') || `None of the ${catalogue.services.length} services in the catalogue came close.`}`,
+    ].join('\n\n');
+    return { content: `${content}\n`, service_fit: fit };
+  }
+
+  /** What a person answered to the questions of the first look. */
+  function answersOf(ctx: PhaseContext): string[] {
+    const answered = (ctx.doc.service?.questions ?? []).filter((q) => q.answer);
+    return answered.length > 0 ? [data('answers', answered.map((q) => `Question: ${q.question}\nAccepted answer: ${q.answer?.text ?? ''}`).join('\n\n'))] : [];
+  }
+
   const phases: Partial<Record<PhaseName, (ctx: PhaseContext) => Promise<PhaseOutput>>> = {
+    service_fit: (ctx) => compare(ctx, false),
+    service_check: (ctx) => compare(ctx, true),
+
     async requirements(ctx) {
       const task = [
         preamble(options.guidelinesDir, ctx),
         'Turn the intake below into a requirements document in Markdown: numbered requirements (REQ-001, ...), each with measurable acceptance criteria, then the gaps and assumptions. Do not invent scope.',
         data('intake', ctx.doc.requirements),
+        ...(answersOf(ctx).length > 0 ? ['A person answered these questions about it beforehand. The answers are requirements too: work them in, and do not leave them open.', ...answersOf(ctx)] : []),
+        ...(ctx.doc.service && !ctx.doc.service.decision ? ['Whether this extends an existing service or becomes a new one is decided after the requirements are approved. State which records and business rules the work is about and who owns them, and do not assume either.'] : []),
         ...(ctx.inputs.discovery ? ['This is an existing system. A person approved the baseline below; write requirements for the change only, and keep what the baseline shows as it is.', inputs(ctx, 'discovery')] : []),
+        ...(ctx.doc.baseline?.requirements?.affected ? [`The requirements were approved once before this baseline was made. It changes them for this reason: ${ctx.doc.baseline.requirements.rationale}`] : []),
       ];
       const { defect } = ctx.doc;
       if (!defect) {
@@ -281,21 +355,24 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
     },
 
     async architecture_assess(ctx) {
-      const existing = ctx.doc.flow === 'brownfield';
+      const decided = ctx.doc.service?.decision?.action;
+      const existing = ctx.doc.flow === 'brownfield' || decided === 'enhance';
+      /** Where the change goes was decided about the service, so it is not asked again. */
+      const settled = decided === 'enhance' ? 'existing' as const : ctx.doc.flow === 'brownfield' && decided === 'new' ? 'microservices' as const : undefined;
       const roles = rolesOf(ctx.doc);
-      const assessment = await ask(ctx, assessmentFor(roles, existing), [
+      const assessment = await ask(ctx, assessmentFor(roles, existing, settled !== undefined && roles.includes('backend')), [
         preamble(options.guidelinesDir, ctx),
-        `Recommend ${roles.length > 1 ? 'a backend organisation, a deployment topology, optional patterns and a frontend organisation' : roles[0] === 'backend' ? 'a backend organisation, a deployment topology and optional patterns' : 'a frontend organisation'} for this specification. Recommend the simplest option that satisfies the real requirements and tie each rationale to requirement ids. Persistence is Oracle Database and is not up for choice. A person makes the final selection.`,
-        ...(existing && roles.includes('backend') ? ['This changes an existing system. For the topology, decide where the change goes: `existing` puts it in the existing service, `microservices` makes it a new microservice beside it. Recommend a new microservice only if the baseline and the requirements give a concrete reason, such as separate releases, scaling, ownership or data. Name that reason in the rationale. A person can still decide to keep it in the existing service.'] : []),
+        `Recommend ${roles.length > 1 ? `a backend organisation, ${settled ? '' : 'a deployment topology, '}optional patterns and a frontend organisation` : roles[0] === 'backend' ? `a backend organisation${settled ? '' : ', a deployment topology'} and optional patterns` : 'a frontend organisation'} for this specification. Recommend the simplest option that satisfies the real requirements and tie each rationale to requirement ids. Persistence is Oracle Database and is not up for choice. A person makes the final selection.`,
+        ...(existing && !settled && roles.includes('backend') ? ['This changes an existing system. For the topology, decide where the change goes: `existing` puts it in the existing service, `microservices` makes it a new microservice beside it. Recommend a new microservice only if the baseline and the requirements give a concrete reason, such as separate releases, scaling, ownership or data. Name that reason in the rationale. A person can still decide to keep it in the existing service.'] : []),
         inputs(ctx, 'discovery', 'requirements', 'clarify_apply'),
       ].join('\n\n'));
-      const catalogue = existing ? forExistingSystem(simulatedRecommendation(ctx.doc.requirements)) : simulatedRecommendation(ctx.doc.requirements);
+      const catalogue = existing ? forExistingSystem(simulatedRecommendation(ctx.doc.requirements), settled) : simulatedRecommendation(ctx.doc.requirements);
       const recommendation: Recommendation = {
         simulated: false,
         requirements_revision: `${ctx.doc.id}.g${ctx.generation}`,
         missing_information: assessment.missing_information,
         ...(assessment.backend ? { backend: { ...assessment.backend, options: catalogue.backend.options } } : {}),
-        ...(assessment.topology ? { topology: { ...assessment.topology, options: catalogue.topology.options } } : {}),
+        ...(assessment.topology ? { topology: { ...assessment.topology, options: catalogue.topology.options } } : settled && roles.includes('backend') ? { topology: catalogue.topology } : {}),
         ...(assessment.patterns ? { patterns: { ...assessment.patterns, options: catalogue.patterns.options } } : {}),
         ...(assessment.frontend ? { frontend: { ...assessment.frontend, options: catalogue.frontend.options } } : {}),
       };
@@ -313,15 +390,29 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
     async architecture_design(ctx) {
       const selection = ctx.doc.architecture?.selection;
       if (!selection) throw new PhaseBlockedError('No architecture has been selected by a person, so there is nothing to design.');
-      const answer = await ask(ctx, Design, [
+      const roles = rolesOf(ctx.doc);
+      const decision = ctx.doc.service?.decision;
+      const extend = decision?.service?.id ?? null;
+      const existing = ctx.doc.flow === 'brownfield' || extend !== null;
+      // The catalogue is part of what the architect answers for. Work that changes no service has nothing to add to it.
+      const describes = roles.includes('backend') && decision?.action !== 'none';
+      const contract = ctx.catalogue?.contract ? JSON.stringify(ctx.catalogue.contract) : null;
+      const answer: z.output<typeof Design> & { services?: ServiceDraft[] } = await ask(ctx, describes ? DesignWithServices : Design, [
         preamble(options.guidelinesDir, ctx),
-        ...(ctx.doc.flow === 'brownfield' && selection.backend ? [selection.backend.topology === 'microservices'
+        ...(existing && selection.backend ? [selection.backend.topology === 'microservices'
           ? 'The change becomes a new microservice. Design it in a directory of its own, `services/<name>`, in the backend repository, with its own build and its own data, and say how the existing system calls it. Change existing code only where it has to call the new service.'
           : 'The change goes into the existing service. Keep its structure and conventions, and do not split anything off.'] : []),
         `A person selected this architecture. Design for it, even where it differs from the recommendation:\n${JSON.stringify({ backend: selection.backend, frontend: selection.frontend, rationale: selection.rationale }, null, 2)}`,
         'Return the technical design in Markdown (module tree, dependency rules, data model, API outline, testing strategy) and one ADR per significant decision.',
+        ...(describes ? [
+          `You also keep the service catalogue. Return in \`services\` every service this work creates${extend ? ' or extends' : ''}: what it is for, what it can do, how callers are authenticated and authorised, and its complete API contract as an OpenAPI 3.1 document with the security schemes and the schema of every request and response body. ${extend ? `Set service_id to "${extend}" for the service that is extended. Its description and its contract must cover what it has now together with what is added, and must not break its callers.` : 'Set service_id to null, because each of them is new.'} Set directory to where the code of the service is in the backend repository, empty when it is the whole repository, and contract_path to where the repository keeps the contract, such as openapi.json. Never put a password, a token or an invented address of a running system in it.`,
+          ...(contract ? [contract.length <= MAX_CONTRACT_IN_PROMPT ? data('current_contract', contract) : 'The current contract is too long to show here. Its endpoints are in the service catalogue below, and all of them have to stay.'] : []),
+        ] : []),
+        ...(ctx.catalogue && ctx.catalogue.services.length > 0 ? ['These services exist already. Where this work needs what one of them does, call it through its API instead of building it again.', data('service_catalogue', catalogueText(ctx.catalogue, ctx.doc.workspace_id))] : []),
         inputs(ctx, 'clarify_apply', 'architecture_assess'),
       ].join('\n\n'));
+      const problems = draftProblems(answer.services ?? [], extend);
+      if (problems.length > 0) throw new Error(`the service catalogue entry cannot be used: ${problems.join('; ')}`);
       const adrs = answer.adrs.map((adr, i) => [
         `### ADR-${String(i + 1).padStart(3, '0')}: ${adr.title}`,
         '#### Status\nProposed until G3 is approved.',
@@ -331,7 +422,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         `#### Consequences\n${adr.consequences}`,
         `#### Related Requirements\n${adr.related_requirements}`,
       ].join('\n\n'));
-      return { content: `${answer.document}\n\n## Decision records\n\n${adrs.join('\n\n')}\n` };
+      return { content: `${withoutMarker(`${answer.document}\n\n## Decision records\n\n${adrs.join('\n\n')}`)}\n${answer.services ? `\n${renderDrafts(answer.services)}\n` : ''}` };
     },
 
     async planning(ctx) {
@@ -364,6 +455,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         preamble(options.guidelinesDir, ctx),
         'Split the tasks below into work packages for implementation agents. Each package belongs to one repository (backend or frontend), lists the narrowest paths it needs to write, relative to that repository, and says what to build and which tests to write. Use ids WP-001, WP-002, ... and depends_on for ordering. Never include CI configuration, .git or .claude in the paths.',
         'The packages run as soon as a person approves this plan, and nobody is asked anything in between. Never tell a package to wait for a confirmation, a decision, a review or another gate. Where something is still open, decide it here: follow the requirements, including any file names and languages they state.',
+        ...(rolesOf(ctx.doc).includes('backend') ? ['The repository keeps the API contract of each service as an OpenAPI document, at the contract_path the approved design names. The package that adds or changes endpoints also writes that file, so that it says exactly what the code does. List the file in its paths.'] : []),
         scaffoldAdvice(),
         ...(ctx.doc.defect ? [`This fixes defect ${ctx.doc.defect.id}. Where the repository can run tests, the first thing the first package does is add a regression test that fails because of the defect, before changing the code. If that is not feasible, its instructions must say why.`] : []),
         data('requirements', ctx.doc.requirements),

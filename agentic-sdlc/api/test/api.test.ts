@@ -541,3 +541,46 @@ describe('live mode and manual fixes (M3)', () => {
     }
   });
 });
+
+describe('service catalogue', () => {
+  /** Everything up to the merge, as in the browser, with the practice run. */
+  async function deliver(id: string) {
+    const send = (command: Parameters<Engine['execute']>[2]) => engine.execute({ id: 'owner', role: 'owner' }, id, command, { idempotency_key: randomUUID(), expected_revision: revision(id) });
+    send({ type: 'start' });
+    for (let i = 0; i < 30 && engine.getIteration(id).state !== 'COMPLETED'; i++) {
+      await engine.runUntilIdle();
+      const doc = engine.getIteration(id);
+      if (doc.gate) send({ type: 'decide_gate', gate_id: doc.gate.id, decision: { action: 'APPROVE' } });
+      else if (doc.waiting_for === 'questions') for (const q of doc.questions?.items ?? []) send({ type: 'answer', question_id: q.id, answer: q.recommended });
+      else if (doc.waiting_for === 'architecture_selection') send({ type: 'select_architecture', selection: { backend: { organization: 'feature_based', topology: 'modular_monolith', optional_patterns: [] }, frontend: { organization: 'feature_based_spa' } } });
+    }
+  }
+  it('lists services, gives the contract as a file, and takes a decision and corrections', async () => {
+    const id = await newIteration();
+    await deliver(id);
+    expect((await get('/api/v1/services')).json()).toMatchObject([{ id: 'bookmarks', workspace_name: 'Payments', simulated: true }]);
+    expect((await get('/api/v1/services/bookmarks')).json()).toMatchObject({ contract: { openapi: '3.1.0' }, versions: [{ version: 1 }] });
+    const file = await get('/api/v1/services/bookmarks/openapi?version=1');
+    expect(file.headers['content-disposition']).toBe('attachment; filename="bookmarks-openapi.json"');
+    expect(file.json()).toMatchObject({ openapi: '3.1.0' });
+    expect((await get('/api/v1/services/bookmarks/openapi?version=9')).statusCode).toBe(404);
+    expect((await get('/api/v1/services/bookmarks/openapi?version=1x')).statusCode).toBe(422);
+    expect((await get('/api/v1/services/nope')).statusCode).toBe(404);
+
+    const put = (payload: object, headers: Record<string, string> = {}) => app.inject({ method: 'PUT', url: '/api/v1/services/bookmarks', payload, headers: { host, origin, cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID(), ...headers } });
+    const current = engine.service('bookmarks').revision;
+    expect((await put({ expected_revision: current, description: 'Keeps bookmarks.' })).json()).toMatchObject({ description: 'Keeps bookmarks.' });
+    expect((await put({ expected_revision: current, description: 'Late.' })).statusCode).toBe(409);
+    expect((await put({ expected_revision: current }, { 'x-csrf-token': 'no' })).statusCode).toBe(403);
+    const viewer = await signIn('viewer');
+    expect((await put({ expected_revision: current + 1, description: 'x' }, { cookie: viewer.cookie, 'x-csrf-token': viewer.csrf })).statusCode).toBe(403);
+
+    const next = (await post('/api/v1/iterations', { workspace_id: engine.getIteration(id).workspace_id, title: 'Share bookmarks', flow: 'feature', requirements: 'Share bookmarks.' })).json<{ iteration_id: string }>().iteration_id;
+    await post(`/api/v1/iterations/${next}/start`, { expected_revision: revision(next) });
+    await engine.runUntilIdle();
+    const decide = (body: object) => post(`/api/v1/iterations/${next}/service/decision`, { expected_revision: revision(next), ...body });
+    expect((await decide({ action: 'none' })).statusCode).toBe(422);
+    expect((await decide({ action: 'enhance', service_id: 'bookmarks' })).statusCode).toBe(202);
+    expect(engine.getIteration(next).service?.decision).toMatchObject({ action: 'enhance', followed_advice: true });
+  });
+});

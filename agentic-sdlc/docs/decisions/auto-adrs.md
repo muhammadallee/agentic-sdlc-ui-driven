@@ -1191,3 +1191,69 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Blocking on failure (a fault in a side question would stop the work).
 - Impact: The button becomes usable a moment after the dialog opens.
 - Revisit when: Reading becomes mandatory everywhere.
+
+## AUTO-ADR-105: A repository belongs to one workspace
+
+- Status: Accepted (no question asked)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: Can two workspaces use the same existing source?
+- Context: The owner asked for existing source to be tied to one workspace. Two workspaces on one repository plan against each other and nobody owns the service.
+- Decision: Choosing source is refused when another workspace has that repository as source, in its hand-written file or as its GitLab project. Addresses are compared without regard to spelling (SSH, HTTPS, `.git`). Duplicates that existed before are left alone.
+- Alternatives considered: A warning only (the conflict would show up at the merge).
+- Impact: Work on an existing service has one place.
+- Revisit when: One repository has to hold services of several products.
+
+## AUTO-ADR-106: One service catalogue over all workspaces, filled at the merge
+
+- Status: Accepted (no question asked)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: Where is the catalogue kept, and when does it change?
+- Context: The owner asked for a catalogue of services and API contracts that is updated whenever a service is added.
+- Decision: One catalogue in the journal. The architect writes the entry and an OpenAPI 3 contract in the design approved at G3. After the merge the contract file in the code is taken, or else the design. Existing backends are added when they are chosen. Contracts are kept as versions.
+- Alternatives considered: A catalogue per workspace (would miss the service another team has). A file in GitLab (needs a live connection to plan). Adding at the design (would list services that were never built).
+- Impact: Every design with a backend has a contract. The catalogue is not in exported packages, so another computer has its own.
+- Revisit when: Several people need one shared catalogue.
+
+## AUTO-ADR-107: The architect advises where the work belongs before anything is planned
+
+- Status: Accepted (no question asked)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: When is a request compared with the catalogue, and who decides?
+- Context: The owner asked for a check at the start of each iteration, with a reasoned override.
+- Decision: A first stage, `service_fit`, runs when there are services and a backend may be built. The architect advises to extend, build new or change nothing. An owner or approver decides, and must give a reason to differ. The architecture stage then skips that question.
+- Alternatives considered: A check in the new iteration dialog (an agent run would block the dialog, and simulated and live would differ). A gate (nothing has been written that needs approval).
+- Impact: One more decision and one more agent run per iteration once a service exists.
+- Revisit when: The advice is followed almost always.
+
+## AUTO-ADR-108: An iteration moves to the workspace of the service it extends
+
+- Status: Accepted (no question asked)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: What happens when the best service is in another workspace?
+- Context: A workspace holds the repositories, and a repository belongs to one workspace.
+- Decision: Confirming such a service moves the iteration there. The page says so before the confirmation, and the event log records where it came from.
+- Alternatives considered: Refusing it (the person would have to type everything again). Writing to two workspaces (breaks AUTO-ADR-105).
+- Impact: The spending and settings of the other workspace apply from then on.
+- Revisit when: People get rights per workspace.
+
+## AUTO-ADR-109: The architect may be unsure at first, and checks again after the requirements
+
+- Status: Accepted (agreed with the owner)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: What if a request does not say enough to tell which service it belongs in?
+- Context: The first look had to choose, so a vague request got a guess. The creation dialog also asked new or existing before the architect had looked. The owner pointed out that the requirements often settle it.
+- Decision: The first look may answer that it is unsure and ask up to three questions about the business. A second look, `service_check`, compares each approved requirement and always answers. A person decides once, and again only if the check disagrees. The creation dialog no longer asks new or existing. This extends AUTO-ADR-107.
+- Alternatives considered: Only one look after the requirements (existing code would always be read late). Questions beside the specification questions (too late for the requirements). A check that always asks for confirmation (a second click without a reason).
+- Impact: One more agent run per iteration with a backend, once a service exists. An iteration changes one service, and others are listed as separate work.
+- Revisit when: The check almost never disagrees.
+
+## AUTO-ADR-110: Extending code from before adds a baseline, also after the requirements
+
+- Status: Accepted (agreed with the owner)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: When is existing code read, if the service is chosen only after the requirements are approved?
+- Context: Discovery ran only for iterations created as brownfield, before the requirements.
+- Decision: Deciding to extend a service whose code was there before this tool adds discovery and G0 to the iteration. After G1 it also says whether the approved requirements still hold. If they do not, approving G0 has them written and approved again. Services this tool built, and fixes, go without a baseline.
+- Alternatives considered: Always writing the requirements again (a second approval mostly for nothing). Leaving the decision to repeat to the person (easy to miss).
+- Impact: A late choice can reopen G1. The approval of G1 otherwise stands, although the stage then also counts the guidelines for existing systems.
+- Revisit when: Baselines are kept and used again between iterations.

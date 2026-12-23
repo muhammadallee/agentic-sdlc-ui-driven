@@ -29,6 +29,8 @@ const LANES = [
   { name: 'API and security', look: 'Exposed endpoints, authentication and authorisation, input validation, outbound calls and anything that looks unsafe. Never copy a secret into your answer; say where it is.' },
 ] as const;
 
+const RequirementsImpact = z.strictObject({ affected: z.boolean(), rationale: text });
+
 const ROLES: readonly RepositoryRole[] = ['backend', 'frontend'];
 
 
@@ -91,6 +93,23 @@ export function discoveryRunner(options: {
     }
   }
 
+  async function onRequirements(ctx: PhaseContext, baseline: string, requirements: string): Promise<z.output<typeof RequirementsImpact>> {
+    mkdirSync(join(options.dataDir, 'work'), { recursive: true });
+    const cwd = mkdtempSync(join(options.dataDir, 'work', `${ctx.doc.id}-discovery-`));
+    try {
+      return await agentFor(options.agent, ctx, 'effect on the requirements')({
+        cwd, access: 'read', schema: RequirementsImpact, signal: ctx.signal,
+        prompt: [
+          preamble(options.guidelinesDir, ctx),
+          'A person approved the requirements below before anyone had read the existing system. Decide whether the baseline makes them wrong or incomplete: a requirement contradicts what the system does, is met already, or misses something callers rely on. Set affected to true only then, because the requirements are written again and approved again. How the change is built is no reason. Give the reason in one or two sentences.',
+          data('baseline', baseline), data('requirements', requirements),
+        ].join('\n\n'),
+      });
+    } finally {
+      rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }
+
   return {
     async run(ctx) {
       const from = await sources(ctx);
@@ -115,7 +134,14 @@ export function discoveryRunner(options: {
           `### Unknown\n\n${list(result.unknown)}`,
         ]),
       ].join('\n\n');
-      return { content: `${content}\n`, baseline: { database } };
+      const { requirements } = ctx.inputs;
+      if (!requirements) return { content: `${content}\n`, baseline: { database } };
+      // The service was chosen after the requirements were approved, so nobody had read this code when they were written.
+      const impact = await onRequirements(ctx, content, requirements);
+      return {
+        content: `${content}\n\n## The approved requirements\n\n${impact.affected ? 'They have to change. Once this baseline is approved, they are written again and need approval again.' : 'They stay as they are.'} ${line(impact.rationale)}\n`,
+        baseline: { database, requirements: impact },
+      };
     },
   };
 }

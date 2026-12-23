@@ -34,6 +34,22 @@ describe('buildFlow', () => {
     expect(states(iteration({ flow: 'brownfield' }))).toHaveProperty('baseline');
     expect(states(iteration({}))).not.toHaveProperty('baseline');
   });
+  it('puts the service where it is decided: before the requirements, or after them when the request was unclear', () => {
+    const order = (over: Partial<Iteration>) => buildFlow(iteration(over), null).stages.map((s) => s.id).slice(1, 4);
+    const phases = { ...iteration({}).phases, service_fit: { status: 'SUCCEEDED' }, service_check: { status: 'PENDING' } } as unknown as Iteration['phases'];
+    const unsure = { recommendation: { action: 'unsure' }, first: { action: 'unsure' }, decision: null } as unknown as NonNullable<Iteration['service']>;
+    expect(order({ phases })).toEqual(['service', 'reqs', 'spec']);
+    expect(order({ phases, service: unsure })).toEqual(['reqs', 'service', 'spec']);
+    expect(order({ phases, flow: 'brownfield', service: { ...unsure, adds_baseline: true } })).toEqual(['reqs', 'service', 'baseline']);
+    expect(states(iteration({ phases, service: unsure }))).toMatchObject({ reqs: 'active', service: 'pending' });
+    const asks = buildFlow(iteration({ phases, service: unsure, state: 'WAITING_CLARIFICATION', waiting_for: 'service_questions' }), null).stages.find((s) => s.id === 'service');
+    expect(asks).toMatchObject({ state: 'gate', opens: 'question' });
+  });
+  it('says that the first service had nothing to be compared with', () => {
+    expect(buildFlow(iteration({ first_service: true }), null).stages[1]).toMatchObject({ id: 'service', state: 'done', description: expect.stringContaining('no services yet') });
+    expect(states(iteration({ first_service: true, scope: { builds: 'frontend', decided_by: 'requirements', reason: '' } }))).not.toHaveProperty('service');
+    expect(states(iteration({}))).not.toHaveProperty('service');
+  });
   it('keeps every stage inside the graph', () => {
     for (const s of buildFlow(iteration({ flow: 'brownfield' }), null).stages) expect(s.left > 0 && s.left < 100 && s.top > 0 && s.top < 100).toBe(true);
   });

@@ -55,13 +55,20 @@ export function ArchitectureSelection({ recommendation: rec, revision, role, onS
       ...(deviates ? { rationale: rationale.trim() } : {}),
     }, seen);
   }
-  const deployment = rec.topology && (
+  /** Decided about the service already: there is nothing left to choose. */
+  const settled = rec.topology?.options.length === 1 ? rec.topology.options[0] : undefined;
+  const deployment = rec.topology && (settled ? (
+    <div className={`${card} flex flex-col gap-sm lg:col-span-2`}>
+      <h3 className="font-h3 text-h3 text-foreground">Where the change goes</h3>
+      <p className="font-body text-body-sm text-foreground">{settled.label}. <span className="text-foreground-muted">{rec.topology.rationale}</span></p>
+    </div>
+  ) : (
     <div className={`${card} flex flex-col gap-md ${existingSystem ? 'lg:col-span-2' : ''}`}>
       <h3 className="font-h3 text-h3 text-foreground">{existingSystem ? 'Where the change goes' : 'Deployment'}</h3>
       <p className="font-body text-body-sm text-foreground">{rec.topology.rationale}</p>
       <Choices name="topology" legend={existingSystem ? 'You decide. You can keep it in the existing service whatever is recommended.' : 'Topology'} options={rec.topology.options} recommended={rec.topology.recommended} value={topology} onChange={setTopology} />
     </div>
-  );
+  ));
 
   return (
     <section aria-labelledby="architecture-heading" className="flex flex-col gap-lg">
@@ -79,7 +86,7 @@ export function ArchitectureSelection({ recommendation: rec, revision, role, onS
         </div>
       )}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-lg">
-        {existingSystem && deployment}
+        {(existingSystem || settled) && deployment}
         {rec.backend && <div className={`${card} flex flex-col gap-md`}>
           <h3 className="font-h3 text-h3 text-foreground">Backend</h3>
           <p className="font-body text-body-sm text-foreground">{rec.backend.rationale} <span className="font-mono text-mono text-foreground-muted">{rec.backend.evidence.join(', ')}</span></p>
@@ -101,7 +108,7 @@ export function ArchitectureSelection({ recommendation: rec, revision, role, onS
             </ul>
           )}
         </div>}
-        {!existingSystem && deployment}
+        {!existingSystem && !settled && deployment}
         {rec.patterns && <div className={`${card} flex flex-col gap-md`}>
           <h3 className="font-h3 text-h3 text-foreground">Optional patterns</h3>
           <p className="font-body text-body-sm text-foreground-muted">{rec.patterns.recommended.length === 0 ? 'None are recommended for these requirements.' : 'Recommended patterns are preselected.'}</p>

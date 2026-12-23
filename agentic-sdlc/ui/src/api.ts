@@ -1,4 +1,4 @@
-import type { Actor, ArtifactVersion, Builds, Connections, GateDecision, GitLabCheck, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Settings, SharedGitLab, SharedOracle, SourceReport, Sources, Workspace } from './types.ts';
+import type { Actor, ArtifactVersion, Builds, Connections, GateDecision, GitLabCheck, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Service, ServiceDecisionInput, ServiceDetail, ServiceEdit, Settings, SharedGitLab, SharedOracle, SourceReport, Sources, Workspace } from './types.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -95,6 +95,12 @@ export const api = {
   connections: () => request<Connections>('GET', '/connections'),
   setConnections: (patch: { gitlab?: SharedGitLab; oracle?: SharedOracle }) => request<Connections>('PUT', '/connections', patch),
   gitlabGroups: (baseUrl: string) => request<string[]>('GET', `/connections/gitlab/groups?base_url=${encodeURIComponent(baseUrl)}`),
+  services: () => request<Service[]>('GET', '/services'),
+  service: (id: string) => request<ServiceDetail>('GET', `/services/${encodeURIComponent(id)}`),
+  editService: (id: string, edit: ServiceEdit) => request<ServiceDetail>('PUT', `/services/${encodeURIComponent(id)}`, edit),
+  /** The contract as a file. The browser saves it. */
+  contractUrl: (id: string, version: number) => `/api/v1/services/${encodeURIComponent(id)}/openapi?version=${version}`,
+  decideService: (id: string, decision: ServiceDecisionInput, revision: number) => request<Accepted>('POST', `${iterationPath(id)}/service/decision`, { ...decision, expected_revision: revision }),
   sources: (workspaceId: string) => request<Sources>('GET', `${workspacePath(workspaceId)}/sources`),
   linkSource: (workspaceId: string, input: { path: string; role?: 'backend' | 'frontend'; base?: string }) => request<SourceReport>('PUT', `${workspacePath(workspaceId)}/sources`, input),
   checkGitLab: () => request<GitLabCheck>('POST', '/connections/gitlab/check', {}),

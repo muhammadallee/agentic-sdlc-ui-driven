@@ -111,6 +111,7 @@ describe('what discovery does', () => {
   });
   const agent: Agent = <T>(request: AgentRequest<T>): Promise<T> => {
     requests.push(request as AgentRequest<unknown>);
+    if (request.prompt.includes('A person approved the requirements below')) return Promise.resolve(request.schema?.parse({ affected: true, rationale: 'CSV export is there already.' }) as T);
     files.push(readdirSync(join(request.cwd, 'frontend')).sort());
     const lane = /Your lane: ([^.]+)\./.exec(request.prompt)?.[1] ?? 'none';
     const answer = lane.startsWith('database') ? { ...finding(lane), database: 'oracle' } : finding(lane);
@@ -155,6 +156,14 @@ describe('what discovery does', () => {
   });
   it('reports which database the application uses', async () => {
     expect((await runner().run(ctx())).baseline).toEqual({ database: 'oracle' });
+  });
+  it('says what it means for requirements that were approved before anyone read the code', async () => {
+    const output = await runner().run({ ...ctx(), inputs: { requirements: '# REQ-001 Export links as CSV' } });
+    expect(output.baseline).toEqual({ database: 'oracle', requirements: { affected: true, rationale: 'CSV export is there already.' } });
+    expect(output.content).toContain('They have to change.');
+    expect(requests).toHaveLength(5);
+    expect(requests[4]?.prompt).toContain('REQ-001 Export links as CSV');
+    expect(existsSync(requests[4]?.cwd ?? '')).toBe(false);
   });
   it('changes nothing in the existing repository and leaves no checkout behind', async () => {
     const at = { gitDir: join(remote, '.git') };

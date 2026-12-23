@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, createSubmissionKeys } from '../api.ts';
-import type { Builds, Preferences, Role, SettingBounds, Workspace } from '../types.ts';
+import type { Builds, Preferences, Role, Service, SettingBounds, Workspace } from '../types.ts';
 import { FilePicker } from './FilePicker.tsx';
 import { LimitsFields, differences, parseDraft, toDraft, type Draft } from './LimitsFields.tsx';
 import { Modal } from './Modal.tsx';
@@ -9,10 +9,11 @@ import { SourcePanel } from './SourcePanel.tsx';
 import { button, field, note } from './ui.ts';
 
 const flows = [
-  { id: 'feature', label: 'Feature', hint: 'New behaviour, through all five gates.' },
+  { id: 'feature', label: 'Feature', hint: 'New or changed behaviour, through all five gates.' },
   { id: 'defect_fix', label: 'Fix', hint: 'Something is broken. At the first gate you can leave out stages the fix does not touch.' },
-  { id: 'brownfield', label: 'Brownfield', hint: 'A change to an existing system. It is read first, and you approve what was found before any planning.' },
 ];
+/** Existing code that no service in the list stands for. */
+const CODE = 'code';
 
 const modes = [
   { id: 'simulated', label: 'Simulated', hint: 'Walk through the gates with example artifacts and a small piece of working code. Nothing is called and nothing costs anything.' },
@@ -48,6 +49,9 @@ export function NewIterationWizard({ role, workspaces, initialWorkspace, onCreat
   const [builds, setBuilds] = useState<'' | Builds>('');
   const [limitsOpen, setLimitsOpen] = useState(false);
   const [flow, setFlow] = useState('feature');
+  /** The service it is about, `CODE`, or empty to have the architect advise. */
+  const [place, setPlace] = useState('');
+  const [services, setServices] = useState<Service[]>([]);
   const [title, setTitle] = useState('');
   const [requirements, setRequirements] = useState('');
   const [defect, setDefect] = useState({ id: '', reproduction: '', expected: '' });
@@ -62,6 +66,7 @@ export function NewIterationWizard({ role, workspaces, initialWorkspace, onCreat
   useEffect(() => {
     let current = true;
     // If this cannot be read, the choice is simply not offered.
+    api.services().then((s) => { if (current) setServices(s); }, () => undefined);
     api.capabilities().then((c) => { if (current) setLiveAvailable(c.live); }, () => undefined);
     Promise.all([api.preferences(), api.settings()]).then(([values, settings]) => {
       if (!current) return;
@@ -97,11 +102,27 @@ export function NewIterationWizard({ role, workspaces, initialWorkspace, onCreat
       if (Object.keys(changed).length > 0) limits = changed;
     }
     void run(async () => {
-      const input = { workspace_id: workspaceId, title: title.trim(), flow, requirements: requirements.trim(), ...(mode === 'live' ? { mode } : {}), ...(builds ? { builds } : {}), ...(isDefect ? { defect } : {}), ...(limits ? { limits } : {}) };
+      // Source that was chosen here is in the catalogue by now.
+      const linked = place === CODE && builds !== 'frontend' ? (await api.services()).find((s) => s.workspace_id === workspaceId && s.history[0]?.change === 'linked') : undefined;
+      const service_id = place === CODE ? linked?.id : place;
+      const input = { workspace_id: workspaceId, title: title.trim(), flow: place === CODE && !isDefect ? 'brownfield' : flow, ...(service_id ? { service_id } : {}), requirements: requirements.trim(), ...(mode === 'live' ? { mode } : {}), ...(builds ? { builds } : {}), ...(isDefect ? { defect } : {}), ...(limits ? { limits } : {}) };
       onCreated((await api.createIteration(input, keyFor(input))).iteration_id);
     });
   }
 
+  // A live run is not told about the services of practice runs.
+  const offered = builds === 'frontend' ? [] : services.filter((s) => mode !== 'live' || !s.simulated);
+  const choosePlace = (next: string) => {
+    setPlace(next);
+    // The work happens where the code of the service is.
+    const home = services.find((s) => s.id === next)?.workspace_id;
+    if (home) setWorkspaceId(home);
+  };
+  const places = [
+    { value: '', label: builds === 'frontend' ? 'It is new' : flow === 'defect_fix' ? 'Not sure' : 'Let the architect advise', ...(builds === 'frontend' ? {} : { hint: 'You decide. If the request is not clear enough, that waits until the requirements are approved.' }) },
+    ...offered.map((s) => ({ value: s.id, label: `${s.name} (${s.workspace_name})` })),
+    { value: CODE, label: 'Existing code that is not listed', hint: 'Point to the folder of a clone from GitLab. It is read before anything is planned.' },
+  ];
   const changedLimits = Boolean(defaults && draft && JSON.stringify(draft) !== JSON.stringify(toDraft(defaults.values)));
   const dirty = [title, requirements, defect.id, defect.reproduction, defect.expected].some((t) => t.trim() !== '') || changedLimits;
   const footer = (
@@ -122,24 +143,28 @@ export function NewIterationWizard({ role, workspaces, initialWorkspace, onCreat
           <div className="grid grid-cols-1 md:grid-cols-2 gap-lg">
             <div className="flex flex-col gap-xs">
               <label htmlFor="iteration-workspace" className="font-label text-label text-foreground">Product workspace</label>
-              <Select id="iteration-workspace" value={workspaceId} onChange={setWorkspaceId} options={workspaces.map((w) => ({ value: w.id, label: w.name }))} />
+              <Select id="iteration-workspace" value={workspaceId} onChange={(id) => { setWorkspaceId(id); if (place !== CODE) setPlace(''); }} options={workspaces.map((w) => ({ value: w.id, label: w.name }))} />
             </div>
             <div className="flex flex-col gap-xs">
               <label htmlFor="iteration-builds" className="font-label text-label text-foreground">What it needs</label>
-              <Select id="iteration-builds" value={builds} onChange={(v) => setBuilds(v as typeof builds)} options={parts} />
+              <Select id="iteration-builds" value={builds} onChange={(v) => { setBuilds(v as typeof builds); if (v === 'frontend' && place !== CODE) setPlace(''); }} options={parts} />
             </div>
           </div>
-          <Cards name="flow" legend="What kind of work is it?" columns="md:grid-cols-3" options={flows} value={flow} onChange={setFlow} />
-          {flow === 'brownfield' && (
+          <Cards name="flow" legend="What kind of work is it?" columns="md:grid-cols-2" options={flows} value={flow} onChange={setFlow} />
+          <div className="flex flex-col gap-xs">
+            <label htmlFor="iteration-place" className="font-label text-label text-foreground">{builds === 'frontend' ? 'Does it change existing code?' : flow === 'defect_fix' ? 'Which service has the defect?' : 'Service it is about, if you know it'}</label>
+            <Select id="iteration-place" value={place} onChange={choosePlace} options={places} />
+          </div>
+          {place === CODE && (
             <section aria-labelledby="wizard-source" className="flex flex-col gap-md">
               <div>
                 <h3 id="wizard-source" className="font-h3 text-h3 text-foreground">Existing source</h3>
-                <p className={note}>The architect says whether the change fits the existing service or needs a new one, and you decide. {liveAvailable && 'A live run needs the source. The GitLab project for the artifacts, and its parent group, are set on the workspace page.'}</p>
+                <p className={note}>The code is only read. {liveAvailable && 'A live run needs the source. The GitLab project for the artifacts, and its parent group, are set on the workspace page.'}</p>
               </div>
               <SourcePanel key={workspaceId} workspaceId={workspaceId} role={role} />
             </section>
           )}
-          {liveAvailable && <Cards name="mode" legend="How it runs" columns="md:grid-cols-2" options={modes} value={mode} onChange={(id) => setMode(id as typeof mode)} />}
+          {liveAvailable && <Cards name="mode" legend="How it runs" columns="md:grid-cols-2" options={modes} value={mode} onChange={(id) => { setMode(id as typeof mode); if (id === 'live' && services.find((s) => s.id === place)?.simulated) setPlace(''); }} />}
         </>
       ) : limitsOpen && defaults && draft ? (
         <section aria-labelledby="iteration-limits" className="flex flex-col gap-lg">

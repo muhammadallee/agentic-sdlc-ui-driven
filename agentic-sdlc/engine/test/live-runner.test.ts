@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ClaudeError } from '../src/claude/runner.ts';
+import { parseDrafts } from '../src/catalogue/drafts.ts';
 import { PhaseBlockedError, type PhaseContext } from '../src/engine/phase-runner.ts';
 import type { IterationDoc, PhaseName } from '../src/engine/types.ts';
 import { agentFor, claudeAgent, createLiveRunner, type Agent, type AgentRequest } from '../src/live/runner.ts';
@@ -240,19 +241,20 @@ describe('architecture', () => {
     rationale: 'The team knows it.', actor_id: 'ali', timestamp: 't',
   };
   const chosen = { architecture: { recommendation: {} as never, selection } };
+  const services = [{ service_id: null, name: 'Links', description: 'Keeps saved links.', capabilities: [], directory: '', contract_path: 'openapi.json', security: 'None.', openapi: { openapi: '3.1.0', info: { title: 'Links', version: '1' }, paths: { '/links': { get: { summary: 'Saved links' } } } } }];
   it('the design is written for what the person selected, not for what was recommended', async () => {
-    replies = [says({ document: '# Design\n', adrs: [{ title: 'Clean backend', context: 'c', decision: 'd', alternatives: 'a', consequences: 'q', related_requirements: 'REQ-001' }] })];
+    replies = [says({ document: '# Design\n', adrs: [{ title: 'Clean backend', context: 'c', decision: 'd', alternatives: 'a', consequences: 'q', related_requirements: 'REQ-001' }], services })];
     await runner().run(ctx('architecture_design', chosen));
     expect(requests[0]?.prompt).toContain('"organization": "clean"');
   });
   it('every ADR has the six required sections (AC-19)', async () => {
-    replies = [says({ document: '# Design\n', adrs: [{ title: 'Clean backend', context: 'c', decision: 'd', alternatives: 'a', consequences: 'q', related_requirements: 'REQ-001' }] })];
+    replies = [says({ document: '# Design\n', adrs: [{ title: 'Clean backend', context: 'c', decision: 'd', alternatives: 'a', consequences: 'q', related_requirements: 'REQ-001' }], services })];
     const output = await runner().run(ctx('architecture_design', chosen));
     for (const heading of ['Status', 'Context', 'Decision', 'Alternatives', 'Consequences', 'Related Requirements']) expect(output.content).toContain(`#### ${heading}\n`);
     expect(output.content).toContain('### ADR-001: Clean backend');
   });
   it('a design with no ADR is refused', async () => {
-    replies = [says({ document: '# Design\n', adrs: [] })];
+    replies = [says({ document: '# Design\n', adrs: [], services })];
     await expect(runner().run(ctx('architecture_design', chosen))).rejects.toThrow();
   });
   it('there is no design without a human selection', async () => {
@@ -431,5 +433,70 @@ describe('claudeAgent', () => {
   it.each(['timeout', 'failed', 'invalid_output'] as const)('%s is left to the retry limit', async (kind) => {
     const error = await failing(new ClaudeError(kind, 'because'))(request).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ClaudeError);
+  });
+});
+
+describe('the architect and the service catalogue', () => {
+  const orders = { id: 'orders', name: 'Orders', workspace_id: 'ws-2', workspace_name: 'Shop', description: 'Keeps orders.', capabilities: [], security: '', security_schemes: [], endpoints: [{ method: 'GET', path: '/orders', summary: 'All orders' }] };
+  const catalogue = { services: [orders], in_progress: [{ iteration_id: 'I-0007', title: 'Returns', service: 'Returns' }] } as unknown as NonNullable<PhaseContext['catalogue']>;
+  const fit = { action: 'enhance', service_id: 'orders', new_name: null, rationale: 'It owns orders.', considered: [], existing_endpoints: ['get /orders', 'GET /invented'], new_endpoints: ['GET /orders/export'], coverage: [], follow_ups: [], questions: [] };
+  const decision = { action: 'enhance' as const, service: { id: 'orders', name: 'Orders', workspace_id: 'ws-1', directory: '', contract_path: 'openapi.json' }, reason: null, followed_advice: true, actor_id: 'ali', timestamp: 't' };
+  const openapi = { openapi: '3.1.0', info: { title: 'Orders', version: '2' }, paths: { '/orders': { get: { summary: 'All orders' } } } };
+  const service = { service_id: 'orders', name: 'Orders', description: 'Keeps orders.', capabilities: [], directory: '', contract_path: 'openapi.json', security: 'A token.', openapi };
+  const design = { document: '# Design', adrs: [{ title: 'T', context: 'c', decision: 'd', alternatives: 'a', consequences: 'c', related_requirements: 'REQ-001' }] };
+  const chosen = { backend: { organization: 'layered' as const, topology: 'existing' as const, optional_patterns: [], database: 'oracle' as const }, actor_id: 'ali', timestamp: 't' };
+  const designing = (over: Partial<IterationDoc> = {}) => ({ ...ctx('architecture_design', { scope: { builds: 'backend', decided_by: 'person', reason: '' }, service: { recommendation: fit as never, decision }, architecture: { recommendation: {} as never, selection: chosen }, ...over }), catalogue: { ...catalogue, contract: openapi } });
+
+  it('compares the request with every service, and with what is being built', async () => {
+    replies = [says(fit)];
+    const output = await runner().run({ ...ctx('service_fit'), catalogue });
+    // Only endpoints that are in the contract are shown as existing.
+    expect(output.service_fit).toEqual({ ...fit, existing_endpoints: ['GET /orders'] });
+    expect(output.content).toContain('Extend the existing service Orders (Shop).');
+    for (const part of ['GET /orders: All orders', 'I-0007', 'save web bookmarks', 'Two services must not own the same data']) expect(requests[0]?.prompt).toContain(part);
+  });
+  it('may be unsure before there are requirements, and not after', async () => {
+    const unsure = { ...fit, action: 'unsure', service_id: null, questions: [{ id: 'x', question: 'Who owns a return?', context: '', options: ['Sales'], recommended: 'Warehouse' }] };
+    replies = [says(unsure), says(unsure)];
+    expect((await runner().run({ ...ctx('service_fit'), catalogue })).service_fit?.questions).toEqual([{ id: 'S1', question: 'Who owns a return?', context: '', options: ['Warehouse', 'Sales'], recommended: 'Warehouse' }]);
+    await expect(runner().run({ ...ctx('service_check'), catalogue })).rejects.toThrow(/has to give an answer/);
+  });
+  it('checks the approved requirements with the answers, and the requirements are written from the answers too', async () => {
+    const asked = { service: { recommendation: fit as never, decision: null, questions: [{ id: 'S1', question: 'Who owns a return?', context: '', options: [], recommended: 'Sales', answer: { text: 'The warehouse', actor_id: 'ali', timestamp: 't' } }] } };
+    replies = [says({ ...fit, coverage: [{ requirement: 'REQ-001', fit: 'adds', note: 'An export.' }] }), says({ document: '# R', scope: { builds: 'backend', reason: 'An API.' } })];
+    const { content } = await runner().run({ ...ctx('service_check', asked), inputs: { requirements: 'REQ-001 Export orders' }, catalogue });
+    expect(content).toContain('**REQ-001**: An export.');
+    await runner().run(ctx('requirements', asked));
+    for (const r of requests) expect(r.prompt).toContain('Accepted answer: The warehouse');
+    expect(requests[0]?.prompt).toContain('REQ-001 Export orders');
+    expect(requests[1]?.prompt).toContain('decided after the requirements are approved');
+  });
+  it('refuses advice about a service that is not in the catalogue', async () => {
+    replies = [says({ ...fit, service_id: 'invented' })];
+    await expect(runner().run({ ...ctx('service_fit'), catalogue })).rejects.toThrow(/not in the catalogue/);
+  });
+  it('the design carries the entry and the contract, and knows the current one', async () => {
+    replies = [says({ ...design, services: [service] })];
+    const { content } = await runner().run(designing());
+    expect(parseDrafts(content)).toEqual([service]);
+    expect(requests[0]?.prompt).toContain('current_contract');
+    expect(requests[0]?.prompt).toContain('The change goes into the existing service');
+    expect(requests[0]?.prompt).toContain('extends the existing service Orders (orders)');
+  });
+  it('refuses a design that leaves out the service it extends, or the services altogether', async () => {
+    replies = [says({ ...design, services: [{ ...service, service_id: null }] })];
+    await expect(runner().run(designing())).rejects.toThrow(/do not include orders/);
+    replies = [says(design)];
+    await expect(runner().run(designing())).rejects.toThrow();
+  });
+  it('asks for no entry when no service changes', async () => {
+    replies = [says(design)];
+    const { content } = await runner().run(designing({ service: { recommendation: fit as never, decision: { action: 'none', reason: null, followed_advice: false, actor_id: 'ali', timestamp: 't' } } }));
+    expect(content).not.toContain('Service catalogue');
+  });
+  it('does not ask where the change goes once that is decided', async () => {
+    replies = [says({ backend: { recommended: 'layered', rationale: 'r', evidence: [], dependency_rules: [] }, patterns: { recommended: [] }, missing_information: [] })];
+    const output = await runner().run(ctx('architecture_assess', { scope: { builds: 'backend', decided_by: 'person', reason: '' }, service: { recommendation: fit as never, decision } }));
+    expect(output.recommendation?.topology).toMatchObject({ recommended: 'existing', options: [{ id: 'existing' }] });
   });
 });

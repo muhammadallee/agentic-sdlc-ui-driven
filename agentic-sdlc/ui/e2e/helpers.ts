@@ -67,3 +67,9 @@ export async function putAway(page: Page, gate: string): Promise<void> {
   await expect(dialog).toBeHidden();
   await expect(button(page, `Review ${gate}`)).toBeVisible();
 }
+/** Once there is a service, the architect first advises where new work belongs. This follows the advice. */
+export async function confirmService(page: Page): Promise<void> {
+  const panel = page.getByRole('region', { name: 'Where this belongs', exact: true });
+  await panel.getByRole('button').first().click({ timeout: 30_000 });
+  await expect(panel).toBeHidden();
+}

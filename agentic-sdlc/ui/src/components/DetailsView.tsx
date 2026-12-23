@@ -207,6 +207,12 @@ function Request({ iteration }: { iteration: Iteration }) {
       <h2 id="request-heading" className="font-h3 text-h3 text-foreground">What was asked for</h2>
       <p className="font-body text-body text-foreground whitespace-pre-wrap break-words max-w-[80ch]">{iteration.requirements}</p>
       {iteration.scope && <p className="font-body text-body text-foreground">Builds {iteration.scope.builds === 'both' ? 'a backend and a frontend' : `the ${iteration.scope.builds} only`}. <span className="text-foreground-muted">{iteration.scope.reason}</span></p>}
+      {iteration.service?.decision && (
+        <p className="font-body text-body text-foreground break-words">
+          {iteration.service.decision.action === 'enhance' ? `Extends the service ${iteration.service.decision.service?.name ?? ''}.` : iteration.service.decision.action === 'new' ? `Builds a new service, ${iteration.service.decision.name ?? ''}.` : 'Changes no service.'}{' '}
+          <span className="text-foreground-muted">{iteration.service.decision.actor_id === 'engine' ? 'The approved requirements need no backend.' : `Decided by ${iteration.service.decision.actor_id}, ${iteration.service.decision.followed_advice ? 'as the architect advised' : 'against the advice of the architect'}.`}{iteration.service.decision.reason && ` ${iteration.service.decision.reason}`}</span>
+        </p>
+      )}
       <p className={`${note} mt-auto`}>
         <span className="font-mono tabular-nums">{iteration.passes.used} of {iteration.passes.max}</span> implementation passes used.
         {s && <> Started with a spending limit of ${s.iteration_budget_usd.toFixed(2)}, {s.max_job_attempts} attempts at a failing phase, and approval {s.require_documents_viewed ? 'waits until each artifact has been read' : 'does not wait for reading'}.</>}

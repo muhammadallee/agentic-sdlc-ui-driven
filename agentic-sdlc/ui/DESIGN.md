@@ -87,6 +87,8 @@ Named animations (flow dashes, pulses, icon bob/tilt, slow spin) live in `src/in
 | New iteration dialog | `src/components/NewIterationPanel.tsx` | Modal shell, three flow cards | Becomes step 1 of the creation wizard |
 | Status badge classes | `src/utils/statusStyles.ts` | Colour mapping per status | Extended to every plan state (section 5) |
 
+`ServiceDecisionPanel` leads with one answer and one button that says it. The evidence is below it, and another choice opens on request and asks for a reason. `ServiceUndecided` says when a decision comes later. The Service stage stands in the flow where it is decided, before or after the requirements. `ServicesView` is a list with a detail beside it. Endpoints open in place. An address is a link only when it is a web address.
+
 ## 4. Interaction conventions
 
 - Decisions open in a centred modal over a `slate-900/55` scrim with light blur. Escape and scrim click close it without deciding anything.

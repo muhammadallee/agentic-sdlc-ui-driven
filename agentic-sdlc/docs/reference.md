@@ -11,6 +11,7 @@ Look things up here. For step-by-step help, use the [how-to guide](how-to-guide.
 - [Exported package](#exported-package)
 - [Workspace file](#workspace-file)
 - [Existing source](#existing-source)
+- [Service catalogue](#service-catalogue)
 - [Scope](#scope)
 - [Pipeline templates](#pipeline-templates)
 - [Release file](#release-file)
@@ -32,6 +33,8 @@ Look things up here. For step-by-step help, use the [how-to guide](how-to-guide.
 | Workspace | One product, with its GitLab projects and configuration |
 | Iteration | One piece of work: a feature, a fix or a change to an existing system (brownfield) |
 | Artifact | A document an agent wrote, such as the requirements, design or plan |
+| Service catalogue | The list of every service, over all workspaces, with its API contract |
+| API contract | An OpenAPI 3 document: endpoints, payloads and how callers sign in |
 | Existing source | The folder of a clone from GitLab that a brownfield iteration starts from |
 | Scope | Which parts an iteration builds: the backend, the frontend or both |
 | Phase | A step the tool performs, such as planning |
@@ -161,6 +164,63 @@ Chosen on the page and kept in `<data folder>/config/sources/<workspace id>.json
 
 The folder is never changed. Work happens on the tool's own copy of the same GitLab project.
 
+A repository belongs to one workspace. If another workspace already uses it, as its source or as its GitLab project, the tool refuses it and names that workspace. Start the work there.
+
+Existing source for the backend appears in the [service catalogue](#service-catalogue) at once.
+
+## Service catalogue
+
+The **Services** page lists every service of every workspace. For each one it shows:
+
+- what it is for and what it can do
+- the git repository, the folder inside it, and the GitLab project
+- where it runs
+- how callers sign in and what they may do
+- every endpoint with its parameters, request and response payloads
+- the OpenAPI document, with its earlier versions
+- which iterations created and extended it
+
+**How a service gets there**
+
+| When | What is added |
+|---|---|
+| An iteration with a backend is merged | The service it created, or a new version of the one it extended |
+| You point a workspace to an existing backend | The service, with the contract if the repository has a file named `openapi` or `swagger` (`.json`, `.yaml` or `.yml`) in OpenAPI 3 |
+
+The architect writes the entry and the contract as part of the design you approve at G3. The planned work also writes the contract into the repository. After the merge, the file in the code is used. If it is missing or cannot be read, the approved design is used, and the page says which of the two it was.
+
+**Editing.** An owner or operator can correct the words and addresses and add a contract. Enter the addresses where a service runs yourself, because the tool does not deploy anything. Addresses with a user name or password are refused, and known kinds of secrets in a contract are removed.
+
+**Service advice.** The architect looks twice at where new work belongs, if the catalogue has at least one service and a backend may be built. You decide once.
+
+| When | What happens |
+|---|---|
+| At the start | The architect compares the request with the catalogue and the work in progress. If the answer is clear, you decide now |
+| The request is not clear enough | You are not asked to decide. You see what came close, and answer up to three questions about the business. The answers go into the requirements |
+| After you approve the requirements (G1) | The architect compares each requirement. If nothing was decided yet, you decide now. If you decided earlier and it still fits, you hear nothing. If the requirements point elsewhere, you are asked again and can keep your choice with a reason |
+
+The advice is one of these:
+
+| Advice | Meaning |
+|---|---|
+| Extend an existing service | The work goes into its code and its contract grows |
+| Build a new service | It gets its own entry |
+| Change no service | The work only uses what is there |
+
+You decide. If you differ from the advice you must say why, and the reason is recorded. If you choose a service of another workspace, the iteration moves to that workspace, because the code is there. The architecture stage does not ask the same question again.
+
+Some cases need no decision:
+
+- The catalogue is empty. The work becomes the first service.
+- You report a defect and name the service that has it. The fix goes there.
+- The approved requirements need no backend.
+
+If you extend a service whose code existed before this tool, that code is read first and you approve the baseline (G0). When you decide only after G1, the baseline comes after it. The requirements are then written and approved again only if the baseline changes them. A fix goes without a baseline.
+
+An iteration changes one service. If others have to change too, the page lists them as separate work.
+
+Services from practice runs are marked, and live iterations never see them. A practice run never changes a real service.
+
 ## Scope
 
 | How it is decided | Result |
@@ -218,7 +278,8 @@ The role is chosen with `--role` when the service starts. It is a guard against 
 
 | Gate | Comes after | Can be skipped | Used in |
 |---|---|---|---|
-| G0 Existing system baseline | Discovery | no | Brownfield only |
+| (no gate) Service advice | The start, or G1 if the request was not clear enough | no, but you can differ from it with a reason | Iterations with a backend, once there are services |
+| G0 Existing system baseline | Discovery | no | Changes to existing code. Comes after G1 if the service was chosen there |
 | G1 Requirements | Requirements | yes | All |
 | G2 Specification | Specification and questions | yes | All |
 | G3 Architecture | Architecture design | **no** | All, unless a fix is confirmed not to need it |
@@ -323,6 +384,10 @@ Requests that change an iteration need an `idempotency-key` header and the `expe
 | `GET, PUT /connections`, `POST /connections/gitlab/check` | Shared GitLab and Oracle settings, and a check of GitLab |
 | `GET /connections/gitlab/groups` | The groups the stored token can create projects in |
 | `GET, PUT /workspaces/:id/sources` | Existing source of a workspace |
+| `GET /services`, `/services/:id` | The service catalogue, and one service with its contract |
+| `PUT /services/:id` | Correct a service. Needs the `expected_revision` you last saw |
+| `GET /services/:id/openapi?version=n` | The OpenAPI document as a file. Without a version, the latest |
+| `POST /iterations/:id/service/decision` | Decide where the work belongs: `action` (`enhance`, `new`, `none`), `service_id`, `name`, `reason` |
 | `GET, POST /workspaces` | List or create workspaces |
 | `PUT /workspaces/:id/database` | Set the schema and credential pointer on the shared server |
 | `GET /workspaces/:id/database/readiness`, `PUT …/profile`, `POST …/check` | Oracle status, describe the database, or test the connection |

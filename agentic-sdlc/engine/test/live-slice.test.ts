@@ -77,7 +77,7 @@ function scripted(request: AgentRequest<unknown>): unknown {
     };
   } else if (p.includes('A person selected this architecture')) {
     note('design');
-    return { document: '# Design', adrs: [{ title: 'Feature folders', context: 'c', decision: 'd', alternatives: 'a', consequences: 'q', related_requirements: 'REQ-001' }] };
+    return { document: '# Design', adrs: [{ title: 'Feature folders', context: 'c', decision: 'd', alternatives: 'a', consequences: 'q', related_requirements: 'REQ-001' }], services: [{ service_id: null, name: 'Links', description: 'Keeps saved links.', capabilities: [], directory: '', contract_path: 'openapi.json', security: 'None.', openapi: { openapi: '3.1.0', info: { title: 'Links', version: '1' }, paths: { '/links': { get: { summary: 'Saved links' } } } } }] };
   } else if (p.includes('Split the tasks below into work packages')) {
     note('work packages');
     return { work_packages: [{ id: 'WP-001', title: 'Link list', repository: 'frontend', depends_on: [], allowed_paths: ['src/**'], instructions: 'Build the link list.' }] };

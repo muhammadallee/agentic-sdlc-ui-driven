@@ -5,6 +5,9 @@
  * the same result, and nothing has to be stored to show the code again.
  */
 import { createHash } from 'node:crypto';
+import type { ServiceDraft } from '../catalogue/drafts.ts';
+import { OpenApi } from '../catalogue/openapi.ts';
+import type { ServiceView } from '../catalogue/store.ts';
 import type { RepositoryChange } from '../live/changes.ts';
 import type { RepositoryRole } from '../live/repositories.ts';
 import { rolesOf } from './scope.ts';
@@ -14,7 +17,7 @@ const BRANCH_BASE = 'main';
 export const PRACTICE_NOTE = '> This is a practice run. The text is an example made from your request, and no agent was called.';
 
 /** The request as short statements: its lines, or the sentences of a single paragraph. */
-function statements(text: string): string[] {
+export function statements(text: string): string[] {
   const lines = text.split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6})\s+/, '').trim()).filter(Boolean);
   const parts = lines.length > 1 ? lines : (lines[0] ?? '').split(/(?<=[.!?])\s+/);
   return parts.map((p) => p.trim()).filter(Boolean).slice(0, 8);
@@ -37,7 +40,20 @@ function chosenDesign(doc: IterationDoc): string {
 }
 const BUILDS = { both: 'A backend and a frontend.', backend: 'A backend only. There is no user interface to build.', frontend: 'A frontend only. There is no API to build.' };
 
+function adviceOf(doc: IterationDoc, title: string): string[] {
+  const fit = doc.service?.recommendation;
+  return [
+    title,
+    !fit ? 'There was nothing to compare.' : fit.action === 'unsure' ? 'It cannot be told from the request alone. It is decided once the requirements are approved.' : fit.action === 'enhance' ? `The work belongs in the existing service \`${fit.service_id ?? ''}\`.` : fit.action === 'new' ? `The work needs a new service: ${plain(fit.new_name ?? '')}.` : 'No service has to change.',
+    '## Why', fit?.rationale ?? 'The catalogue is empty.',
+    ...(fit && fit.coverage.length > 0 ? ['## Requirement by requirement', `| Requirement | Where it fits |\n|---|---|\n${fit.coverage.map((c) => `| ${cell(c.requirement)} | ${cell(c.note)} |`).join('\n')}`] : []),
+    ...(fit && fit.considered.length > 0 ? ['## Compared with', `| Service | Result |\n|---|---|\n${fit.considered.map((c) => `| ${c.service_id} | ${cell(c.reason)} |`).join('\n')}`] : []),
+  ];
+}
+
 const WRITERS: Record<PhaseName, (doc: IterationDoc) => string[]> = {
+  service_fit: (doc) => adviceOf(doc, '# Service advice'),
+  service_check: (doc) => adviceOf(doc, '# Service check'),
   discovery(doc) {
     const { source } = doc;
     return source ? [
@@ -68,6 +84,7 @@ const WRITERS: Record<PhaseName, (doc: IterationDoc) => string[]> = {
       '## Requirements',
       `| ID | Requirement | Accepted when |\n|---|---|---|\n${wanted.map((w, i) => `| REQ-${String(i + 1).padStart(3, '0')} | ${cell(w)} | A person can do this and sees the result. A mistake gives a clear message. |`).join('\n')}`,
       '## What is built', BUILDS[doc.scope?.builds ?? 'both'],
+      ...((doc.service?.questions ?? []).length > 0 ? ['## Answered beforehand', (doc.service?.questions ?? []).map((q) => `- **${plain(q.question)}** ${plain(q.answer?.text ?? '')}`).join('\n')] : []),
       '## Assumptions', '- People have already signed in\n- ' + (rolesOf(doc).includes('backend') ? 'Records stay until someone deletes them' : 'The page keeps what is typed until it is reloaded'),
       '## Not included', '- Anything the request does not mention',
     ];
@@ -94,7 +111,9 @@ const WRITERS: Record<PhaseName, (doc: IterationDoc) => string[]> = {
   architecture_assess(doc) {
     return [
       '# Architecture assessment',
-      doc.flow === 'brownfield'
+      doc.service?.decision?.action === 'new' && doc.flow === 'brownfield'
+        ? 'A person decided at the start that this becomes a new microservice beside the existing system.'
+        : doc.flow === 'brownfield' || doc.service?.decision?.action === 'enhance'
         ? 'The change fits the existing system. It shares its data and is released with it, so a separate microservice would add work without a benefit.'
         : rolesOf(doc).includes('backend')
           ? 'A modular monolith with code grouped by feature fits this request. Nothing in it needs separate releases or scaling.'
@@ -375,6 +394,47 @@ test('the page says when the list could not be loaded', () => {
   ];
   const roles = rolesOf(doc);
   return files.filter((f) => roles.includes(f.role));
+}
+
+/** The example contract: what the example code answers. */
+function exampleContract(title: string, path: string): OpenApi {
+  const item = { $ref: '#/components/schemas/Item' };
+  const json = (schema: object) => ({ 'application/json': { schema } });
+  return {
+    openapi: '3.1.0', info: { title, version: '1.0.0' }, servers: [{ url: 'http://127.0.0.1:3000' }], security: [{ signedIn: [] }],
+    paths: {
+      [path]: {
+        get: { summary: 'The list, newest first', responses: { 200: { description: 'The items', content: json({ type: 'array', items: item }) } } },
+        post: { summary: 'Add an item', requestBody: { required: true, content: json({ $ref: '#/components/schemas/NewItem' }) }, responses: { 201: { description: 'The new item', content: json(item) }, 400: { description: 'The name is missing or too long', content: json({ $ref: '#/components/schemas/Error' }) } } },
+      },
+      [`${path}/{id}`]: { delete: { summary: 'Delete an item, also when it is already gone', parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 204: { description: 'It is gone' } } } },
+    },
+    components: {
+      securitySchemes: { signedIn: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
+      schemas: {
+        NewItem: { type: 'object', required: ['name'], properties: { name: { type: 'string', minLength: 1, maxLength: 120 } } },
+        Item: { type: 'object', required: ['id', 'name'], properties: { id: { type: 'integer' }, name: { type: 'string' } } },
+        Error: { type: 'object', required: ['error'], properties: { error: { type: 'string' } } },
+      },
+    },
+  };
+}
+/** What the example design says about the service: a new one, or the chosen one with one more group of endpoints. */
+export function simulatedServices(doc: IterationDoc, extend: ServiceView | null, contract: OpenApi | null): ServiceDraft[] {
+  const chosen = doc.service?.decision;
+  const wanted = statements(doc.requirements).map((s) => s.slice(0, 200));
+  const security = 'Callers send the token they got when they signed in.';
+  if (extend) {
+    const added = exampleContract(extend.name, `/${slugOf(doc.title)}`);
+    const components = (contract?.components ?? {}) as Record<string, object>;
+    const extra = added.components as Record<string, object>;
+    // What the service already has stays as it is.
+    const openapi: OpenApi = contract ? { ...contract, paths: { ...added.paths, ...contract.paths }, components: { ...components, schemas: { ...extra.schemas, ...components.schemas }, securitySchemes: { ...extra.securitySchemes, ...components.securitySchemes } } } : added;
+    return [{ service_id: extend.id, name: extend.name, description: extend.description, capabilities: [...new Set([...extend.capabilities, ...wanted])].slice(0, 20), directory: extend.directory, contract_path: extend.contract_path, security: extend.security || security, openapi }];
+  }
+  const name = chosen?.name ?? (plain(doc.title).replace(/[`"<>]+/g, ' ').trim().slice(0, 80) || 'Example service');
+  const beside = doc.flow === 'brownfield' ? `services/${slugOf(name)}` : '';
+  return [{ service_id: null, name, description: wanted[0] ?? name, capabilities: wanted.slice(1), directory: beside, contract_path: `${beside ? `${beside}/` : ''}openapi.json`, security, openapi: exampleContract(name, '/items') }];
 }
 
 /** Whether the iteration has got as far as writing code. */

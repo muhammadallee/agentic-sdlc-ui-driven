@@ -2,13 +2,14 @@ import type { Actor } from '../types.ts';
 
 /** Overview, artifacts and code are the pages inside Details. */
 export type IterationTab = 'live-flow' | 'details' | 'artifacts' | 'code';
-export type View = IterationTab | 'workspaces' | 'releases' | 'settings';
+export type View = IterationTab | 'workspaces' | 'services' | 'releases' | 'settings';
 const work: { id: View; label: string; icon: string }[] = [
   { id: 'live-flow', label: 'Visual Flow', icon: 'account_tree' },
   { id: 'details', label: 'Details', icon: 'dashboard' },
 ];
 const manage: { id: View; label: string; icon: string }[] = [
   { id: 'workspaces', label: 'Workspaces', icon: 'deployed_code' },
+  { id: 'services', label: 'Services', icon: 'hub' },
   { id: 'releases', label: 'Releases', icon: 'rocket_launch' },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ];

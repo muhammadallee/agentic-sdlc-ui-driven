@@ -104,6 +104,9 @@ describe('a brownfield iteration on linked source', () => {
     expect(engine.getIteration(id).source).toMatchObject({ name: 'shop-api', base: 'develop' });
     engine.execute(owner, id, { type: 'start' }, { idempotency_key: randomUUID(), expected_revision: engine.getIteration(id).revision });
     await engine.runUntilIdle();
+    // The source is a service, so where the work belongs is decided first.
+    engine.execute(owner, id, { type: 'decide_service', decision: { action: 'enhance', service_id: 'shop-api' } }, { idempotency_key: randomUUID(), expected_revision: engine.getIteration(id).revision });
+    await engine.runUntilIdle();
     expect(engine.readArtifact(id, 'discovery', 1)).toMatch(/`shop-api`, branch `develop`/);
     expect(JSON.stringify(engine.getIteration(id))).not.toContain(clone.replaceAll('\\', '\\\\'));
   });

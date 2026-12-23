@@ -192,7 +192,7 @@ If your passwords are in a vault, name your own command as `oracle_check` in the
 ## Step 6: Generate the project
 
 1. Open **Workspaces**, choose the product and press **Start a new iteration**.
-2. Choose **Feature** and **Live**, and press **Continue**.
+2. Choose **Feature** and **Live**. If you know which service it is about, choose that too. Then press **Continue**.
 3. Describe what you want, or choose a text file. Say who uses it, what they can do and what is out of scope. Small and specific works best. Then press **Create iteration**.
 4. Press **Start**.
 
@@ -200,6 +200,7 @@ You are asked to decide at these points:
 
 | Point | What you see | What to check |
 |---|---|---|
+| Where this belongs | The architect's advice: extend a service or build a new one. It comes at the start, or after G1 if your request was not clear enough. Not shown while there are no services | Does that service own the data? Press **Choose differently** if not, and say why |
 | G1 Requirements | What will be built | Is this what you meant? Is anything extra? |
 | Questions | Things the agents could not decide | Answer each one, or choose **Defer as blocker** |
 | G2 Specification | The detailed behaviour | Are errors and limits covered? |
@@ -253,19 +254,23 @@ The tool checks every pipeline, creates the version tags and publishes the relea
 
 ## Change an existing system
 
-Use **Brownfield** when the product already has code in GitLab.
+If the service is already in the list on the **Services** page, start a new iteration as usual. Choose the service under **Service it is about**, or leave that to the architect.
+
+If it is not in the list yet, point to its code:
 
 1. Clone the project from GitLab to this computer, if you have not done so. Any folder will do.
-2. Start a new iteration and choose **Brownfield**.
+2. Start a new iteration. Under **Service it is about, if you know it**, choose **Existing code that is not listed**.
 3. Under **Existing source**, enter the folder of the clone, such as `D:\work\shop-api`, and press **Use this source**. The page shows what it found. Add a second folder if the frontend is in another project.
 4. Continue as in [Step 6](#step-6-generate-the-project).
 
 **Your folder is only read.** The tool looks there to learn which GitLab project it belongs to and what it holds. It then makes its own copy of that project from GitLab and works on a new branch there. So changes you have not pushed are not included, and the page warns you about them.
 
+A project belongs to one workspace. If another workspace uses it already, the page says which one, and you start the work there.
+
 What happens next:
 
-- Agents read the code and describe the system as it is today. You approve that description (G0) before anything is planned.
-- At the architecture choice, the architect says whether the change belongs in the existing service or in a new microservice, and why. You decide. Keeping it in the existing service needs no explanation, even if the architect advised otherwise.
+- The architect compares your request with the services that exist and says whether to extend one or build a new one. You decide. Give a reason if you decide otherwise. See [Service catalogue](reference.md#service-catalogue).
+- Agents read the code and describe the system as it is today. You approve that description (G0) before the change is planned.
 - A new microservice gets its own folder, `services/<name>`, in the backend repository. No extra GitLab project is made for it.
 - The result is a merge request in your existing GitLab project.
 
@@ -275,7 +280,7 @@ The tool builds for Oracle only. If your existing backend uses another database,
 
 ## Other kinds of work
 
-**Fix a bug.** Choose **Fix** and give the bug's ID, how to reproduce it and what should happen. At G1 you can leave out the design stages that the assessment says are unaffected.
+**Fix a bug.** Choose **Fix**, and the service that has the bug if you know it. Give the bug's ID, how to reproduce it and what should happen. At G1 you can leave out the design stages that the assessment says are unaffected.
 
 **Connect an existing GitLab project.** Choose its clone as existing source, as described above. The project can stay in the group it is in. Without a clone, the setup form finds it by name if it is inside the product group. The tool never changes its settings; it lists what you may want to change yourself. For the first release, `master` must point to your approved starting version.
 

@@ -1,6 +1,7 @@
 import type { Scope } from './scope.ts';
 import { z } from 'zod';
 import type { Recommendation, Selection } from '../architecture/catalogue.ts';
+import type { ServiceChoice, ServiceFit } from '../catalogue/fit.ts';
 import { GateDecision, OracleProfileRef } from '../contracts/index.ts';
 import type { OracleCheck } from '../oracle/readiness.ts';
 import type { Preferences } from './preferences.ts';
@@ -15,12 +16,17 @@ export const PHASES = [
   'requirements', 'specify', 'clarify_apply', 'architecture_assess', 'architecture_design',
   'planning', 'implementation', 'verification', 'merge',
 ] as const;
-/** Every phase there is. Only a brownfield iteration has `discovery`. */
-export const ALL_PHASES = ['discovery', ...PHASES] as const;
-export type PhaseName = (typeof ALL_PHASES)[number];
-export function phasesOf(flow: IterationDoc['flow']): readonly PhaseName[] {
-  return flow === 'brownfield' ? ALL_PHASES : PHASES;
+/**
+ * Every phase there is, in order. Only a brownfield iteration has `discovery`. `service_fit` and `service_check` need
+ * services to compare with: the first looks at the request, the second at the approved requirements.
+ */
+export const ALL_PHASES = ['service_fit', 'discovery', 'requirements', 'service_check', ...PHASES.slice(1)] as const;
+export type PhaseName = 'service_fit' | 'discovery' | 'service_check' | (typeof PHASES)[number];
+export function phasesOf(flow: IterationDoc['flow'], compares = false): readonly PhaseName[] {
+  return ALL_PHASES.filter((p) => (p === 'service_fit' || p === 'service_check' ? compares : p === 'discovery' ? flow === 'brownfield' : true));
 }
+/** The phases an iteration has. Settled when it is created, except that extending existing code adds its discovery. */
+export const stagesOf = (doc: Pick<IterationDoc, 'phases'>): readonly PhaseName[] => ALL_PHASES.filter((p) => p in doc.phases);
 
 /** G0 is the baseline approval of a brownfield iteration. */
 export type GateId = 'G0' | 'G1' | 'G2' | 'G3' | 'G4' | 'G5';
@@ -81,6 +87,8 @@ export interface Question {
   answer: { text: string; actor_id: string; timestamp: string } | null;
 }
 
+export type ServiceDecision = ServiceChoice & { actor_id: string; timestamp: string };
+
 export interface IterationDoc {
   id: string;
   workspace_id: string;
@@ -95,17 +103,36 @@ export interface IterationDoc {
   source?: { name: string; role: 'backend' | 'frontend'; base: string; commit: string; files: number; languages: string[]; build: string[] };
   /** Which parts are built. Absent until the requirements are written, unless a person chose it. */
   scope?: Scope;
+  /** What the architect advised about the service the work belongs in, and what a person decided. */
+  service?: {
+    /** The latest advice. */
+    recommendation: ServiceFit;
+    decision: ServiceDecision | null;
+    /** The first look, before there were requirements. */
+    first?: ServiceFit;
+    /** What the first look could not tell, answered by a person before the requirements are written. */
+    questions?: Question[];
+    /** The decision that the check disagrees with, while a person looks at it again. */
+    earlier?: ServiceDecision;
+    /** Existing code is extended, so its baseline was added to this iteration. */
+    adds_baseline?: boolean;
+  };
+  /** The service a person named when the iteration was created. The architect may still advise otherwise. */
+  preferred_service?: string;
+  /** There was no service to compare with when it was created. */
+  first_service?: boolean;
   /** Present on defect fixes. */
   defect?: DefectReport;
   impact?: Impact | null;
   /** Present on brownfield iterations once discovery has run. */
-  baseline?: { database: 'oracle' | 'none' | 'other' | 'unknown' } | null;
+  baseline?: { database: 'oracle' | 'none' | 'other' | 'unknown'; /** Only when the requirements were approved before the baseline. */ requirements?: { affected: boolean; rationale: string } | undefined } | null;
   /** The approved architecture a defect fix keeps, when its own architecture stage was left out. */
   inherited_architecture?: { iteration_id: string; backend?: Selection['backend']; frontend?: Selection['frontend'] } | null;
   state: IterationState;
   previous_state: IterationState | null;
   revision: number;
-  waiting_for: 'questions' | 'architecture_selection' | null;
+  waiting_for: 'questions' | 'architecture_selection' | 'service_questions' | 'service_decision' | null;
+  /** Only the phases this iteration has: see `stagesOf`. */
   phases: Record<PhaseName, PhaseRecord>;
   passes: { used: number; max: number; current_counted: boolean };
   gate: { id: GateId; opened_at: string; artifact_hashes: Record<string, string>; guideline_hashes?: Record<string, string> } | null;
@@ -154,6 +181,8 @@ export const CreateIterationInput = z.strictObject({
   requirements: text,
   /** Left out to have it decided from the requirements. */
   builds: z.enum(['both', 'backend', 'frontend']).optional(),
+  /** The service it is about, if that is known already. For a defect that settles it. */
+  service_id: text.optional(),
   defect: z.strictObject({ id: text.max(120), reproduction: text, expected: text }).optional(),
   mode: z.enum(['simulated', 'live']).default('simulated'),
   simulation: z.strictObject({ verify_failures: z.int().nonnegative().default(0) }).default({ verify_failures: 0 }),
@@ -164,6 +193,7 @@ export const CreateIterationInput = z.strictObject({
   }).partial().optional(),
 }).superRefine((input, ctx) => {
   if (input.flow === 'defect_fix' && !input.defect) ctx.addIssue({ code: 'custom', path: ['defect'], message: 'a fix needs the defect ID, how to reproduce it and the expected behaviour' });
+  if (input.builds === 'frontend' && input.service_id) ctx.addIssue({ code: 'custom', path: ['service_id'], message: 'work on the frontend only changes no service' });
   if (input.flow !== 'defect_fix' && input.defect) ctx.addIssue({ code: 'custom', path: ['defect'], message: 'defect details belong to a fix' });
 });
 
@@ -181,6 +211,7 @@ export const Command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('answer'), question_id: text, answer: text }),
   z.strictObject({ type: z.literal('defer'), question_id: text, reason: text }),
   z.strictObject({ type: z.literal('select_architecture'), selection: z.unknown() }),
+  z.strictObject({ type: z.literal('decide_service'), decision: z.unknown() }),
   z.strictObject({ type: z.literal('decide_gate'), gate_id: z.enum(['G0', 'G1', 'G2', 'G3', 'G4', 'G5']), decision: GateDecision }),
 ]);
 export type Command = z.input<typeof Command>;

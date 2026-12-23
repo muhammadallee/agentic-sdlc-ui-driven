@@ -15,6 +15,8 @@ export const note = 'font-body text-body-sm text-foreground-muted';
 export const sunken = 'bg-surface-sunken border border-border rounded-md p-md';
 
 export const phaseLabels: Record<string, string> = {
+  service_fit: 'Service advice',
+  service_check: 'Service check',
   discovery: 'Existing system',
   requirements: 'Requirements',
   specify: 'Specification',

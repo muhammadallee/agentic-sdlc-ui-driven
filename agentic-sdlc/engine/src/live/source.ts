@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
 import { EngineError } from '../engine/errors.ts';
+import { MAX_CONTRACT_CHARS, parseContract, type OpenApi } from '../catalogue/openapi.ts';
 import { writeFileAtomic } from '../platform/atomic-write.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { git, type RepositoryRole } from './repositories.ts';
@@ -96,6 +97,25 @@ export async function inspectSource(input: z.output<typeof SourceInput>): Promis
     path, remote: withoutCredential(origin), role: input.role ?? guessRole(manifest, build), base, commit, files: listed.length,
     languages: [...counts].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name]) => name), build, warnings,
   };
+}
+
+/** The last part of a repository's address, which is what people call it. */
+export const repositoryName = (remote: string): string => remote.replace(/[/\\]+$/, '').split(/[/\\:]/).at(-1)?.replace(/\.git$/, '') ?? '';
+
+/** The API contract a clone holds at a commit: the one nearest to the top. Null when there is none that can be read. */
+export async function readContract(folder: string, commit: string): Promise<{ path: string; document: OpenApi } | null> {
+  const run = (...args: string[]) => git(['-C', folder, ...args], { env: { GIT_OPTIONAL_LOCKS: '0' } });
+  try {
+    const files = (await run('ls-tree', '-r', '--name-only', '-z', '--full-tree', commit)).split('\0')
+      .filter((f) => /(?:^|\/)(?:openapi|swagger)\.(?:json|ya?ml)$/i.test(f) && !/(?:^|\/)(?:node_modules|test|tests)\//.test(f))
+      .sort((a, b) => a.split('/').length - b.split('/').length || (a < b ? -1 : 1)).slice(0, 5);
+    for (const path of files) {
+      if (Number(await run('cat-file', '-s', `${commit}:${path}`)) > MAX_CONTRACT_CHARS) continue;
+      const read = parseContract(await run('cat-file', 'blob', `${commit}:${path}`));
+      if (read.ok) return { path, document: read.document };
+    }
+  } catch { /* The source can be used without a contract. */ }
+  return null;
 }
 
 /** The remote the hand-written file names for a repository, which is the one that is used, or null. */

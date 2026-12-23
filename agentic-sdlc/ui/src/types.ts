@@ -4,7 +4,7 @@ export type IterationState =
   | 'FIX_REQUESTED' | 'REAPPROVAL_REQUIRED' | 'PAUSED' | 'BLOCKED' | 'MANUAL_FIX_REQUIRED'
   | 'VERIFYING' | 'MR_OPEN' | 'MERGING' | 'MERGED' | 'COMPLETED' | 'CANCELED';
 export type PhaseName =
-  | 'discovery' | 'requirements' | 'specify' | 'clarify_apply' | 'architecture_assess' | 'architecture_design'
+  | 'service_fit' | 'discovery' | 'requirements' | 'service_check' | 'specify' | 'clarify_apply' | 'architecture_assess' | 'architecture_design'
   | 'planning' | 'implementation' | 'verification' | 'merge';
 export type PhaseStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'BLOCKED' | 'SKIPPED' | 'STALE';
 export type GateId = 'G0' | 'G1' | 'G2' | 'G3' | 'G4' | 'G5';
@@ -57,6 +57,67 @@ export interface Source {
 }
 export type Sources = Partial<Record<Source['role'], Source>>;
 export type SourceReport = Source & { warnings: string[] };
+interface Phase { status: PhaseStatus; generation: number; error: string | null }
+export interface ServiceFit {
+  /** `unsure` comes only from the first look, before there are requirements. */
+  action: 'enhance' | 'new' | 'none' | 'unsure';
+  service_id: string | null;
+  new_name: string | null;
+  rationale: string;
+  considered: { service_id: string; reason: string }[];
+  existing_endpoints?: string[];
+  new_endpoints?: string[];
+  coverage?: { requirement: string; fit: 'has' | 'adds' | 'elsewhere'; note: string }[];
+  follow_ups?: { service_id: string | null; title: string; reason: string }[];
+}
+export interface ServiceDecision {
+  action: Exclude<ServiceFit['action'], 'unsure'>;
+  service?: { id: string; name: string; workspace_id: string };
+  name?: string;
+  reason: string | null;
+  followed_advice: boolean;
+  actor_id: string;
+  timestamp: string;
+}
+export interface ServiceDecisionInput { action: ServiceDecision['action']; service_id?: string; name?: string; reason?: string }
+/** A service in the catalogue. The addresses hold no user name or password. */
+export interface Service {
+  id: string;
+  revision: number;
+  name: string;
+  description: string;
+  capabilities: string[];
+  security: string;
+  directory: string;
+  contract_path: string;
+  workspace_id: string;
+  workspace_name: string;
+  simulated: boolean;
+  repository_url: string | null;
+  gitlab_project_url: string | null;
+  urls: { name: string; url: string }[];
+  history: { change: 'created' | 'extended' | 'linked' | 'edited'; at: string; iteration_id: string | null; title: string }[];
+  endpoints: { method: string; path: string; summary: string }[];
+  security_schemes: string[];
+  servers: string[];
+  contract_version: number | null;
+  updated_at: string;
+}
+export interface ServiceDetail extends Service {
+  /** An OpenAPI 3 document. */
+  contract: Record<string, unknown> | null;
+  versions: { version: number; source: 'code' | 'design' | 'person'; iteration_id: string | null; created_at: string }[];
+}
+export interface ServiceEdit {
+  expected_revision: number;
+  name?: string;
+  description?: string;
+  security?: string;
+  urls?: { name: string; url: string }[];
+  repository_url?: string | null;
+  gitlab_project_url?: string | null;
+  contract?: string;
+}
 export interface Iteration {
   /** The limits and review rule this iteration started with. */
   settings?: Preferences;
@@ -70,8 +131,22 @@ export interface Iteration {
   state: IterationState;
   previous_state: IterationState | null;
   revision: number;
-  waiting_for: 'questions' | 'architecture_selection' | null;
-  phases: Record<PhaseName, { status: PhaseStatus; generation: number; error: string | null }>;
+  waiting_for: 'questions' | 'architecture_selection' | 'service_questions' | 'service_decision' | null;
+  /** The architect's advice about the service the work belongs in, and what a person decided. */
+  service?: {
+    recommendation: ServiceFit;
+    decision: ServiceDecision | null;
+    /** The first look, before there were requirements, and what it had to ask. */
+    first?: ServiceFit;
+    questions?: Question[];
+    /** The decision that the approved requirements speak against. */
+    earlier?: ServiceDecision;
+    /** The baseline was added because existing code is extended. */
+    adds_baseline?: boolean;
+  };
+  /** There was no service to compare with when it was created. */
+  first_service?: boolean;
+  phases: Record<Exclude<PhaseName, 'service_fit' | 'service_check' | 'discovery'>, Phase> & { service_fit?: Phase; service_check?: Phase; discovery?: Phase };
   passes: { used: number; max: number };
   mode?: 'simulated' | 'live';
   findings?: string | null;
