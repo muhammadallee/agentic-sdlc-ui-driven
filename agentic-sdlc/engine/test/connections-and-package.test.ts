@@ -4,7 +4,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createGitLabClient } from '../src/gitlab/client.ts';
+import { oracleReadiness } from '../src/oracle/readiness.ts';
 import { openEngine, type Actor, type Engine } from '../src/index.ts';
 import { repositoryPath } from '../src/live/repositories.ts';
 import { unzip as read, zip } from '../src/platform/zip.ts';
@@ -131,6 +133,43 @@ describe('shared connections', () => {
   });
 });
 
+describe('an Oracle address with a password in it', () => {
+  const unsafe = { schema_version: 1, profile_id: 'x', ...oracle, url: 'scott/tiger@//db.example.com:1521/APPDB', schema_ref: 'A', credential_ref: 'vault:a' };
+  it('is refused on every way in', () => {
+    expect(() => engine.linkOracleProfile(owner, workspace(), unsafe)).toThrow(/without a user name or password/);
+    expect(() => engine.createWorkspace(owner, { name: 'X', oracle_profile: unsafe }, { idempotency_key: randomUUID() })).toThrow(/without a user name or password/);
+  });
+  it('is not shown when an earlier version stored it', () => {
+    const shown = oracleReadiness(unsafe as never, null);
+    expect(shown).toMatchObject({ status: 'BLOCKED', reasons: [expect.stringContaining('Enter it again')] });
+    expect(JSON.stringify(shown)).not.toContain('tiger');
+  });
+});
+
+describe('the list of parent groups', () => {
+  it('has all of them, however many pages that takes', async () => {
+    for (let i = 0; i < 1100; i++) gl.addGroup(`more/g${i}`);
+    expect((await engine.gitlab.groups(owner, gl.url)).filter((g) => g.startsWith('more/'))).toHaveLength(1100);
+  });
+  it('can be exactly as long as the limit, and never passes a part off as the whole', async () => {
+    const list = (pages: number, last: number) => {
+      const answer = vi.fn((input: string | URL | Request) => {
+        const page = Number(new URL(input instanceof Request ? input.url : input).searchParams.get('page'));
+        return Promise.resolve(page <= pages ? Response.json(Array.from({ length: 100 }, (_, i) => ({ id: page * 1000 + i, full_path: `g${page}-${i}`, description: null }))) : last === 200 ? Response.json([]) : new Response('{}', { status: last }));
+      });
+      vi.stubGlobal('fetch', answer);
+      return createGitLabClient({ baseUrl: 'https://gitlab.example.com', token: 't' }).groups();
+    };
+    try {
+      await expect(list(100, 200)).resolves.toHaveLength(10_000);
+      await expect(list(101, 200)).rejects.toThrow(/more than 10,000/);
+      await expect(list(1, 404)).rejects.toThrow(/did not return all groups/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('checking GitLab', () => {
   it('passes with a token and a parent group, and says the release token is still missing', async () => {
     const result = await engine.gitlab.check(owner, { base_url: gl.url, parent_group: 'acme' });
@@ -156,6 +195,18 @@ describe('the projects of a workspace', () => {
     expect(bound.group_path).toBe('acme/links');
     expect(bound.projects.find((p) => p.role === 'frontend')).toMatchObject({ path: 'acme/links/links-web', web_url: `${gl.url}/acme/links/links-web` });
     expect(JSON.stringify([...gl.projects.values()].map((p) => p.description))).not.toContain(ws);
+  });
+  it('do not keep the name of a project that was replaced, or take the group of a bound one for their own', async () => {
+    const ws = workspace();
+    gl.addGroup('acme/links');
+    gl.addGroup('acme/other');
+    const [first, second] = ['one', 'two'].map((name) => gl.addProject(`acme/other/${name}`, { default_branch: 'main', branches: { main: '1'.repeat(40) } }));
+    const bind = async (id: number | undefined) => {
+      const input = { base_url: gl.url, parent_group: 'acme', group: 'links', create_group_if_missing: true, projects: [{ role: 'orchestration', path: 'docs', bind_project_id: id }] };
+      return engine.gitlab.apply(owner, ws, { ...input, confirm: (await engine.gitlab.preview(owner, ws, input)).hash });
+    };
+    expect(await bind(first?.id)).toMatchObject({ group_path: 'acme/links', projects: [{ path: 'acme/other/one' }] });
+    expect(await bind(second?.id)).toMatchObject({ projects: [{ project_id: second?.id, path: 'acme/other/two' }] });
   });
 });
 

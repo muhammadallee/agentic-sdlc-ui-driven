@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../src/api.ts';
 import { GateDialog } from '../src/components/GateDialog.tsx';
@@ -47,13 +47,39 @@ describe('approving when the documents have to be read first', () => {
     expect(approve().disabled).toBe(false);
     expect(screen.queryByText(/before approving/i)).toBeNull();
   });
+  it('waits until it is known whether something has to be read', async () => {
+    open(views(false, false));
+    expect(approve().disabled).toBe(true);
+    await waitFor(() => expect(approve().disabled).toBe(false));
+  });
+  it('keeps what was read when an older answer arrives later', async () => {
+    let answerLate: (answer: GateViews) => void = () => undefined;
+    vi.spyOn(api, 'artifacts').mockResolvedValue(versions as never);
+    vi.spyOn(api, 'artifact').mockResolvedValue({ content: 'x' });
+    vi.spyOn(api, 'gateViews').mockReturnValue(new Promise((resolve) => { answerLate = resolve; }));
+    vi.spyOn(api, 'recordGateView').mockResolvedValue(views(true));
+    render(<GateDialog iteration={iteration} policy={policy} role="owner" onDecide={() => undefined} onClose={() => undefined} />);
+    await waitFor(() => expect(approve().disabled).toBe(false));
+    await act(async () => { answerLate(views(false)); await Promise.resolve(); });
+    expect(approve().disabled).toBe(false);
+  });
+  it('marks nothing as read that the service did not count, and can try again', async () => {
+    const { record } = open(views(false), views(true));
+    record.mockReset().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(views(true));
+    expect((await screen.findByRole('alert')).textContent).toContain('offline');
+    expect(screen.queryByText(/\(viewed\)/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText(/\(viewed\)/);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(approve().disabled).toBe(false);
+  });
   it('does not block on its own when the status could not be loaded: the service still decides', async () => {
     vi.spyOn(api, 'artifacts').mockResolvedValue(versions as never);
     vi.spyOn(api, 'artifact').mockResolvedValue({ content: 'x' });
     vi.spyOn(api, 'gateViews').mockRejectedValue(new Error('offline'));
     vi.spyOn(api, 'recordGateView').mockRejectedValue(new Error('offline'));
     render(<GateDialog iteration={iteration} policy={policy} role="owner" onDecide={() => undefined} onClose={() => undefined} />);
-    await screen.findByRole('tablist');
+    await screen.findByRole('button', { name: 'Check again' });
     expect(approve().disabled).toBe(false);
   });
   it('requesting a fix is never held back by reading', async () => {
@@ -161,6 +187,25 @@ describe('the limits chosen when an iteration starts', () => {
     fireEvent.change(screen.getByLabelText('Requirements'), { target: { value: 'People can save links.' } });
     return { create, created };
   }
+  it('a click outside closes an untouched form, and not one with a changed limit or a described defect', async () => {
+    vi.spyOn(api, 'capabilities').mockResolvedValue({ live: false });
+    vi.spyOn(api, 'preferences').mockResolvedValue(defaults);
+    vi.spyOn(api, 'settings').mockResolvedValue(settings);
+    const onClose = vi.fn();
+    render(<NewIterationWizard role="owner" workspaces={workspaces} onCreated={() => undefined} onClose={onClose} />);
+    const outside = () => fireEvent.click(screen.getByRole('presentation'));
+    fireEvent.click(screen.getByRole('radio', { name: /^Fix/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(await screen.findByText(/limits for this iteration/i));
+    outside();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText(/spending per iteration/i), { target: { value: '4' } });
+    outside();
+    fireEvent.click(screen.getByRole('button', { name: 'Use the defaults' }));
+    fireEvent.change(screen.getByLabelText('Defect ID'), { target: { value: 'BUG-1' } });
+    outside();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
   it('starts from the global defaults and sends nothing extra when they are left alone', async () => {
     const { create } = await toStepTwo({ ...defaults, iteration_budget_usd: 6 });
     fireEvent.click(await screen.findByText(/limits for this iteration/i));

@@ -132,8 +132,11 @@ export function createGitLabClient(options: { baseUrl: string; token: string; ti
     async groups() {
       const found: GitLabGroup[] = [];
       // 30 is Developer. Below that, nothing can be created in a group.
-      for (let page = 1; page <= 10; page++) {
-        const some = (await get(z.array(Group), `/groups?min_access_level=30&order_by=path&sort=asc&per_page=100&page=${page}`)) ?? [];
+      for (let page = 1; ; page++) {
+        const some = (await get(z.array(Group), `/groups?min_access_level=30&order_by=path&sort=asc&per_page=100&page=${page}`));
+        // Part of the list must not look like all of it.
+        if (!some) throw new GitLabError('unexpected', 'GitLab did not return all groups. Try again, or type the group path instead.');
+        if (page > 100 && some.length > 0) throw new GitLabError('unexpected', 'This token can see more than 10,000 groups, which is too many to list. Type the group path instead.');
         found.push(...some);
         if (some.length < 100) break;
       }

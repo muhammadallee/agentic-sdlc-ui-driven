@@ -1,5 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../src/api.ts';
+import { ClarifyDialog } from '../src/components/ClarifyDialog.tsx';
 import { ArchitectureSelection } from '../src/components/ArchitectureSelection.tsx';
 import { GateDialog } from '../src/components/GateDialog.tsx';
 import type { Iteration, Policy, Recommendation } from '../src/types.ts';
@@ -31,18 +33,22 @@ const click = (name: RegExp) => fireEvent.click(screen.getByRole('button', { nam
 const type = (label: RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
 describe('GateDialog', () => {
+  beforeEach(() => { vi.spyOn(api, 'gateViews').mockImplementation(() => Promise.resolve({ required: false, gate: 'G1', documents: [] })); });
+  const ready = () => waitFor(() => expect(screen.getByRole('button', { name: /^approve/i })).toHaveProperty('disabled', false));
   it('shows Skip disabled on G5, with the policy reason', () => {
     gate(at('G5'));
     expect(screen.getByRole('button', { name: /^skip/i })).toHaveProperty('disabled', true);
     expect(screen.getByText('The final gate is mandatory.')).toBeTruthy();
   });
-  it('approves with the revision the dialog was opened at', () => {
+  it('approves with the revision the dialog was opened at', async () => {
     const { onDecide } = gate(at('G1', 7));
+    await ready();
     click(/^approve/i);
     expect(onDecide).toHaveBeenCalledWith({ action: 'APPROVE' }, 7);
   });
-  it('keeps the revision the person saw, even if the iteration moves on underneath', () => {
+  it('keeps the revision the person saw, even if the iteration moves on underneath', async () => {
     const { onDecide, view } = gate(at('G1', 7));
+    await ready();
     view.rerender(<GateDialog iteration={at('G1', 12)} policy={policy} role="owner" onDecide={onDecide} onClose={() => {}} />);
     click(/^approve/i);
     expect(onDecide).toHaveBeenCalledWith({ action: 'APPROVE' }, 7);
@@ -142,5 +148,24 @@ describe('ArchitectureSelection', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'In the existing service' }));
     click(/^confirm architecture/i);
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ backend: expect.objectContaining({ topology: 'existing' }) }), 9);
+  });
+});
+
+describe('ClarifyDialog', () => {
+  it('sends no answer that is not on the screen', () => {
+    const onAnswer = vi.fn();
+    const question = { id: 'Q1', question: 'Who?', context: 'c', options: ['One', 'Two'], recommended: 'Three', answer: null };
+    render(<ClarifyDialog iteration={at('G1')} question={question} role="owner" onAnswer={onAnswer} onDefer={() => undefined} onClose={() => undefined} />);
+    click(/submit answer/i);
+    expect(onAnswer).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('radio', { name: 'Two' }));
+    click(/submit answer/i);
+    expect(onAnswer).toHaveBeenCalledWith('Two', 7);
+  });
+  it('keeps an option apart from the answer in own words, whatever it is called', () => {
+    const question = { id: 'Q1', question: 'Who?', context: 'c', options: ['Yes', '__other__'], recommended: '__other__', answer: null };
+    render(<ClarifyDialog iteration={at('G1')} question={question} role="owner" onAnswer={() => undefined} onDefer={() => undefined} onClose={() => undefined} />);
+    expect(screen.getAllByRole('radio', { name: 'Something else' })).toHaveLength(1);
+    expect(screen.queryByLabelText('Your answer')).toBeNull();
   });
 });

@@ -43,6 +43,8 @@ const bodies: Record<string, string> = { 'specify:1': '# Spec\n\nold line', 'spe
 function open() {
   vi.spyOn(api, 'artifacts').mockResolvedValue(versions as never);
   vi.spyOn(api, 'artifact').mockImplementation((_id, phase, generation) => Promise.resolve({ content: bodies[`${phase}:${generation}`] ?? '' }));
+  vi.spyOn(api, 'gateViews').mockResolvedValue({ required: false, gate: 'G2', documents: [] });
+  vi.spyOn(api, 'recordGateView').mockResolvedValue({ required: false, gate: 'G2', documents: [] });
   render(<GateDialog iteration={iteration} policy={policy} role="owner" onDecide={() => undefined} onClose={() => undefined} />);
 }
 
@@ -64,11 +66,12 @@ describe('documents inside the gate', () => {
   it('marks a document as viewed once it has been opened, and does not block approving', async () => {
     open();
     await screen.findByText('new line');
-    expect(screen.getByRole('tab', { name: /specification.*viewed/i })).toBeTruthy();
+    expect(await screen.findByRole('tab', { name: /specification.*viewed/i })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^approve/i })).toHaveProperty('disabled', false);
   });
   it('says so when a document cannot be loaded, and the decision is still possible', async () => {
     vi.spyOn(api, 'artifacts').mockRejectedValue(new Error('offline'));
+    vi.spyOn(api, 'gateViews').mockResolvedValue({ required: false, gate: 'G2', documents: [] });
     render(<GateDialog iteration={iteration} policy={policy} role="owner" onDecide={() => undefined} onClose={() => undefined} />);
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/offline/));
     expect(screen.getByRole('button', { name: /^approve/i })).toHaveProperty('disabled', false);

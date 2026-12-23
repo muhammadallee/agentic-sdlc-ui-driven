@@ -68,7 +68,7 @@ const WRITERS: Record<PhaseName, (doc: IterationDoc) => string[]> = {
       '## Requirements',
       `| ID | Requirement | Accepted when |\n|---|---|---|\n${wanted.map((w, i) => `| REQ-${String(i + 1).padStart(3, '0')} | ${cell(w)} | A person can do this and sees the result. A mistake gives a clear message. |`).join('\n')}`,
       '## What is built', BUILDS[doc.scope?.builds ?? 'both'],
-      '## Assumptions', '- People have already signed in\n- Records stay until someone deletes them',
+      '## Assumptions', '- People have already signed in\n- ' + (rolesOf(doc).includes('backend') ? 'Records stay until someone deletes them' : 'The page keeps what is typed until it is reloaded'),
       '## Not included', '- Anything the request does not mention',
     ];
   },
@@ -78,8 +78,8 @@ const WRITERS: Record<PhaseName, (doc: IterationDoc) => string[]> = {
       'This describes the behaviour in detail, so that it can be built and tested without guessing.',
       '## User stories',
       statements(doc.requirements).map((w, i) => `${i + 1}. ${w} (REQ-${String(i + 1).padStart(3, '0')})`).join('\n'),
-      '## Rules', '- A name is required and has at most 120 characters\n- A list shows the newest record first\n- Deleting a record that is already gone is not an error',
-      '## Errors', '| Situation | What the person sees |\n|---|---|\n| The name is empty | "Enter a name" beside the field |\n| The service does not answer | A message, and what was typed is kept |',
+      '## Rules', '- A name is required and has at most 120 characters\n- A list shows the newest record first' + (rolesOf(doc).includes('backend') ? '\n- Deleting a record that is already gone is not an error' : ''),
+      '## Errors', '| Situation | What the person sees |\n|---|---|\n| The name is empty | "Enter a name" beside the field |' + (rolesOf(doc).includes('backend') ? '\n| The service does not answer | A message, and what was typed is kept |' : ''),
       '## Open questions', 'They are listed on the page and need an answer from a person.',
     ];
   },
@@ -110,7 +110,7 @@ const WRITERS: Record<PhaseName, (doc: IterationDoc) => string[]> = {
     return [
       `# Architecture design: ${plain(doc.title)}`,
       chosenDesign(doc),
-      '## Parts', `| Part | Responsibility |\n|---|---|${roles.includes('backend') ? '\n| Records | Keeps the rules: names, order, deleting |\n| HTTP service | Turns requests into calls and answers in JSON |' : ''}${roles.includes('frontend') ? '\n| Page | Shows the list and the form |\n| Messages | Decides what the page says |' : ''}`,
+      '## Parts', `| Part | Responsibility |\n|---|---|${roles.includes('backend') ? '\n| Records | Keeps the rules: names, order, deleting |\n| HTTP service | Turns requests into calls and answers in JSON |' : ''}${roles.includes('frontend') ? '\n| Page | Shows the list and the form |\n| Messages | Decides what the page says |' : ''}${roles.includes('backend') ? '' : '\n| Records | Keeps the rules and the list, in memory |'}`,
       ...(roles.includes('backend') ? ['## Interface', '```text\nGET    /items       the list, newest first\nPOST   /items       { "name": "..." }\nDELETE /items/{id}  no content, also when it is already gone\n```'] : []),
       '## Decision record', roles.includes('backend')
         ? '**Decision:** the rules do not know about HTTP. **Why:** they can then be tested without starting a server.'
@@ -173,16 +173,7 @@ test:
     - node --test
 `;
 
-export function simulatedFiles(doc: Pick<IterationDoc, 'title' | 'scope'>): SimulatedFile[] {
-  const title = plain(doc.title);
-  const name = slugOf(doc.title);
-  const manifest = (suffix: string, start: string) => `${JSON.stringify({ name: `${name}-${suffix}`, version: '0.1.0', private: true, type: 'module', engines: { node: '>=22' }, scripts: { start, test: 'node --test' } }, null, 2)}\n`;
-  const file = (role: RepositoryRole, path: string, content: string): SimulatedFile => ({ role, path, content });
-  const files = [
-    file('backend', '.gitlab-ci.yml', PIPELINE),
-    file('backend', 'README.md', `# ${title}: backend\n\nA small HTTP service. It keeps its records in memory.\n\n- Start it with \`npm start\`, then open http://127.0.0.1:3000/items\n- Run the tests with \`npm test\`\n`),
-    file('backend', 'package.json', manifest('api', 'node src/server.js')),
-    file('backend', 'src/items.js', `/** The rules for records. Nothing here knows about HTTP. */
+const ITEMS = `/** The rules for records. Nothing here knows about HTTP or a page. */
 export function createItems() {
   const items = new Map();
   let next = 1;
@@ -200,7 +191,61 @@ export function createItems() {
     remove: (id) => items.delete(id),
   };
 }
-`),
+`;
+const ITEM_TESTS = `test('the newest record comes first', () => {
+  const items = createItems();
+  items.add('first');
+  items.add(' second ');
+  assert.deepEqual(items.list().map((item) => item.name), ['second', 'first']);
+});
+
+test('an empty name is refused', () => {
+  assert.throws(() => createItems().add('  '), /Enter a name/);
+});
+
+`;
+
+const STANDALONE = `import { createItems } from './items.js';
+import { messageFor } from './messages.js';
+
+const items = createItems();
+const list = document.querySelector('#list');
+const message = document.querySelector('#message');
+
+function show() {
+  const all = items.list();
+  message.textContent = messageFor(200, all.length);
+  // As text, never as HTML: a name can contain anything.
+  list.replaceChildren(...all.map((item) => Object.assign(document.createElement('li'), { textContent: item.name })));
+}
+
+document.querySelector('#add').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  try {
+    items.add(new FormData(form).get('name'));
+    form.reset();
+    show();
+  } catch (error) {
+    message.textContent = error.message;
+  }
+});
+
+show();
+`;
+
+export function simulatedFiles(doc: Pick<IterationDoc, 'title' | 'scope'>): SimulatedFile[] {
+  const title = plain(doc.title);
+  // Without a backend of its own the page keeps its records itself, so that it works as it is.
+  const alone = !rolesOf(doc).includes('backend');
+  const name = slugOf(doc.title);
+  const manifest = (suffix: string, start: string) => `${JSON.stringify({ name: `${name}-${suffix}`, version: '0.1.0', private: true, type: 'module', engines: { node: '>=22' }, scripts: { start, test: 'node --test' } }, null, 2)}\n`;
+  const file = (role: RepositoryRole, path: string, content: string): SimulatedFile => ({ role, path, content });
+  const files = [
+    file('backend', '.gitlab-ci.yml', PIPELINE),
+    file('backend', 'README.md', `# ${title}: backend\n\nA small HTTP service. It keeps its records in memory.\n\n- Start it with \`npm start\`, then open http://127.0.0.1:3000/items\n- Run the tests with \`npm test\`\n`),
+    file('backend', 'package.json', manifest('api', 'node src/server.js')),
+    file('backend', 'src/items.js', ITEMS),
     file('backend', 'src/server.js', `import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { createItems } from './items.js';
@@ -240,18 +285,7 @@ import { test } from 'node:test';
 import { createItems } from '../src/items.js';
 import { createApp } from '../src/server.js';
 
-test('the newest record comes first', () => {
-  const items = createItems();
-  items.add('first');
-  items.add(' second ');
-  assert.deepEqual(items.list().map((item) => item.name), ['second', 'first']);
-});
-
-test('an empty name is refused', () => {
-  assert.throws(() => createItems().add('  '), /Enter a name/);
-});
-
-test('a record can be added, listed and deleted twice over HTTP', async (t) => {
+${ITEM_TESTS}test('a record can be added, listed and deleted twice over HTTP', async (t) => {
   const app = createApp();
   await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve));
   t.after(() => app.close());
@@ -265,7 +299,7 @@ test('a record can be added, listed and deleted twice over HTTP', async (t) => {
 });
 `),
     file('frontend', '.gitlab-ci.yml', PIPELINE),
-    file('frontend', 'README.md', `# ${title}: frontend\n\nOne page without a build step. Serve this folder behind the same address as the backend.\n\n- Run the tests with \`npm test\`\n`),
+    file('frontend', 'README.md', `# ${title}: frontend\n\nOne page without a build step. ${alone ? 'It keeps its records in memory, so they are gone after a reload. Serve this folder with any web server. To use an API, replace src/items.js with calls to it.' : 'Serve this folder behind the same address as the backend.'}\n\n- Run the tests with \`npm test\`\n`),
     file('frontend', 'index.html', `<!doctype html>
 <html lang="en">
   <head>
@@ -288,7 +322,13 @@ test('a record can be added, listed and deleted twice over HTTP', async (t) => {
 </html>
 `),
     file('frontend', 'package.json', manifest('web', 'node --test')),
-    file('frontend', 'src/main.js', `import { messageFor } from './messages.js';
+    ...(alone ? [file('frontend', 'src/items.js', ITEMS), file('frontend', 'test/items.test.js', `import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createItems } from '../src/items.js';
+
+${ITEM_TESTS.trimEnd()}
+`)] : []),
+    file('frontend', 'src/main.js', alone ? STANDALONE : `import { messageFor } from './messages.js';
 
 const list = document.querySelector('#list');
 const message = document.querySelector('#message');

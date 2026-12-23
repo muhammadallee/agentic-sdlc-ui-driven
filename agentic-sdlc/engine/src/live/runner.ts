@@ -90,8 +90,14 @@ export interface LiveRunnerOptions {
 const text = z.string().trim().min(1);
 
 const Questions = z.strictObject({
-  questions: z.array(z.strictObject({ id: text, question: text, context: z.string(), options: z.array(text), recommended: text })).max(5),
+  // The limits keep a question readable on one screen. The dialog adds one more choice for an answer in own words.
+  questions: z.array(z.strictObject({ id: text, question: text.max(300), context: z.string().max(600), options: z.array(text.max(160)).max(6), recommended: text.max(160) })).max(5),
 });
+/** Each option once, with the recommended one among them, so that what is preselected is also what is shown. */
+function offered({ options, recommended }: { options: string[]; recommended: string }): string[] {
+  const unique = [...new Set(options)];
+  return unique.includes(recommended) ? unique : [recommended, ...unique];
+}
 
 const side = <T extends readonly [string, ...string[]]>(ids: T) => z.strictObject({
   recommended: z.enum(ids), rationale: text, evidence: z.array(text), dependency_rules: z.array(text),
@@ -257,9 +263,9 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       await step('clarify', async (dir, featureDir) => {
         const answer = await agentWithCode(ctx)({
           cwd: dir, access: 'read', schema: Questions, signal: ctx.signal,
-          prompt: `/speckit-clarify\n\n${preamble(options.guidelinesDir, ctx)}\n\n${paths(dir, featureDir)}\n\nEXTRACTION run. Do the ambiguity scan from the skill against the spec, then stop: change no file. Return at most five questions whose answers would change what gets built, with ids Q1, Q2, ... Return none if nothing important is open. Never ask about something the requirements already decide, and never recommend an answer that contradicts them. A person will answer the questions in another screen.\n\n${data('requirements', ctx.inputs.requirements ?? ctx.doc.requirements)}`,
+          prompt: `/speckit-clarify\n\n${preamble(options.guidelinesDir, ctx)}\n\n${paths(dir, featureDir)}\n\nEXTRACTION run. Do the ambiguity scan from the skill against the spec, then stop: change no file. Return at most five questions whose answers would change what gets built, with ids Q1, Q2, ... Give each at most 6 different options, with the recommended one word for word among them. A question has at most 300 characters, its context 600 and an option 160. Return none if nothing important is open. Never ask about something the requirements already decide, and never recommend an answer that contradicts them. A person will answer the questions in another screen.\n\n${data('requirements', ctx.inputs.requirements ?? ctx.doc.requirements)}`,
         });
-        found = answer.questions;
+        found = answer.questions.map((q) => ({ ...q, options: offered(q) }));
       });
       if (coordinator.get(`SPEC-${ctx.doc.id}`).content_hash !== before) throw new Error('the specification changed while questions were being extracted');
       return { content: read('SPEC'), questions: found };

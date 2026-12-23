@@ -119,7 +119,7 @@ export function WorkQueueSidebar({ iterations, workspaces, selectedId, onSelect,
                     <ul className="flex flex-col gap-sm">
                       {group.items.map((it) => (
                         <li key={it.id}>
-                          <button type="button" aria-current={it.id === selectedId || undefined} onClick={() => onSelect(it.id)} onMouseEnter={(e) => look(it, e.currentTarget)} onMouseLeave={() => setLooked(null)}
+                          <button type="button" aria-current={it.id === selectedId || undefined} onClick={() => onSelect(it.id)} aria-describedby={`queue-${it.id}`} onMouseEnter={(e) => look(it, e.currentTarget)} onMouseLeave={() => setLooked(null)}
                             className={`w-full text-left rounded-md p-md transition-colors duration-state-change border cursor-pointer flex flex-col gap-xs ${it.id === selectedId ? 'bg-primary-muted border-primary' : 'bg-surface hover:bg-surface-sunken border-border hover:border-border-strong'}`}>
                             <span className="flex flex-wrap items-center justify-between gap-xs">
                               <span className="font-mono text-mono tabular-nums text-foreground">{it.id}</span>
@@ -128,6 +128,8 @@ export function WorkQueueSidebar({ iterations, workspaces, selectedId, onSelect,
                             <span className="font-body text-body-sm text-balance text-foreground break-words">{it.title}</span>
                             <span className="font-label text-label text-foreground-muted break-words">{nameOf(it)}, {flowLabels[it.flow].toLowerCase()}</span>
                           </button>
+                          {/* What the card says to someone who does not use a mouse. The page of the iteration shows it too. */}
+                          <span id={`queue-${it.id}`} className="sr-only">Stage: {it.state === 'CANCELED' ? 'Canceled' : currentStep(it).name}. {next(it)}</span>
                         </li>
                       ))}
                     </ul>

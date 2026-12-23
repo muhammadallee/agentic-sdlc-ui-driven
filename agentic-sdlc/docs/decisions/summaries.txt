@@ -435,3 +435,15 @@
 101 | background | low | Technology | Parent groups come from GitLab as a list
 = You choose a group your token can use, or type one.
 > The list needs a stored GitLab token.
+
+102 | useful | medium | Technology | Agents read both repositories but change only what you asked for
+= A page has to fit its API, so the agents can look at both. Only the part you build is changed or exported.
+> The code of the other repository is sent to the model too.
+
+103 | background | low | Product design | Questions from agents fit on one screen
+= An agent may offer at most six short answers. You can always write your own.
+> An agent that ignores the limit has to try again.
+
+104 | background | low | Ways of working | Approve waits until the page knows what you have read
+= If that cannot be checked, the page says so and the service decides.
+> A tick beside an artifact now means the service has counted it.

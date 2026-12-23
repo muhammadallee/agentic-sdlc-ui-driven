@@ -153,7 +153,8 @@ Everything after that follows the scope:
 |---|---|
 | Architecture | The agent is asked for backend advice only. You choose no frontend architecture, and an answer that includes one is refused |
 | Planning | A task for the frontend makes the plan invalid |
-| Implementation | Only the backend repository is copied and changed |
+| Reading | Agents may read both repositories, so that a change does not break the other part |
+| Implementation | Only the backend repository is changed, and only that one is in the package or handed off |
 | Visual Flow | The frontend stage says "Not needed" |
 
 A frontend-only scope works the same way. The code is in `engine/src/engine/scope.ts` and `architecture/catalogue.ts`.

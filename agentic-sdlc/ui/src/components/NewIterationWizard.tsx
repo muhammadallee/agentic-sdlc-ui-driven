@@ -102,6 +102,8 @@ export function NewIterationWizard({ role, workspaces, initialWorkspace, onCreat
     });
   }
 
+  const changedLimits = Boolean(defaults && draft && JSON.stringify(draft) !== JSON.stringify(toDraft(defaults.values)));
+  const dirty = [title, requirements, defect.id, defect.reproduction, defect.expected].some((t) => t.trim() !== '') || changedLimits;
   const footer = (
     <>
       <button type="button" className={button.secondary} onClick={step === 0 ? onClose : () => { setError(null); if (limitsOpen) setLimitsOpen(false); else setStep(0); }}>
@@ -114,7 +116,7 @@ export function NewIterationWizard({ role, workspaces, initialWorkspace, onCreat
   );
 
   return (
-    <Modal eyebrow={`Step ${step + 1} of 2`} title="New iteration" size="medium" dirty={title.trim() !== '' || requirements.trim() !== ''} onClose={onClose} error={error} footer={footer}>
+    <Modal eyebrow={`Step ${step + 1} of 2`} title="New iteration" size="medium" dirty={dirty} onClose={onClose} error={error} footer={footer}>
       {step === 0 ? (
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-lg">

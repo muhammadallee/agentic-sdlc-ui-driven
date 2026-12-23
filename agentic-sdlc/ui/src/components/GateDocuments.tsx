@@ -13,9 +13,19 @@ export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<I
   const [failure, setFailure] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [viewed, setViewed] = useState<ReadonlySet<string>>(new Set());
+  /** What was shown but not counted by the service, and why. */
+  const [unrecorded, setUnrecorded] = useState<{ path: string; message: string } | null>(null);
   const [showChanges, setShowChanges] = useState(false);
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' });
   const key = paths.join('\n');
+
+  /** The service keeps the count, so that approval can wait for it. A failure must not stop anyone reading, but it is said. */
+  function record(path: string) {
+    api.recordGateView(iteration.id, path).then(
+      (views) => { setViewed((seen) => new Set(seen).add(path)); setUnrecorded((now) => (now?.path === path ? null : now)); onViews?.(views); },
+      (e: Error) => setUnrecorded({ path, message: e.message }),
+    );
+  }
 
   useEffect(() => {
     let current = true;
@@ -41,9 +51,7 @@ export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<I
       ([now, before]) => {
         if (!current) return;
         setLoaded({ kind: 'ready', content: now.content, previous: before?.content ?? null });
-        setViewed((seen) => new Set(seen).add(open.path));
-        // The service keeps the count, so that approval can wait for it. A failure here must not stop anyone reading.
-        api.recordGateView(iteration.id, open.path).then((views) => onViews?.(views), () => undefined);
+        record(open.path);
       },
       (e: Error) => { if (current) setLoaded({ kind: 'failed', message: e.message }); },
     );
@@ -69,6 +77,12 @@ export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<I
           <button type="button" className={button.secondary} aria-pressed={showChanges} onClick={() => setShowChanges(!showChanges)}>
             {showChanges ? 'Show the artifact' : `Changes from version ${previous.generation}`}
           </button>
+        </div>
+      )}
+      {unrecorded && (
+        <div className="flex flex-wrap items-center gap-md">
+          <p role="alert" className="font-body text-body-sm text-on-danger-muted">It could not be recorded that you read {phaseLabels[covered.find((v) => v.path === unrecorded.path)?.phase ?? ''] ?? unrecorded.path}: {unrecorded.message}</p>
+          <button type="button" className={button.secondary} onClick={() => record(unrecorded.path)}>Try again</button>
         </div>
       )}
       <div role="tabpanel" className="py-sm">

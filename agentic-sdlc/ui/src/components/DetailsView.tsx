@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import { save } from '../download.ts';
 import { between, currentStep, duration } from '../flow.ts';
-import type { ArtifactVersion, Iteration, IterationWork, Role } from '../types.ts';
+import { mustApproveAgain, standing } from '../standing.ts';
+import type { ArtifactVersion, GateId, Iteration, IterationWork, Role } from '../types.ts';
+import { summaryOf, useArtifact } from '../useArtifact.ts';
 import { ArtifactDialog } from './ArtifactDialog.tsx';
 import { button, card, field, note, phaseLabels, sunken } from './ui.ts';
 
@@ -80,39 +82,55 @@ function AgentActivity({ work }: { work: IterationWork }) {
   );
 }
 
+function ArtifactRow({ iteration, version, gate, onView }: { iteration: Iteration; version: ArtifactVersion; gate: GateId | undefined; onView: () => void }) {
+  const loaded = useArtifact(iteration.id, version.phase, version.generation);
+  const { text, icon, tone } = standing(iteration, version, gate);
+  return (
+    <li className="flex items-start justify-between gap-md py-md">
+      <span className="flex items-start gap-sm min-w-0">
+        <span className={`material-symbols-outlined text-[18px] mt-px shrink-0 ${tone}`} aria-hidden="true">{icon}</span>
+        <span className="min-w-0">
+          <span className="block font-body text-body text-foreground">{phaseLabels[version.phase]}{version.generation > 1 && <span className="text-foreground-muted">, version {version.generation}</span>}</span>
+          <span className={`block font-label text-label ${tone}`}>{text}</span>
+          {loaded.kind === 'ready' && <span className="mt-xs font-body text-body-sm text-foreground-muted break-words line-clamp-3">{summaryOf(loaded.content).lead}</span>}
+        </span>
+      </span>
+      <button type="button" className={button.secondary} aria-label={`View ${phaseLabels[version.phase]}`} onClick={onView}>View</button>
+    </li>
+  );
+}
+
 /** What the stage the work is at has written. The Artifacts page has the ones of every stage. */
 function Artifacts({ iteration, onAll }: { iteration: Iteration; onAll: () => void }) {
-  const [versions, setVersions] = useState<ArtifactVersion[]>([]);
+  const [versions, setVersions] = useState<ArtifactVersion[] | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [tries, setTries] = useState(0);
   const [shown, setShown] = useState<ArtifactVersion | null>(null);
   const stage = currentStep(iteration);
+  useEffect(() => { setVersions(null); }, [iteration.id]);
   useEffect(() => {
     let current = true;
-    api.artifacts(iteration.id).then((v) => { if (current) setVersions(v); }, () => undefined);
+    setFailure(null);
+    api.artifacts(iteration.id).then((v) => { if (current) setVersions(v); }, (e: Error) => { if (current) setFailure(e.message); });
     return () => { current = false; };
-  }, [iteration.id, iteration.revision]);
-  const here = versions.filter((v) => v.current && stage.phases.includes(v.phase));
+  }, [iteration.id, iteration.revision, tries]);
+  const here = (versions ?? []).filter((v) => v.current && stage.phases.includes(v.phase));
   return (
     <section aria-labelledby="artifacts-heading" className={`${card} flex flex-col gap-md min-[1700px]:order-4`}>
       <h2 id="artifacts-heading" className="font-h3 text-h3 text-foreground">Artifacts of this stage</h2>
       <p className={note}>{stage.name}</p>
-      {here.length === 0 ? <p className={note}>Nothing has been written in this stage yet.</p> : (
+      {failure ? (
+        <div className="flex flex-wrap items-center gap-md">
+          <p role="alert" className="font-body text-body-sm text-on-danger-muted">The artifacts could not be loaded: {failure}</p>
+          <button type="button" className={button.secondary} onClick={() => setTries(tries + 1)}>Try again</button>
+        </div>
+      ) : !versions ? <p className={note}>Loading the artifacts…</p> : here.length === 0 ? <p className={note}>Nothing has been written in this stage yet.</p> : (
         <ul className="divide-y divide-border border-y border-border">
-          {here.map((v) => {
-            const waiting = Boolean(iteration.gate && v.path in iteration.gate.artifact_hashes);
-            return (
-              <li key={v.path} className="flex items-center justify-between gap-md py-sm">
-                <span className="flex items-center gap-sm min-w-0">
-                  <span className={`material-symbols-outlined text-[18px] shrink-0 ${waiting ? 'text-accent' : 'text-on-success-muted'}`} aria-hidden="true">{waiting ? 'pending_actions' : 'description'}</span>
-                  <span className="font-body text-body text-foreground">{phaseLabels[v.phase]}{v.generation > 1 && <span className="text-foreground-muted">, version {v.generation}</span>}</span>
-                </span>
-                <button type="button" className={button.secondary} aria-label={`View ${phaseLabels[v.phase]}`} onClick={() => setShown(v)}>View</button>
-              </li>
-            );
-          })}
+          {here.map((v) => <ArtifactRow key={v.path} iteration={iteration} version={v} gate={stage.gate} onView={() => setShown(v)} />)}
         </ul>
       )}
       <div className="mt-auto pt-sm"><button type="button" className="font-label text-label text-primary underline cursor-pointer" onClick={onAll}>See the artifacts of all stages</button></div>
-      {shown && <ArtifactDialog iterationId={iteration.id} version={shown} previous={versions.some((v) => v.phase === shown.phase && v.generation === shown.generation - 1) ? shown.generation - 1 : null} onClose={() => setShown(null)} />}
+      {shown && <ArtifactDialog iterationId={iteration.id} version={shown} previous={versions?.some((v) => v.phase === shown.phase && v.generation === shown.generation - 1) ? shown.generation - 1 : null} onClose={() => setShown(null)} />}
     </section>
   );
 }
@@ -171,6 +189,7 @@ function Decisions({ iteration }: { iteration: Iteration }) {
           {gates.map(([gate, g]) => (
             <li key={gate} className="py-sm font-body text-body-sm text-foreground">
               <span className="font-mono">{gate}</span> {gateStatus[g.status]}, {g.status === 'NOT_APPLICABLE' ? 'confirmed by' : 'by'} {g.actor_id} on {new Date(g.timestamp).toLocaleString()}
+              {mustApproveAgain(iteration, gate) && <span className="block text-on-accent-muted">What it covers has changed since, so it needs approval again.</span>}
               {(g.comment || g.rationale) && <span className="block text-foreground-muted break-words">{g.comment ?? g.rationale}</span>}
             </li>
           ))}

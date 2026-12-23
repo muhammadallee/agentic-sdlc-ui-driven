@@ -151,6 +151,14 @@ describe('specify', () => {
     replies = [writes('spec.md', '# Spec\n'), says({ questions: [question] })];
     expect(await runner().run(ctx('specify', {}, { requirements: '# Requirements\n' }))).toEqual({ content: '# Spec\n', questions: [question] });
   });
+  it('always has the recommended answer among the options, and each option once', async () => {
+    replies = [writes('spec.md', '# Spec\n'), says({ questions: [{ ...question, options: ['Shared', 'Shared'], recommended: 'Private' }] })];
+    expect((await runner().run(ctx('specify'))).questions?.[0]).toMatchObject({ options: ['Private', 'Shared'], recommended: 'Private' });
+  });
+  it('drops no option when the recommended one has to be added', async () => {
+    replies = [writes('spec.md', '# Spec\n'), says({ questions: [{ ...question, options: ['A', 'B', 'C', 'D', 'E', 'F'], recommended: 'G' }] })];
+    expect((await runner().run(ctx('specify'))).questions?.[0]?.options).toEqual(['G', 'A', 'B', 'C', 'D', 'E', 'F']);
+  });
   it('writes the spec through the coordinator', async () => {
     replies = [writes('spec.md', '# Spec\n'), says({ questions: [] })];
     await runner().run(ctx('specify'));

@@ -6,6 +6,7 @@
  * at runtime and are NOT expressible in the exported JSON Schema.
  */
 import { z } from 'zod';
+import { ORACLE_URL, ORACLE_URL_HELP } from './oracle-url.ts';
 import { ITERATION_STATES, PHASE_STATES, RELEASE_STATES, ROLES, WORK_PACKAGE_STATES } from '../state/states.ts';
 
 const version1 = z.literal(1);
@@ -348,7 +349,7 @@ export const OracleProfileRef = z.strictObject({
   schema_version: version1,
   profile_id: text,
   /** Host, port and service, never with a user name or password. */
-  url: text.optional(),
+  url: text.regex(ORACLE_URL, ORACLE_URL_HELP).optional(),
   oracle_version: text,
   service_name: text,
   environment: z.enum(['dev', 'test', 'staging']),

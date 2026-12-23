@@ -80,7 +80,7 @@ Named animations (flow dashes, pulses, icon bob/tilt, slow spin) live in `src/in
 | Top bar | `src/components/TopBar.tsx` | 56px sticky header, brand mark, segmented nav, avatar | Nav gains the plan's screens; avatar shows the session user |
 | Work queue sidebar | `src/components/WorkQueueSidebar.tsx` | 240px collapsible sidebar, iteration cards, status pills | Data from the API |
 | Phase timeline | `src/components/PhaseTimeline.tsx` | 7-step horizontal stepper, done/current/halted/pending dots | State from engine events; adds pause/resume and blocked reason |
-| Details view | `src/components/OverviewView.tsx` | Header block, convergence drawer, agent cards, artifact list | Data from the API; simulated runs carry a "Simulated" badge |
+| Details view | `src/components/OverviewView.tsx` | Header block, convergence drawer, agent cards, artifact list | Data from the API; a live run says so, and a simulated run carries no badge |
 | Live flow | `src/components/LiveFlowView.tsx` | Pipeline graph, node states, stage inspector | Node state from the engine; hard-coded timings and notes removed |
 | Gate dialog | `src/components/ApprovalDialog.tsx` | 560px modal, evidence tiles, comment field, footer layout | Fix gets a target phase; Skip gets rationale, risk and compensating control; G5 shows Skip disabled with a reason; 409 state |
 | Clarify dialog | `src/components/ApprovalDialog.tsx` | Question, radio option cards, footer | "Skip" becomes "Defer as blocker"; recommended option marked; free-text answer |

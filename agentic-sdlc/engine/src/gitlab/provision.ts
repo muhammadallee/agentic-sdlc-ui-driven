@@ -176,6 +176,8 @@ export async function applyProvisioning(
     const knownId = wanted.bindProjectId ?? store.get(key);
     let project = await client.project(knownId ?? path);
     if (!project) {
+      // It was there when the plan was checked. Making a new one in its place is not what the person confirmed.
+      if (knownId !== null && knownId !== undefined) throw new EngineError('conflict', `Project ${knownId} (${wanted.role}) is no longer visible. Nothing was created in its place. Check it in GitLab and review a new preview.`);
       store.put(intent(wanted.role, path), 1);
       project = await createThenVerify(() => client.createProject(namespaceId, wanted.path, projectDescription(request, wanted.role)), () => client.project(path), path);
     }

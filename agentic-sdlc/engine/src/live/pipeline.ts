@@ -7,15 +7,13 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { nodeMajor } from './node-version.ts';
 
 export const PIPELINE_FILE = '.gitlab-ci.yml';
 
 /** Reads a file at the top of the repository, or null if it is not there. */
 export type ReadFile = (path: string) => Promise<string | null>;
 interface Facts { template: 'node' | 'maven' | 'gradle'; version: string; steps: string[]; lockfile?: string }
-
-/** Major versions only, so nothing else from the repository can end up in the pipeline file. */
-const major = (text: string | undefined, fallback: string) => /\d{1,2}/.exec(text ?? '')?.[0] ?? fallback;
 
 async function factsOf(read: ReadFile): Promise<Facts | null> {
   const pom = await read('pom.xml');
@@ -35,11 +33,14 @@ async function factsOf(read: ReadFile): Promise<Facts | null> {
     return null;
   }
   const wanted = manifest.engines?.node;
+  // One of a few known majors, so nothing else from the repository can end up in the pipeline file.
+  const version = wanted === undefined ? '22' : typeof wanted === 'string' ? nodeMajor(wanted) : null;
+  if (!version) return null;
   const scripts = ['lint', 'typecheck', 'test', 'build'].filter((name) => typeof manifest.scripts?.[name] === 'string' && !String(manifest.scripts[name]).includes('no test specified'));
   const locked = await read('package-lock.json') !== null;
   if (scripts.length === 0) return null;
   return {
-    template: 'node', version: major(typeof wanted === 'string' ? wanted : undefined, '22'), lockfile: locked ? 'package-lock.json' : 'package.json',
+    template: 'node', version, lockfile: locked ? 'package-lock.json' : 'package.json',
     steps: [locked ? 'npm ci --cache .npm --prefer-offline' : 'npm install --cache .npm --no-audit --no-fund', ...scripts.map((name) => `npm run ${name}`)],
   };
 }

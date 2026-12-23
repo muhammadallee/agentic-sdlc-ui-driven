@@ -167,3 +167,34 @@ test('an API without a user interface has no frontend to choose, build or see', 
   await expect(page.getByRole('region', { name: 'backend code' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'frontend code' })).toBeHidden();
 });
+
+test('the longest question an agent may ask is answered without scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  // The service is real. Only the text of its first question is made as long as the limits allow.
+  await page.route(/\/iterations(\?.*)?$/, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    const long = (n: number) => 'Every person in the department '.repeat(20).slice(0, n - 2);
+    const list = await response.json() as { questions: { items: Record<string, unknown>[] } | null }[];
+    for (const i of list) for (const q of i.questions?.items ?? []) {
+      const options = [1, 2, 3, 4, 5, 6].map((n) => `${n} ${long(160)}`);
+      Object.assign(q, { question: long(300), context: long(600), options, recommended: options[0] });
+    }
+    return route.fulfill({ response, json: list });
+  });
+  await page.goto(url);
+  await firstIteration(page, 'Links');
+  await describe(page, 'Saved links', 'People can save links.');
+  await button(page, 'Create iteration').click();
+  await button(page, 'Start').click();
+  await approve(page, 'G1');
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Q1' });
+  await dialog.getByRole('radio', { name: 'Something else' }).check();
+  await dialog.getByRole('button', { name: 'Submit answer' }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('long-question.png') });
+  const hidden = await dialog.evaluate((el) => [...el.querySelectorAll('div')].filter((e) => getComputedStyle(e).overflowY === 'auto').map((e) => e.scrollHeight - e.clientHeight));
+  expect(hidden).toEqual([0]);
+  await noAxeViolations(page, 'long question');
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});

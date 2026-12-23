@@ -126,6 +126,10 @@ export function validateSelection(input: unknown, rec: Recommendation): { ok: tr
     if (rec[part] && !s[part]) return { ok: false, message: `${part}: choose an architecture for the ${part}` };
     if (!rec[part] && s[part]) return { ok: false, message: `${part}: this iteration builds no ${part}, so it has no architecture to choose` };
   }
+  const { topology } = s.backend ?? {};
+  if (topology && rec.topology && !rec.topology.options.some((option) => option.id === topology)) {
+    return { ok: false, message: `backend.topology: choose one of ${rec.topology.options.map((option) => option.id).join(', ')}` };
+  }
   const otherwise =
     s.backend?.organization !== rec.backend?.recommended ||
     s.frontend?.organization !== rec.frontend?.recommended ||

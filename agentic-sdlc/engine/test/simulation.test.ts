@@ -53,6 +53,20 @@ describe('the scope read from requirements', () => {
     ['Show the links on a page. It uses the existing API.', 'frontend'],
     ['Frontend only: a dark theme.', 'frontend'],
     ['An API with no database.', 'backend'],
+    ['Show the links on a page. Do not create a backend.', 'frontend'],
+    ['A page with a form, consuming our existing API.', 'frontend'],
+    ['A dashboard that calls the existing API endpoints.', 'frontend'],
+    ["Save links over REST. We don't need a user interface.", 'backend'],
+    ['An endpoint to save links. Do not change the frontend.', 'backend'],
+    // Work on the other part is asked for too, so nothing is left out.
+    ['Build a frontend consuming the existing API and add a new endpoint.', 'both'],
+    ['Build a frontend consuming our existing REST API. Add a webhook.', 'both'],
+    ['Build a frontend consuming our existing REST API. Create a PL/SQL package for reconciliation.', 'both'],
+    ['Build a frontend consuming our existing REST API. Implement a backend for billing.', 'both'],
+    ['Do not build a new frontend. Update the existing dashboard and the API.', 'both'],
+    ['Build a frontend using our existing REST API. Display scheduled appointments.', 'frontend'],
+    ['Do not add a new API; extend the existing endpoint and show the total on the page.', 'both'],
+    ['Do not add a new page. Show the total on the existing one, from a new endpoint.', 'both'],
   ])('%s -> %s', (text, builds) => expect(scopeFromText(text).builds).toBe(builds));
 });
 
@@ -74,6 +88,7 @@ describe('an iteration that builds one part', () => {
     const asked = await until(create('A static page that lists the opening hours.'), (d) => d.waiting_for === 'architecture_selection');
     expect(asked.architecture?.recommendation).not.toHaveProperty('backend');
     expect(asked.architecture?.recommendation).not.toHaveProperty('topology');
+    expect(JSON.stringify(asked.questions)).not.toMatch(/delete|who can see/i);
   });
   it('does what a person chose, whatever the text says', async () => {
     const asked = await until(create('Expose a REST API to save links.', { builds: 'both' }), (d) => d.waiting_for === 'architecture_selection');
@@ -105,6 +120,19 @@ describe('the code', () => {
       expect(out).toMatch(/fail 0/);
       expect(out).not.toMatch(/tests 0\b/);
     }
+  }, 30_000);
+  it('works on its own when there is only a page', () => {
+    const files = simulatedFiles({ ...doc, scope: { builds: 'frontend', decided_by: 'person', reason: 'r' } });
+    expect(new Set(files.map((f) => f.role))).toEqual(new Set(['frontend']));
+    expect(files.map((f) => f.content).join()).not.toMatch(/fetch\(|as the backend/);
+    for (const file of files) {
+      const path = join(dir, 'alone', file.path);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, file.content);
+    }
+    const out = execFileSync(process.execPath, ['--test'], { cwd: join(dir, 'alone'), encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+    expect(out).toMatch(/pass 4/);
+    execFileSync(process.execPath, ['--check', 'src/main.js'], { cwd: join(dir, 'alone') });
   }, 30_000);
   it('has a pipeline that runs those tests and installs nothing', () => {
     for (const file of simulatedFiles(doc).filter((f) => f.path === '.gitlab-ci.yml')) {

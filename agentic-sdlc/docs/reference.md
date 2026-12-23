@@ -109,7 +109,7 @@ Changing the Oracle server drops the last Oracle check of every workspace that u
 | `git/` | The commits of the iteration's branch, as git bundles. Live iterations only |
 | `manifest.json` | A SHA-256 fingerprint of each file |
 
-Links and submodules are left out. Code larger than 200 MB is refused. Exporting changes nothing.
+Links and submodules are left out, and so is a repository that the agents only read because the iteration does not build that part. Code larger than 200 MB is refused. Exporting changes nothing.
 
 **Import package** puts the iteration back as it was when it was exported. The workspace comes with it if this computer does not have it.
 
@@ -183,6 +183,8 @@ A repository without a `.gitlab-ci.yml` gets one after the first implementation 
 | `templates/gitlab-ci/gradle.yml` | `build.gradle` and the wrapper | Java version |
 
 The placeholders are `{{version}}`, `{{lockfile}}` and `{{steps}}`. The job is called `test`, which is also the name in the example release file. An existing pipeline is never changed.
+
+The Node version is the first of 22, 24, 20 and 18 that is sure to fit `engines.node`, or 22 if there is none. If the range cannot be read, or asks for one exact version, no pipeline is added and you write it yourself.
 
 ## Release file
 

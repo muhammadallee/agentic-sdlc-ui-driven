@@ -1158,3 +1158,36 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Keeping a copy of the list (goes stale).
 - Impact: The list shows what the token may see, which can be more than one product.
 - Revisit when: An instance has so many groups that the list needs a search.
+
+## AUTO-ADR-102: Agents may read both repositories, and only change the ones in scope
+
+- Status: Accepted (agreed with the Codex review)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: What does a scope of one part mean for the other repository?
+- Context: The review found that a frontend-only iteration still gave agents the backend code, and that the package and a handoff carried a copy of it. The design document said only the repository in scope was copied.
+- Decision: Agents read both. A page has to fit the API it calls, and an API must not break the pages that use it. Only the part in scope is changed, exported or pushed in a handoff. If the other repository unexpectedly has commits of this iteration, it goes along, so nothing is lost silently. When a person chose one part and its existing source is missing, discovery stops. With both parts, one of them can be new.
+- Alternatives considered: Hiding the other repository from the agents (they would guess at the interface between the two).
+- Impact: The text of the other repository is sent to the model, as before.
+- Revisit when: The repositories of a workspace belong to teams that may not read each other's code.
+
+## AUTO-ADR-103: A question fits on one screen
+
+- Status: Accepted (agreed with the Codex review)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: How long may the questions of an agent be?
+- Context: The owner wants no dialog that has to be scrolled, but agents could return any number of options of any length.
+- Decision: At most 6 options of 160 characters, a question of 300 and a context of 600. The limits are in the prompt and the schema. Many or long options are shown in two columns. If the agent leaves its recommended answer out of the options, it is added instead of failing a paid run. A browser test shows the longest question at 1280 by 900.
+- Alternatives considered: Pages inside the dialog (options could not be compared). Cutting long options (changes what a person agrees to).
+- Impact: An agent that ignores the limits fails the step, which is then tried again.
+- Revisit when: Runs fail because of these limits.
+
+## AUTO-ADR-104: Approval waits for the reading status, not for its failure
+
+- Status: Accepted (agreed with the Codex review)
+- Date: 2026-12-23 · Milestone: after M7
+- Question: What does the Approve button do while the page does not know what was read?
+- Context: The button was usable before the page knew, and a failure to record the reading was not shown.
+- Decision: Approve waits until the status is known. If it cannot be loaded, the page says so and offers to check again, and Approve can be used: the service refuses if something was not read. A tick appears only when the service has counted the reading.
+- Alternatives considered: Blocking on failure (a fault in a side question would stop the work).
+- Impact: The button becomes usable a moment after the dialog opens.
+- Revisit when: Reading becomes mandatory everywhere.

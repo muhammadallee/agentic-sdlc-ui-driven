@@ -102,7 +102,8 @@ function readme(doc: IterationDoc, workspace: string, documents: string[], repos
 export async function buildPackage(input: { dataDir: string; doc: IterationDoc; workspace: string; documents: PackageDocument[]; state: HandoffBundle; code: CodeBundles; sample?: SimulatedFile[] }): Promise<{ name: string; bytes: Uint8Array }> {
   const { dataDir, doc } = input;
   const repositories: PackagedRepository[] = [];
-  for (const role of ROLES) {
+  // The same ones as in the state: a repository that was only read is not part of what the iteration made.
+  for (const { role } of input.state.repositories) {
     const gitDir = repositoryPath(dataDir, doc.workspace_id, doc.id, role);
     if (existsSync(gitDir)) repositories.push(await readRepository(gitDir, role, iterationBranch(doc.id)));
   }

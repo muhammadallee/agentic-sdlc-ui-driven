@@ -26,7 +26,7 @@ if (remove) {
   process.exit(0);
 }
 
-const token = await readHidden(`Token for ${origin} (input is hidden): `).catch(() => process.exit(130));
+const token = (await readHidden(`Token for ${origin} (input is hidden): `).catch(() => process.exit(130))).trim();
 if (!token) {
   console.error('No token was entered. Nothing was stored.');
   process.exit(2);

@@ -52,6 +52,25 @@ it('the overview shows the artifacts of the current stage only', async () => {
   expect(await screen.findByRole('button', { name: 'View Specification' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'View Requirements' })).toBeNull();
 });
+it('the overview says what each artifact is about, and that it was not reviewed yet', async () => {
+  render(<DetailsView iteration={iteration} work={null} role="owner" act={() => undefined} onAllArtifacts={() => undefined} />);
+  expect(await screen.findByText('People can save links.')).toBeTruthy();
+  expect(screen.getByText('Awaiting review at G2')).toBeTruthy();
+});
+it('the overview says when the artifacts could not be loaded, and tries again', async () => {
+  vi.spyOn(api, 'artifacts').mockRejectedValueOnce(new Error('offline'));
+  render(<DetailsView iteration={iteration} work={null} role="owner" act={() => undefined} onAllArtifacts={() => undefined} />);
+  expect((await screen.findByRole('alert')).textContent).toContain('offline');
+  expect(screen.queryByText(/nothing has been written/i)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('button', { name: 'View Specification' })).toBeTruthy();
+});
+it('an approval that has to be given again is not shown as given', async () => {
+  const changed = { ...iteration, state: 'REAPPROVAL_REQUIRED', reapproval: { gates: [{ id: 'G1', changed: [] }] } } as unknown as Iteration;
+  render(<ArtifactsView iteration={changed} role="owner" onReview={() => undefined} />);
+  expect((await screen.findAllByText('Needs approval again at G1')).length).toBeGreaterThan(0);
+  expect(screen.queryByText('Approved at G1')).toBeNull();
+});
 it('a summary leaves out front matter, notes and code', () => {
   expect(summaryOf('---\na: 1\n---\n# T\n> note\n\n```\n## not this\n```\n\n| a |\n|--|\n\nThe `first` [real](x) line.\n\n## One\n')).toEqual({ lead: 'The first real line.', sections: ['One'] });
   expect(summaryOf('')).toEqual({ lead: '', sections: [] });

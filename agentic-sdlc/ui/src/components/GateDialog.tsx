@@ -29,14 +29,26 @@ export function GateDialog({ iteration, policy, role, start = 'review', onDecide
   const [control, setControl] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [views, setViews] = useState<GateViews | null>(null);
+  const [checking, setChecking] = useState<{ failure: string | null; tries: number }>({ failure: null, tries: 0 });
+  /** Answers can arrive in another order than they were asked for. What was read stays read, for the gate that was opened. */
+  const receive = (next: GateViews) => {
+    if (next.gate !== seen.gate?.id) return setChecking((now) => ({ ...now, failure: 'another gate is waiting by now' }));
+    setChecking((now) => ({ ...now, failure: null }));
+    setViews((now) => ({ ...next, documents: next.documents.map((d) => ({ ...d, viewed: d.viewed || Boolean(now?.documents.some((old) => old.path === d.path && old.viewed)) })) }));
+  };
   useEffect(() => {
     let current = true;
-    api.gateViews(iteration.id).then((v) => { if (current) setViews((now) => now ?? v); }, () => undefined);
+    api.gateViews(iteration.id).then(
+      (v) => { if (current) receive(v); },
+      (e: Error) => { if (current) setChecking((now) => ({ ...now, failure: e.message })); },
+    );
     return () => { current = false; };
-  }, [iteration.id]);
+  }, [iteration.id, checking.tries]);
 
   if (!seen.gate) return null;
   const unread = views?.required ? views.documents.filter((d) => !d.viewed) : [];
+  /** Until it is known whether something has to be read first. If that cannot be found out, the service still decides. */
+  const unknown = !views && !checking.failure;
   const rules = policy.gates[seen.gate.id];
   const canDecide = role === 'owner' || role === 'approver';
   const targetPhase = target || rules.fix_targets.at(-1) || '';
@@ -67,7 +79,7 @@ export function GateDialog({ iteration, policy, role, start = 'review', onDecide
         <button type="button" className={button.danger} disabled={!canDecide} onClick={() => open('fix')}>Request fix</button>
         <button type="button" className={button.secondary} disabled={!canDecide || !rules.skippable} onClick={() => open('skip')}>Skip</button>
       </div>
-      <button type="button" className={button.primary} disabled={!canDecide || unread.length > 0} aria-describedby={unread.length > 0 ? 'read-first' : undefined} onClick={submit}>
+      <button type="button" className={button.primary} disabled={!canDecide || unknown || unread.length > 0} aria-describedby={unread.length > 0 ? 'read-first' : undefined} onClick={submit}>
         <span className="material-symbols-outlined text-[16px]" aria-hidden="true">check</span>Approve
       </button>
     </>
@@ -87,7 +99,7 @@ export function GateDialog({ iteration, policy, role, start = 'review', onDecide
     <Modal size="wide" error={error} dirty={typed} eyebrow={`${seen.gate.id} · ${iteration.id}`} title={`${rules.title} gate`} onClose={onClose} footer={footer}>
       <div className="h-full overflow-y-auto lg:overflow-hidden lg:grid lg:grid-cols-[minmax(0,1fr)_360px] min-[1700px]:grid-cols-[minmax(0,1fr)_440px]">
         <div className="lg:overflow-y-auto px-lg sm:px-xl py-lg flex flex-col gap-lg min-w-0" tabIndex={0} role="group" aria-label="What you are deciding on">
-          <GateDocuments iteration={iteration} paths={Object.keys(seen.gate.artifact_hashes)} onViews={setViews} />
+          <GateDocuments iteration={iteration} paths={Object.keys(seen.gate.artifact_hashes)} onViews={receive} />
           {seen.gate.id === 'G5' && <GateChanges iteration={iteration} />}
         </div>
         <div className="lg:overflow-y-auto border-t lg:border-t-0 lg:border-l border-border bg-surface-sunken/40 px-lg sm:px-xl py-lg flex flex-col gap-md min-w-0">
@@ -112,6 +124,12 @@ export function GateDialog({ iteration, policy, role, start = 'review', onDecide
               )}
               {needsPlan && area('This application does not use Oracle. Which approved migration or compatibility plan applies?', comment, setComment, 2)}
               {unread.length > 0 && <p id="read-first" className={note}>This service asks for the artifacts to be read before approving. Read {unread.map((d) => d.path).join(', ')} before approving; opening its tab is enough.</p>}
+              {!views && checking.failure && (
+                <div className={`${sunken} flex flex-col items-start gap-sm`}>
+                  <p role="alert" className="font-body text-body-sm text-foreground">It could not be checked whether something has to be read first: {checking.failure}. If so, the approval will be refused.</p>
+                  <button type="button" className={button.secondary} onClick={() => setChecking({ failure: null, tries: checking.tries + 1 })}>Check again</button>
+                </div>
+              )}
               {!rules.skippable && <p className={note}>{rules.skip_forbidden_reason}</p>}
               {!canDecide && <p className={note}>Your role ({role}) can view this gate but not decide it.</p>}
               <details className={sunken}>

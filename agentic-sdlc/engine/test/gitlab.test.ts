@@ -327,3 +327,14 @@ describe('the empty master commit', () => {
     expect(text).not.toContain(Buffer.from(`oauth2:${token}`).toString('base64'));
   });
 });
+
+it('a bound project that disappears after the preview is not replaced by a new one', async () => {
+  gl.addGroup('acme/bookmarks');
+  const mine = gl.addProject('acme/bookmarks/api', { default_branch: 'main', branches: { main: SHA } });
+  const bound = { ...request, projects: [{ role: 'backend' as const, path: 'bookmarks-api', bindProjectId: mine.id }] };
+  const { hash } = await preview(bound);
+  let asked = 0;
+  const losing: GitLabClient = { ...client, project: (ref) => (++asked > 1 ? Promise.resolve(null) : client.project(ref)) };
+  await expect(applyProvisioning(losing, bound, hash, store, pushMaster)).rejects.toThrow(/no longer visible/);
+  expect(gl.mutations).toEqual([]);
+});

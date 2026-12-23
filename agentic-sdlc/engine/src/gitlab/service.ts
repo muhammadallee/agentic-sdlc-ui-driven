@@ -53,6 +53,8 @@ const Input = z.strictObject({
     .min(1)
     .refine((items) => new Set(items.map((p) => p.role)).size === items.length, 'each role can appear once'),
 });
+/** Earlier versions kept a path under `group` that they took from a project, which can be in a group of someone else. */
+const OWN_GROUP = 'own-group';
 const ApplyInput = Input.extend({ confirm: z.string().regex(/^[0-9a-f]{64}$/) });
 
 function translate(e: unknown): never {
@@ -91,18 +93,24 @@ export function workspaceGitLab(
         result.projects.push({ role, project_id: Number(value), path, web_url: path && base ? `${base}/${path}` : null });
       }
     }
-    result.group_path = paths.get('group') ?? null;
+    result.group_path = paths.get(OWN_GROUP) ?? null;
     return result;
   }
 
   /** Keeps the readable paths. A name that cannot be read now is asked for again later. */
   async function rememberPaths(workspaceId: string, client: GitLabClient): Promise<void> {
-    for (const { role, project_id } of repositories(workspaceId).projects) {
+    /** The answer can arrive after another project took the role. */
+    const keep = (idKey: string, id: number, name: string, path: string) => {
+      if (Number(get.get(workspaceId, idKey)?.value) === id) put.run(workspaceId, name, path);
+    };
+    const { group_id, projects } = repositories(workspaceId);
+    for (const { role, project_id } of projects) {
       const project = await client.project(project_id);
-      if (!project) continue;
-      put.run(workspaceId, `path:${role}`, project.path_with_namespace);
-      if (role === 'orchestration' || !get.get(workspaceId, 'path:group')) put.run(workspaceId, 'path:group', project.path_with_namespace.split('/').slice(0, -1).join('/'));
+      if (project) keep(`project:${role}`, project_id, `path:${role}`, project.path_with_namespace);
     }
+    // Asked for by its own id: a project that was bound can be in a group of someone else.
+    const group = group_id === null ? null : await client.group(String(group_id));
+    if (group && group_id !== null) keep('group', group_id, `path:${OWN_GROUP}`, group.full_path);
   }
 
   async function connect(workspaceId: string, input: z.infer<typeof Input>) {
@@ -125,7 +133,10 @@ export function workspaceGitLab(
         return row ? Number(row.value) : null;
       },
       put: (key, id) => {
+        const before = get.get(workspaceId, key)?.value;
         put.run(workspaceId, 'base_url', input.base_url);
+        // The name that was kept belongs to the id that is replaced.
+        if (before !== String(id)) drop.run(workspaceId, `path:${key === 'group' ? OWN_GROUP : key.replace(/^project:/, '')}`);
         put.run(workspaceId, key, String(id));
       },
       remove: (key) => void drop.run(workspaceId, key),
@@ -160,7 +171,7 @@ export function workspaceGitLab(
     repositories,
     async describe(workspaceId) {
       const known = repositories(workspaceId);
-      if (!known.complete || !known.base_url || known.projects.every((p) => p.path)) return known;
+      if (!known.complete || !known.base_url || (known.group_path && known.projects.every((p) => p.path))) return known;
       try {
         const token = await options?.tokenFor(new URL(known.base_url).origin);
         if (token) await rememberPaths(workspaceId, createGitLabClient({ baseUrl: known.base_url, token, timeoutMs: 5_000 }));

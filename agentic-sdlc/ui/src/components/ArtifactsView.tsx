@@ -1,25 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import { progress } from '../flow.ts';
-import type { ArtifactVersion, GateId, Iteration, PhaseName, Role } from '../types.ts';
+import { standing, waitsFor } from '../standing.ts';
+import type { ArtifactVersion, Iteration, PhaseName, Role } from '../types.ts';
 import { summaryOf, useArtifact } from '../useArtifact.ts';
 import { ArtifactDialog } from './ArtifactDialog.tsx';
 import { Select } from './Select.tsx';
 import { button, card, note, phaseLabels } from './ui.ts';
-
-const DECIDED = { APPROVED: 'Approved', SKIPPED: 'Skipped', NOT_APPLICABLE: 'Not needed' };
-
-/** A later gate also covers what an earlier one approved. Only what still needs a decision is waiting. */
-const waitsFor = (iteration: Iteration, version: ArtifactVersion, gate: GateId | undefined) =>
-  Boolean(iteration.gate && version.path in iteration.gate.artifact_hashes && (iteration.gate.id === gate || !gate || !iteration.gates[gate]));
-
-/** Where an artifact stands with the person who has to approve it. */
-function standing(iteration: Iteration, version: ArtifactVersion, gate: GateId | undefined): { text: string; icon: string; tone: string } {
-  if (waitsFor(iteration, version, gate)) return { text: `Waiting at ${iteration.gate?.id ?? ''}`, icon: 'pending_actions', tone: 'text-on-accent-muted' };
-  const decision = gate && iteration.gates[gate];
-  if (decision) return { text: `${DECIDED[decision.status]} at ${gate}`, icon: 'verified', tone: 'text-on-success-muted' };
-  return { text: gate ? `Reviewed at ${gate}` : 'Not reviewed at a gate', icon: 'draft', tone: 'text-foreground-muted' };
-}
 
 /** Everything the iteration wrote, stage by stage: a summary here, and the whole of it in a dialog. */
 export function ArtifactsView({ iteration, role, onReview }: { iteration: Iteration; role: Role; onReview: (mode: 'review' | 'fix') => void }) {

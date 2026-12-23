@@ -11,6 +11,7 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { forExistingSystem, onlyFor, simulatedRecommendation, validateSelection } from '../architecture/catalogue.ts';
 import { MutationEnvelope, OracleProfileRef } from '../contracts/index.ts';
+import { ORACLE_URL } from '../contracts/oracle-url.ts';
 import { ConnectionsPatch, SharedGitLab, SharedOracle, WorkspaceDatabase, type Connections } from './connections.ts';
 import { inspectSource, readSources, SourceInput, withoutCredential, writeSource, writtenRemote, type SourceReport, type Sources } from '../live/source.ts';
 import { parsePlanBlock } from '../live/work-packages.ts';
@@ -221,7 +222,12 @@ function freshPhase(): PhaseRecord {
   return { status: 'PENDING', generation: 1, error_class: null, error: null };
 }
 
-function simulatedQuestions(): Question[] {
+function simulatedQuestions(doc: Pick<IterationDoc, 'scope'>): Question[] {
+  // Who may see a record and how long it is kept are decided by a backend.
+  if (!rolesOf(doc).includes('backend')) return [
+    { id: 'Q1', question: 'Which screens must the page work on?', context: 'The requirements do not say whether people use it on a phone.', options: ['Phones and computers', 'Computers only'], recommended: 'Phones and computers', answer: null },
+    { id: 'Q2', question: 'What does the page show before there is anything to list?', context: 'The requirements describe the page only once it has content.', options: ['A short text that says what to do first', 'An empty list'], recommended: 'A short text that says what to do first', answer: null },
+  ];
   return [
     { id: 'Q1', question: 'Who can see a saved record?', context: 'The requirements do not say whether records are private to a user or shared.', options: ['Only the person who created it', 'Everyone in the same department', 'All signed-in users'], recommended: 'Only the person who created it', answer: null },
     { id: 'Q2', question: 'What happens when a record is deleted?', context: 'Deletion is required, but retention is not described.', options: ['Soft delete, keep for 30 days', 'Delete immediately'], recommended: 'Soft delete, keep for 30 days', answer: null },
@@ -573,7 +579,7 @@ export function openEngine(options: EngineOptions): Engine {
           }
           break;
         case 'ask':
-          if (action.waitingFor === 'questions') doc.questions ??= { items: simulatedQuestions() };
+          if (action.waitingFor === 'questions') doc.questions ??= { items: simulatedQuestions(doc) };
           else {
             const all = simulatedRecommendation(sha256(doc.requirements));
             doc.architecture ??= { recommendation: onlyFor(doc.flow === 'brownfield' ? forExistingSystem(all) : all, rolesOf(doc)), selection: null };
@@ -1321,7 +1327,9 @@ export function openEngine(options: EngineOptions): Engine {
         assertNotHandedOver(parsed.data.workspace_id);
         const at = now();
         const { defect, limits, builds, ...input } = parsed.data;
-        const linked = input.flow === 'brownfield' ? Object.values(readSources(options.dataDir, input.workspace_id)).at(-1) : undefined;
+        // The part that is built. With both, the backend: that is where a change can go into the service or beside it.
+        const known = input.flow === 'brownfield' ? readSources(options.dataDir, input.workspace_id) : {};
+        const linked = builds === 'backend' || builds === 'frontend' ? known[builds] : known.backend ?? known.frontend;
         const base = preferences();
         const settings: Preferences = {
           require_documents_viewed: limits?.require_documents_viewed ?? base.require_documents_viewed,
@@ -1392,7 +1400,7 @@ export function openEngine(options: EngineOptions): Engine {
         oracle: shared('shared.oracle', SharedOracle),
         suggested: {
           gitlab_url: workspaces.map((w) => gitlab.repositories(w.id).base_url).filter((url) => url !== null).at(-1) ?? null,
-          oracle: latest ? { oracle_version: latest.oracle_version, service_name: latest.service_name, environment: latest.environment, ...(latest.url ? { url: latest.url } : {}) } : null,
+          oracle: latest ? { oracle_version: latest.oracle_version, service_name: latest.service_name, environment: latest.environment, ...(latest.url && ORACLE_URL.test(latest.url) ? { url: latest.url } : {}) } : null,
         },
         workspaces_with_database: workspaces.filter((w) => w.oracle_profile).length,
       };
@@ -1489,6 +1497,7 @@ export function openEngine(options: EngineOptions): Engine {
       if (!row) throw new EngineError('not_found', `workspace ${workspaceId} does not exist`);
       const profile = (JSON.parse(row.doc) as Workspace).oracle_profile;
       if (!profile) throw new EngineError('invalid', 'This workspace has no Oracle database linked, so there is nothing to test.');
+      if (profile.url && !ORACLE_URL.test(profile.url)) throw new EngineError('invalid', 'The stored address of the database is not a plain host, port and service. Enter it again in Settings, without a user name or password.');
       if (!options.oracleCheck) throw new EngineError('invalid', 'The Oracle test is not available on this service.');
       const { oracleCheck } = options;
       const changes = oracleChanges.get(workspaceId);

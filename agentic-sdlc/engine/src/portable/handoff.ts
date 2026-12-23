@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { openCoordinator } from '../artifacts/coordinator.ts';
 import { EngineError } from '../engine/errors.ts';
 import { PhaseBlockedError } from '../engine/phase-runner.ts';
+import { rolesOf } from '../engine/scope.ts';
 import type { IterationDoc, Workspace } from '../engine/types.ts';
 import { ensureRepository, git, iterationBranch, repositoryPath, type RepositoryRole, type WorkspaceLiveConfig } from '../live/repositories.ts';
 import { writeFileAtomic } from '../platform/atomic-write.ts';
@@ -93,6 +94,14 @@ export function portability(options: {
     return root;
   };
 
+  /** Whether a repository goes along: not one that was only read, because the iteration does not build that part. */
+  async function belongs(doc: IterationDoc, role: RepositoryRole, gitDir: string, base: string | undefined): Promise<boolean> {
+    if (rolesOf(doc).includes(role)) return true;
+    // Commits outside the scope are not expected. If there are any, they are not lost silently.
+    const own = base ? await git(['rev-list', '-n', '1', `refs/heads/${iterationBranch(doc.id)}`, `^refs/heads/${base}`], { gitDir }).catch(() => 'unknown') : 'unknown';
+    return own.trim() !== '';
+  }
+
   async function inScratch<T>(work: (dir: string) => Promise<T>): Promise<T> {
     const dir = mkdtempSync(join(tmpdir(), 'agentic-bundle-'));
     try {
@@ -133,7 +142,7 @@ export function portability(options: {
       for (const role of Role.options) {
         const repository = config.repositories[role];
         const gitDir = repositoryPath(dataDir, doc.workspace_id, doc.id, role);
-        if (!existsSync(gitDir) || !repository) continue;
+        if (!existsSync(gitDir) || !repository || !(await belongs(doc, role, gitDir, repository.base))) continue;
         const commit = (await git(['rev-parse', `refs/heads/${iterationBranch(doc.id)}`], { gitDir })).trim();
         const env = await options.envFor(repository.remote);
         const ref = handoffBranch(doc.id);
@@ -158,6 +167,7 @@ export function portability(options: {
         const gitDir = repositoryPath(dataDir, doc.workspace_id, doc.id, role);
         if (!existsSync(gitDir)) continue;
         const base = options.configFor(doc.workspace_id).repositories[role]?.base;
+        if (!(await belongs(doc, role, gitDir, base))) continue;
         const known = base && await git(['show-ref', '--verify', '--quiet', `refs/heads/${base}`], { gitDir }).then(() => true, () => false);
         // The base is in every clone of the repository, so only what came on top of it has to travel.
         const ahead = !known || (await git(['rev-list', '-n', '1', branch, `^refs/heads/${base}`], { gitDir })).trim() !== '';

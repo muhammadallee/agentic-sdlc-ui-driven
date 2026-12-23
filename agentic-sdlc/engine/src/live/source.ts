@@ -6,7 +6,7 @@
  * checks, which a person writes and which wins where both say something.
  */
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, extname, isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
 import { EngineError } from '../engine/errors.ts';
 import { writeFileAtomic } from '../platform/atomic-write.ts';
@@ -50,10 +50,10 @@ export function withoutCredential(remote: string): string {
   }
 }
 
-function guessRole(dir: string, build: string[]): RepositoryRole {
+function guessRole(raw: string, build: string[]): RepositoryRole {
   if (!build.includes('package.json')) return 'backend';
   try {
-    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { dependencies?: object; devDependencies?: object };
+    const manifest = JSON.parse(raw) as { dependencies?: object; devDependencies?: object };
     const used = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies });
     return used.some((name) => /^(react|vue|svelte|@angular\/core|vite|next)$/.test(name)) && !build.some((b) => /^(pom\.xml|build\.gradle)/.test(b)) ? 'frontend' : 'backend';
   } catch {
@@ -66,7 +66,8 @@ export async function inspectSource(input: z.output<typeof SourceInput>): Promis
   if (!isAbsolute(input.path)) throw new EngineError('invalid', 'Enter the full path of the folder, such as D:\\work\\shop-api.');
   const folder = resolve(input.path);
   if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new EngineError('invalid', `There is no folder ${folder} on this computer.`);
-  const run = (...args: string[]) => git(['-C', folder, ...args]).then((out) => out.trim());
+  // Without this, `git status` may write a refreshed index into the person's clone.
+  const run = (...args: string[]) => git(['-C', folder, ...args], { env: { GIT_OPTIONAL_LOCKS: '0' } }).then((out) => out.trim());
   const ask = (...args: string[]) => run(...args).catch(() => '');
   const top = await ask('rev-parse', '--show-toplevel');
   if (!top) throw new EngineError('invalid', `${folder} is not a git repository, or git does not trust it. Clone the project from GitLab and choose that folder.`);
@@ -85,12 +86,14 @@ export async function inspectSource(input: z.output<typeof SourceInput>): Promis
     if (language) counts.set(language, (counts.get(language) ?? 0) + 1);
   }
   const build = BUILD.filter((name) => listed.includes(name));
+  // From the commit that is worked on. The folder can be on another branch.
+  const manifest = build.includes('package.json') ? await ask('show', `${commit}:package.json`) : '';
   const warnings: string[] = [];
   if (await ask('status', '--porcelain')) warnings.push('The folder has changes that are not committed. They are not part of the work.');
   const ahead = Number(await ask('rev-list', '--count', `${commit}..HEAD`));
   if (ahead > 0) warnings.push(`The folder has ${ahead} ${ahead === 1 ? 'commit' : 'commits'} that ${ahead === 1 ? 'is' : 'are'} not on ${base} in GitLab. Push and merge first if the work needs ${ahead === 1 ? 'it' : 'them'}.`);
   return {
-    path, remote: withoutCredential(origin), role: input.role ?? guessRole(path, build), base, commit, files: listed.length,
+    path, remote: withoutCredential(origin), role: input.role ?? guessRole(manifest, build), base, commit, files: listed.length,
     languages: [...counts].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name]) => name), build, warnings,
   };
 }

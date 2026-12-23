@@ -1,10 +1,11 @@
 /** Existing source: a person points at a clone, and it is only read. */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { forExistingSystem, simulatedRecommendation, validateSelection } from '../src/architecture/catalogue.ts';
 import { openEngine, type Actor, type Engine } from '../src/index.ts';
 import { discoveryRunner } from '../src/live/discovery.ts';
 import { git } from '../src/live/repositories.ts';
@@ -40,6 +41,26 @@ describe('linking existing source', () => {
     const report = await engine.linkSource(owner, ws, { path: join(clone, 'src') });
     expect(report).toMatchObject({ role: 'backend', base: 'develop', files: 2, languages: ['Java'], build: ['pom.xml'], warnings: [] });
     expect(engine.sources(ws).backend).toMatchObject({ remote: report.remote });
+  });
+  it('does not write to the clone, not even its index', async () => {
+    // A changed time stamp is what makes `git status` refresh the index.
+    utimesSync(join(clone, 'pom.xml'), new Date(), new Date(Date.now() + 60_000));
+    const before = readFileSync(join(clone, '.git/index'));
+    await engine.linkSource(owner, ws, { path: clone });
+    expect(readFileSync(join(clone, '.git/index')).equals(before)).toBe(true);
+  });
+  it('tells the part from the commit, not from what is checked out', async () => {
+    const web = join(dir, 'web');
+    const at = { gitDir: join(web, '.git'), workTree: web };
+    mkdirSync(web);
+    await git(['init', '--quiet', '-b', 'main', web]);
+    writeFileSync(join(web, 'package.json'), JSON.stringify({ dependencies: { react: '19' } }));
+    await git(['add', '.'], at);
+    await git(['commit', '--quiet', '-m', 'web'], at);
+    const copy = join(dir, 'web-clone');
+    await git(['clone', '--quiet', web, copy]);
+    writeFileSync(join(copy, 'package.json'), '{}');
+    expect((await engine.linkSource(owner, ws, { path: copy })).role).toBe('frontend');
   });
   it('says what is in the folder but not in GitLab', async () => {
     writeFileSync(join(clone, 'new.txt'), 'x');
@@ -93,8 +114,30 @@ describe('a brownfield iteration on linked source', () => {
     const ctx = { doc: { ...engine.getIteration(brownfield()), id: 'I-0009' }, phase: 'discovery' as const, generation: 1, inputs: {}, findings: null, signal: new AbortController().signal };
     await expect(service.runner.run(ctx)).rejects.toThrow('no agent');
   });
+  it('takes the source of the part that is built, and stops when a chosen part has none', async () => {
+    await engine.linkSource(owner, ws, { path: clone, role: 'backend' });
+    const create = (builds?: string) => engine.getIteration(engine.createIteration(owner, { workspace_id: ws, title: 'T', flow: 'brownfield', requirements: 'R', ...(builds ? { builds } : {}) }, { idempotency_key: randomUUID() }).iteration_id);
+    expect(create('frontend').source).toBeUndefined();
+    expect(create('backend').source?.role).toBe('backend');
+    await engine.linkSource(owner, ws, { path: clone, role: 'frontend' });
+    expect(create('frontend').source?.role).toBe('frontend');
+    expect(create().source?.role).toBe('backend');
+    const runner = discoveryRunner({ dataDir: join(dir, 'data'), guidelinesDir: fileURLToPath(new URL('../../guidelines', import.meta.url)), agent: () => Promise.reject(new Error('no agent')), configFor: () => ({ repositories: { backend: { remote: clone, base: 'develop', checks: [] } } }) });
+    const run = (doc: ReturnType<typeof create>) => runner.run({ doc, phase: 'discovery', generation: 1, inputs: {}, findings: null, signal: new AbortController().signal });
+    await expect(run(create('frontend'))).rejects.toThrow(/no existing source for the frontend/);
+    // One existing part and one new one is a normal request.
+    await expect(run(create('both'))).rejects.toThrow('no agent');
+  });
   it('says where to choose the source when there is none', async () => {
     const runner = discoveryRunner({ dataDir: join(dir, 'data'), guidelinesDir: '', agent: () => Promise.reject(new Error('no agent')), configFor: () => ({ repositories: {} }) });
     await expect(runner.run({ doc: engine.getIteration(brownfield()), phase: 'discovery', generation: 1, inputs: {}, findings: null, signal: new AbortController().signal })).rejects.toThrow(/Workspaces page/);
   });
+});
+
+it('a change to an existing system can only go where it was offered to go', () => {
+  const rec = forExistingSystem(simulatedRecommendation('r'));
+  const choose = (topology: string) => validateSelection({ backend: { organization: 'feature_based', topology, optional_patterns: [] }, frontend: { organization: 'feature_based_spa' }, rationale: 'because' }, rec);
+  expect(choose('modular_monolith')).toMatchObject({ ok: false, message: expect.stringContaining('existing, microservices') });
+  expect(choose('microservices')).toMatchObject({ ok: true });
+  expect(choose('existing')).toMatchObject({ ok: true });
 });

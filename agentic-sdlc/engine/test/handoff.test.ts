@@ -341,6 +341,18 @@ describe('a package of a live iteration', () => {
     await expect(b.engine.importPackage(owner, bytes)).rejects.toThrow(/being worked on from/);
     expect(b.engine.listIterations()).toEqual([]);
   });
+  it.each([false, true])('leaves out a repository that was only read (with work of its own: %s)', async (worked) => {
+    const { a, commit } = await workOnA();
+    const doc = { ...a.engine.getIteration('I-0001'), scope: { builds: 'backend' as const, decided_by: 'person' as const, reason: 'r' } };
+    if (!worked) await git(['update-ref', branch, 'refs/heads/main'], { gitDir: repositoryPath(a.dataDir, ws, 'I-0001', 'frontend') });
+    const portable = portability({ dataDir: a.dataDir, configFor: config, envFor: () => Promise.resolve({}) });
+    const rows = { attempts: [], runs: [], events: [] } as never;
+    const { bundle, code } = await portable.snapshot(doc, { id: ws, name: 'Links' } as never, rows);
+    expect(bundle.repositories).toEqual(worked ? [{ role: 'frontend', commit }] : []);
+    expect(Object.keys(code)).toEqual(worked ? ['frontend'] : []);
+    expect((await portable.pack(doc, { id: ws, name: 'Links' } as never, rows)).repositories).toEqual(bundle.repositories);
+    expect((await git(['ls-remote', '--', remote, 'refs/heads/agentic-handoff/*'])).trim() !== '').toBe(worked);
+  });
   it('needs no commits in it when the branch is still at the base', async () => {
     const { a } = await workOnA();
     const gitDir = repositoryPath(a.dataDir, ws, 'I-0001', 'frontend');

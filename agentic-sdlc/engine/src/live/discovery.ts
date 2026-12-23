@@ -51,6 +51,11 @@ export function discoveryRunner(options: {
       const gitDir = await ensureRepository(options.dataDir, ctx.doc.workspace_id, ctx.doc.id, role, repository, await options.envFor?.(repository.remote));
       found.push({ role, gitDir, commit: (await git(['rev-parse', `refs/heads/${repository.base}`], { gitDir })).trim() });
     }
+    const { scope } = ctx.doc;
+    // With both parts, one of them can be new. A single part that a person chose has to be there.
+    if (found.length > 0 && scope?.decided_by === 'person' && scope.builds !== 'both' && !found.some((s) => s.role === scope.builds)) {
+      throw new PhaseBlockedError(`This iteration changes the ${scope.builds} only, and the workspace has no existing source for the ${scope.builds}. Choose it on the Workspaces page, then unblock.`);
+    }
     if (found.length === 0) throw new PhaseBlockedError(`A brownfield iteration starts by reading the existing repositories, and none are configured for this workspace. Choose the existing source of the workspace on the Workspaces page, then unblock.`);
     return found;
   }
