@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import type { Option, Recommendation, Role, SelectionInput } from '../types.ts';
 import { FormError } from './FormError.tsx';
-import { button, card, field, sunken } from './ui.ts';
+import { button, card, field, note, sunken } from './ui.ts';
 
 interface Props {
+  /** It was approved with the requirements that no data is kept. */
+  storesNothing?: boolean;
   recommendation: Recommendation;
   revision: number;
   role: Role;
@@ -30,7 +32,36 @@ function Choices({ name, legend, options, recommended, value, onChange }: { name
   );
 }
 
-export function ArchitectureSelection({ recommendation: rec, revision, role, onSelect }: Props) {
+/** What is recommended for each part, why, and what it costs. */
+function Recommended({ rec, settled, existingSystem, storesNothing }: { rec: Recommendation; settled: boolean; existingSystem: boolean; storesNothing: boolean }) {
+  const of = (options: Option[], id: string) => options.find((o) => o.id === id);
+  const chosen = (rec.patterns?.recommended ?? []).flatMap((id) => of(rec.patterns?.options ?? [], id) ?? []);
+  const parts = [
+    ...(rec.backend ? [{ name: 'Backend', option: of(rec.backend.options, rec.backend.recommended), why: rec.backend.rationale }] : []),
+    ...(rec.topology ? [{ name: settled || existingSystem ? 'Where the change goes' : 'Deployment', option: of(rec.topology.options, rec.topology.recommended), why: rec.topology.rationale }] : []),
+    ...(rec.frontend ? [{ name: 'Frontend', option: of(rec.frontend.options, rec.frontend.recommended), why: rec.frontend.rationale }] : []),
+    ...chosen.map((option) => ({ name: 'Pattern', option, why: `${option.fits}.` })),
+  ];
+  return (
+    <div className={`${card} flex flex-col`}>
+      <dl className="divide-y divide-border">
+        {parts.map(({ name, option, why }) => (
+          <div key={`${name} ${option?.id ?? ''}`} className="grid grid-cols-1 md:grid-cols-[11rem_1fr] gap-x-lg gap-y-xs py-md first:pt-0">
+            <dt className="font-label text-label text-foreground-muted md:pt-xs">{name}</dt>
+            <dd className="min-w-0 break-words">
+              <span className="block font-h3 text-h3 text-foreground">{option?.label}</span>
+              <span className="block font-body text-body-sm text-foreground mt-xs">{why}</span>
+              {option && <span className="block font-body text-body-sm text-foreground-muted mt-xs">Drawback: {option.tradeoff}.</span>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {rec.backend && <p className={`${note} pt-md border-t border-border`}>{storesNothing ? 'Nothing is stored, as approved with the requirements.' : 'Data is kept in Oracle Database. This is fixed by policy.'}</p>}
+    </div>
+  );
+}
+
+export function ArchitectureSelection({ recommendation: rec, revision, role, storesNothing = false, onSelect }: Props) {
   const [seen] = useState(revision);
   const [backend, setBackend] = useState(rec.backend?.recommended ?? '');
   const [topology, setTopology] = useState(rec.topology?.recommended ?? '');
@@ -38,6 +69,8 @@ export function ArchitectureSelection({ recommendation: rec, revision, role, onS
   const [frontend, setFrontend] = useState(rec.frontend?.recommended ?? '');
   const [rationale, setRationale] = useState('');
   const [error, setError] = useState<string | null>(null);
+  /** The lists of everything else that is possible. Most people take what is recommended. */
+  const [choosing, setChoosing] = useState(false);
 
   // A change to an existing system chooses between that system and a new service. Keeping it where it is needs no argument.
   const existingSystem = Boolean(rec.topology?.options.length === 2 && rec.topology.options.some((o) => o.id === 'existing'));
@@ -54,6 +87,15 @@ export function ArchitectureSelection({ recommendation: rec, revision, role, onS
       ...(rec.frontend ? { frontend: { organization: frontend } } : {}),
       ...(deviates ? { rationale: rationale.trim() } : {}),
     }, seen);
+  }
+  function back() {
+    setBackend(rec.backend?.recommended ?? '');
+    setTopology(rec.topology?.recommended ?? '');
+    setPatterns(rec.patterns?.recommended ?? []);
+    setFrontend(rec.frontend?.recommended ?? '');
+    setRationale('');
+    setError(null);
+    setChoosing(false);
   }
   /** Decided about the service already: there is nothing left to choose. */
   const settled = rec.topology?.options.length === 1 ? rec.topology.options[0] : undefined;
@@ -75,17 +117,14 @@ export function ArchitectureSelection({ recommendation: rec, revision, role, onS
       <div>
         <h2 id="architecture-heading" className="font-h2 text-h2 text-foreground">Choose the architecture</h2>
         <p className="font-body text-body-sm text-foreground-muted mt-xs">
-          The recommended options are preselected. Nothing is approved until you confirm, and gate G3 still follows.
+          {choosing ? 'The recommended options are preselected. ' : ''}Nothing is approved until you confirm, and review G3 still follows.
           {!rec.frontend && ' No user interface is built, so only the backend is chosen.'}{!rec.backend && ' No API is built, so only the frontend is chosen.'}
         </p>
       </div>
       <FormError>{error}</FormError>
-      {rec.missing_information.length > 0 && (
-        <div className="bg-warning-muted text-on-warning-muted rounded-md p-md font-body text-body-sm">
-          Missing information: {rec.missing_information.join(' ')}
-        </div>
-      )}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-lg">
+      {!choosing && <Recommended rec={rec} settled={Boolean(settled)} existingSystem={existingSystem} storesNothing={storesNothing} />}
+      {rec.missing_information.length > 0 && <p className={note}>Not known yet: {rec.missing_information.join(' ')}</p>}
+      {choosing && <div className="grid grid-cols-1 lg:grid-cols-2 gap-lg">
         {(existingSystem || settled) && deployment}
         {rec.backend && <div className={`${card} flex flex-col gap-md`}>
           <h3 className="font-h3 text-h3 text-foreground">Backend</h3>
@@ -96,7 +135,7 @@ export function ArchitectureSelection({ recommendation: rec, revision, role, onS
               {rec.backend.dependency_rules.map((r) => <li key={r}>{r}</li>)}
             </ul>
           )}
-          <p className={`${sunken} font-body text-body-sm text-foreground`}>Persistence: Oracle Database. This is fixed by policy.</p>
+          <p className={`${sunken} font-body text-body-sm text-foreground`}>{storesNothing ? 'Nothing is stored, as approved with the requirements.' : 'Persistence: Oracle Database. This is fixed by policy.'}</p>
         </div>}
         {rec.frontend && <div className={`${card} flex flex-col gap-md`}>
           <h3 className="font-h3 text-h3 text-foreground">Frontend</h3>
@@ -122,16 +161,17 @@ export function ArchitectureSelection({ recommendation: rec, revision, role, onS
             </label>
           ))}
         </div>}
-      </div>
+      </div>}
       {deviates && (
         <label className="flex flex-col gap-xs font-label text-label text-foreground">
           Why this differs from the recommendation
           <textarea className={field} rows={3} value={rationale} onChange={(e) => setRationale(e.target.value)} />
         </label>
       )}
-      <div className="flex items-center justify-end gap-md">
+      <div className="flex flex-wrap items-center justify-end gap-md">
         {!canDecide && <p className="font-body text-body-sm text-foreground-muted">Your role ({role}) cannot confirm the architecture.</p>}
-        <button type="button" className={button.primary} disabled={!canDecide} onClick={confirm}>Confirm architecture</button>
+        <button type="button" className={button.secondary} disabled={!canDecide} onClick={choosing ? back : () => setChoosing(true)}>{choosing ? 'Back to the recommendation' : 'Choose differently'}</button>
+        <button type="button" className={button.primary} disabled={!canDecide} onClick={confirm}>{choosing ? 'Confirm architecture' : 'Use this architecture'}</button>
       </div>
     </section>
   );

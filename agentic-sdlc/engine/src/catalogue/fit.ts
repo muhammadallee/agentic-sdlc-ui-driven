@@ -2,9 +2,9 @@
  * Does the work of an iteration belong in a service that already exists, or in a new one?
  *
  * The architect looks twice. The first look is at the request, and may end in `unsure`: then its questions are answered
- * before the requirements are written. The check is at the approved requirements and always ends in an answer. A person
- * decides once, at whichever look has an answer first, and again only if the check disagrees with that decision.
- * Going against the advice needs a reason, which every later agent is told.
+ * before the requirements are written. The check is at the written requirements and always ends in an answer. A person
+ * decides once, together with the requirements at G1, with that answer in front of them. Going against the advice needs
+ * a reason, which every later agent is told.
  */
 import { z } from 'zod';
 import type { OpenApi } from './openapi.ts';
@@ -24,7 +24,7 @@ export const ServiceFit = z.strictObject({
   existing_endpoints: z.array(text.max(300)).max(20).default([]),
   /** Endpoints the work would add. */
   new_endpoints: z.array(text.max(300)).max(20).default([]),
-  /** For the check: where each approved requirement fits. */
+  /** For the check: where each requirement fits. */
   coverage: z.array(z.strictObject({ requirement: text.max(300), fit: z.enum(['has', 'adds', 'elsewhere']), note: text.max(300) })).max(60).default([]),
   /** Work on other services that is needed too. An iteration changes one service, so each is an iteration of its own. */
   follow_ups: z.array(z.strictObject({ service_id: text.nullable(), title: text.max(120), reason: text.max(400) })).max(6).default([]),
@@ -48,6 +48,8 @@ export interface ServiceChoice {
   service?: { id: string; name: string; workspace_id: string; directory: string; contract_path: string };
   /** The name of a new service. */
   name?: string;
+  /** Where a new service goes in the backend repository, when the product has a service already and they share it. */
+  directory?: string;
   reason: string | null;
   followed_advice: boolean;
 }
@@ -61,7 +63,7 @@ export const ServiceDecisionInput = z.strictObject({
 
 /** What is wrong with an answer of the architect, or null. */
 export function fitProblem(fit: ServiceFit, services: readonly { id: string }[], final: boolean): string | null {
-  if (final && fit.action === 'unsure') return 'the requirements are approved, so it has to give an answer';
+  if (final && fit.action === 'unsure') return 'the requirements are written, so it has to give an answer';
   const known = new Set(services.map((s) => s.id));
   if (fit.action === 'enhance' && !(fit.service_id && known.has(fit.service_id))) return 'it recommends a service that is not in the catalogue';
   if (fit.action === 'new' && !fit.new_name) return 'it recommends a new service without a name';
@@ -80,6 +82,7 @@ export function stillStands(choice: ServiceChoice, before: ServiceFit, check: Se
   return samePlace(placeOfChoice(choice), check) || (!choice.followed_advice && samePlace(before, check));
 }
 
+export type ServiceDecisionInput = z.output<typeof ServiceDecisionInput>;
 export function decideService(input: unknown, fit: ServiceFit, services: readonly ServiceView[], own: string): { ok: true; choice: ServiceChoice } | { ok: false; message: string } {
   const parsed = ServiceDecisionInput.safeParse(input);
   if (!parsed.success) return { ok: false, message: parsed.error.issues.map((i) => `${i.path.join('.') || 'decision'}: ${i.message}`).join('; ') };
@@ -97,14 +100,17 @@ export function decideService(input: unknown, fit: ServiceFit, services: readonl
   if (!called) return { ok: false, message: 'Give the new service a name.' };
   const taken = services.find((s) => s.workspace_id === own && s.name.toLowerCase() === called.toLowerCase());
   if (taken) return { ok: false, message: `This workspace already has a service called ${taken.name}. Extend it, or give the new one another name.` };
-  return { ok: true, choice: { ...rest, name: called } };
+  return { ok: true, choice: { ...rest, name: called, ...(services.some((s) => s.workspace_id === own) ? { directory: folderFor(called) } : {}) } };
 }
+
+/** The folder of a service that shares a repository with others. The page shows the same one before it is decided. */
+export const folderFor = (name: string): string => `services/${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') || 'service'}`;
 
 /** The decision for the agents of the later stages. */
 export function choiceInWords(choice: ServiceChoice): string {
   const why = choice.reason ? ` The reason given: ${choice.reason.replace(/\s+/g, ' ')}` : '';
   if (choice.action === 'enhance' && choice.service) return `A person decided that the backend work extends the existing service ${choice.service.name} (${choice.service.id})${choice.service.directory ? `, in the directory ${choice.service.directory}` : ''}. Do not create another service for it, and keep what its callers rely on working.${why}`;
-  if (choice.action === 'new') return `A person decided that the backend work becomes a new service called ${choice.name ?? ''}. Do not put it into an existing service.${why}`;
+  if (choice.action === 'new') return `A person decided that the backend work becomes a new service called ${choice.name ?? ''}${choice.directory ? `, in the directory ${choice.directory} of the backend repository, beside the services that are there` : ''}. Do not put it into an existing service.${why}`;
   return `A person decided that no service has to change for this work.${why}`;
 }
 
@@ -117,7 +123,7 @@ const SOMETHING_NEW = 'Something no service keeps yet';
 
 /**
  * The advice of a practice run, from the words the request shares with each service. No agent is called.
- * `check` holds the approved requirements and what was answered. Without it this is the first look, which may be unsure.
+ * `check` holds the written requirements and what was answered. Without it this is the first look, which may be unsure.
  */
 export function simulatedFit(request: { title: string; requirements: string; flow: string; workspace_id: string; frontend_only: boolean; preferred?: string | undefined }, services: readonly ServiceView[], check?: { requirements: string[]; answers: string[] }): ServiceFit {
   const fit = advise(request, services, check);

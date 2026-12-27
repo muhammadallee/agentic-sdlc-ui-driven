@@ -20,12 +20,12 @@ const Findings = z.strictObject({
   inferred: z.array(z.strictObject({ claim: text, basis: text })),
   unknown: z.array(text),
 });
-const DatabaseFindings = Findings.extend({ database: z.enum(['oracle', 'none', 'other', 'unknown']) });
+const DatabaseFindings = Findings.extend({ database: z.enum(['oracle', 'none', 'other', 'unknown']), migrations: text.max(500).nullable().optional() });
 
 const LANES = [
   { name: 'structure and dependencies', look: 'Modules, layers, entry points, frameworks and their versions, and how the parts depend on each other.' },
   { name: 'build and tests', look: 'How the code is built and tested, which tests exist, what they cover and what CI runs. You cannot run anything: a command you did not see the result of is inferred, not verified.' },
-  { name: 'database and migrations', look: 'Which database engine the application uses, drivers, connection configuration by name only, schema and migration tooling. Set `database` to oracle, other, none, or unknown if the files do not settle it. Never copy a credential into your answer.' },
+  { name: 'database and migrations', look: 'Which database engine the application uses, drivers, connection configuration by name only, schema and migration tooling. Set `database` to oracle, other, none, or unknown if the files do not settle it. Set `migrations` to the tool that creates and changes the tables and its latest file, in one sentence, or null if the files do not show it. Never copy a credential into your answer.' },
   { name: 'API and security', look: 'Exposed endpoints, authentication and authorisation, input validation, outbound calls and anything that looks unsafe. Never copy a secret into your answer; say where it is.' },
 ] as const;
 
@@ -120,13 +120,13 @@ export function discoveryRunner(options: {
       const failed = results.find((r) => r.status === 'rejected');
       if (failed) throw failed.reason;
       const found = results.map((r) => (r as PromiseFulfilledResult<z.output<typeof Findings>>).value);
-      const database = (found[2] as z.output<typeof DatabaseFindings>).database;
+      const { database, migrations = null } = found[2] as z.output<typeof DatabaseFindings>;
       const line = (value: string) => value.replaceAll(/\s+/g, ' ');
       const list = (items: string[]) => (items.length > 0 ? items.map((i) => `- ${line(i)}`).join('\n') : 'Nothing.');
       const content = [
         '# Baseline of the existing system',
         `Read at these commits. Nothing was run or changed.\n\n${from.map((s) => `- ${s.role}: \`${s.commit}\``).join('\n')}`,
-        `Database: **${database}**.${database === 'other' ? ' Implementation needs an approved Oracle migration or compatibility plan first.' : ''}`,
+        `Database: **${database}**.${database === 'other' ? ' Implementation needs an approved Oracle migration or compatibility plan first.' : ''}\n\nHow its tables are created and changed: ${line(migrations ?? 'unknown')}`,
         ...found.flatMap((result, i) => [
           `## ${(LANES[i]?.name ?? '').replace(/^./, (c) => c.toUpperCase())}`,
           `### Verified\n\n${list(result.verified.map((v) => `${v.claim} (${v.evidence})`))}`,
@@ -135,12 +135,12 @@ export function discoveryRunner(options: {
         ]),
       ].join('\n\n');
       const { requirements } = ctx.inputs;
-      if (!requirements) return { content: `${content}\n`, baseline: { database } };
+      if (!requirements) return { content: `${content}\n`, baseline: { database, ...(migrations ? { migrations } : {}) } };
       // The service was chosen after the requirements were approved, so nobody had read this code when they were written.
       const impact = await onRequirements(ctx, content, requirements);
       return {
         content: `${content}\n\n## The approved requirements\n\n${impact.affected ? 'They have to change. Once this baseline is approved, they are written again and need approval again.' : 'They stay as they are.'} ${line(impact.rationale)}\n`,
-        baseline: { database, requirements: impact },
+        baseline: { database, ...(migrations ? { migrations } : {}), requirements: impact },
       };
     },
   };

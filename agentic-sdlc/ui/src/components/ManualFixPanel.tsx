@@ -69,6 +69,7 @@ export function ManualFixPanel({ iteration, role, act }: { iteration: Iteration;
         {iteration.mode === 'live' && withWeb.length === 0 && <> Fix the code on the iteration branch and push it, or allow one more pass. The push address is in <span className="font-mono">manual-fix-required.md</span>.</>}
         {withWeb.length > 0 && <> Fix the code in GitLab on the iteration branch, or allow one more pass. This page notices commits made there.</>}
       </p>
+      {iteration.repeats_pass != null && <p className="font-body text-body-sm text-foreground">Pass {iteration.passes.used} failed in the same way as pass {iteration.repeats_pass}. One more pass will probably not help unless something changes first.</p>}
       {iteration.findings && (
         <pre tabIndex={0} aria-label="What failed" className={`${sunken} font-mono text-mono text-foreground whitespace-pre-wrap overflow-x-auto max-h-[280px]`}>{iteration.findings}</pre>
       )}

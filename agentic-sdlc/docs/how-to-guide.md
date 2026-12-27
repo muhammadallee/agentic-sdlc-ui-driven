@@ -43,10 +43,10 @@ node scripts/launch.mjs
 
 A browser opens. If it does not, use the link in the terminal.
 
-1. Press **New workspace** and name it. A workspace is one product.
-2. Press **Start a new iteration**. An iteration is one piece of work, such as a feature or a bug fix.
+1. Press **Describe it**. An iteration is one piece of work, such as a feature or a bug fix.
+2. Name the new product. It gets a workspace of its own, which holds all its iterations.
 3. Choose **Feature** and keep **Simulated** selected. Press **Continue**, give the work a title and write what you want.
-4. Press **Create iteration**, then **Start**.
+4. Press **Create iteration**, then **Start practice run**.
 5. Answer the questions and approve each stage. The review opens by itself when something needs you. If you close it, the button on the page opens it again.
 
 ![The Visual Flow, with a stage waiting for you](images/visual-flow.png)
@@ -73,6 +73,8 @@ An artifact is a document an agent wrote, such as the requirements or the design
 The list of iterations is grouped by what each one needs. Completed and canceled ones are folded away. Hover over an iteration to see what it is about and where it stands. On the Visual Flow the whole list is folded, and the small arrow at the left edge opens it. What happened, step by step, is in the **Log** at the bottom.
 
 **More actions**, at the top right of an iteration, holds **Pause**, **Export package** and **Cancel iteration**.
+
+**Tell me when I am needed**, under **Settings > About you**, lets your browser show a notice such as "I-0003 needs you". It works while the page is open in a tab you are not looking at. The number in the title of the tab counts the iterations that need you, with or without notices.
 
 **Export package** downloads its artifacts, its code and its state as one zip file. **Import package**, on the Workspaces page and above the list of iterations, puts the iteration back as it was. You do not need to create a workspace or an iteration first.
 
@@ -134,45 +136,20 @@ A project that already exists under that name is connected and its settings are 
 
 ## Step 5: Tell the tool how to check your code
 
-Create this file. Copy each `remote` from **Clone with HTTPS** on the GitLab project. The workspace ID is printed by `node cli/src/dc.ts status <iteration> --json` as `workspace_id`:
+You can do this now, or wait: a live iteration asks for whatever is missing before its build starts.
 
-`runtime/mission-control/config/workspaces/<workspace id>.json`
+1. Open **Workspaces**, choose the product and find **Checks**.
+2. Press **Set** beside Frontend or Backend. The form already holds a suggestion, taken from your code or from the starter project.
+3. Under **Install commands**, enter what downloads the libraries, such as `npm ci --ignore-scripts`. One command per line.
+4. Under **Check commands**, enter what has to pass. Add your tests here: the tool can only be as strict as these commands.
+5. Choose where they run:
+   - **In a container** keeps the code that agents wrote away from your files. Only the install commands can use the network. Docker or Podman has to be running, and the image needs everything the checks use. Browser tests also need a browser in the image.
+   - **Directly on this computer** runs the commands as you. Only an owner can choose it. Use it when the tests start containers themselves, as Oracle tests do.
+6. Press **Save**.
 
-```json
-{
-  "repositories": {
-    "frontend": {
-      "remote": "https://gitlab.example.com/acme/links/links-web.git",
-      "base": "main",
-      "quick_checks": [["npm", "ci", "--ignore-scripts"], ["npm", "run", "lint"], ["npm", "run", "typecheck"]],
-      "checks": [["npm", "ci"], ["npm", "run", "lint"], ["npm", "run", "typecheck"], ["npm", "run", "build"]],
-      "container": { "runtime": "docker", "image": "node:22", "network": "bridge" }
-    }
-  }
-}
-```
+The answer belongs to one repository address. If the address changes, you are asked again.
 
-- `checks` decide whether the work passes. Add your tests here: the tool can only be as strict as these commands. Browser tests also need a browser in the image.
-- `quick_checks` are cheap checks. When one fails, the agent gets a chance to repair its work straight away.
-- `container` keeps the code away from your files. Without it, the commands run on your PC as you, and only a repository you fully trust should be used that way.
-- Never put a token in `remote`. The tool refuses it.
-
-**If you have a backend**, add it next to the frontend:
-
-```json
-{
-  "repositories": {
-    "backend": {
-      "remote": "https://gitlab.example.com/acme/links/links-api.git",
-      "base": "main",
-      "checks": [["./mvnw", "-B", "verify"]],
-      "timeout_minutes": 40
-    }
-  }
-}
-```
-
-If you chose the existing source on the page, you can leave out `remote` and `base`. The file then only adds the checks.
+**If you already have a file** at `runtime/mission-control/config/workspaces/<workspace id>.json`, it still works. A file that names a container counts as your answer. Once you save on the page, the page decides the commands and the place. The file is still needed for a few rarer settings, such as a time limit or quick checks. See the [reference](reference.md#workspace-file). Never put a token in it.
 
 **Connect Oracle.** The server is shared, and each workspace has its own schema and password:
 
@@ -186,26 +163,28 @@ If you chose the existing source on the page, you can leave out `remote` and `ba
 3. Open **Workspaces**, choose the product and press **Add the schema**. Enter the schema, and `os-keychain:links-test` as the place of the password.
 4. Press **Save database**, then **Test the connection**.
 
-The test signs in as that schema and asks the database one question. You need no Oracle client, no command and no test query. If it fails, the card says why in plain words. It must say **Ready** before backend work can be verified.
+The test signs in as that schema and asks the database one question. You need no Oracle client, no command and no test query. If it fails, the card says why in plain words. It must say **Ready** before work on data that exists already can be built. Work with new data, or with none, needs no schema here.
+
+If you have a database user that may only read, enter it under **User that signs in** and store its password instead.
 
 If your passwords are in a vault, name your own command as `oracle_check` in the workspace file. It replaces the built-in test. See the [reference](reference.md#workspace-file).
 
 ## Step 6: Generate the project
 
-1. Open **Workspaces**, choose the product and press **Start a new iteration**.
+1. Open **Workspaces**, choose the product and press **Start a new iteration**. For a product that is not in the list yet, choose **A new product** under **Product** and give it a name. Its workspace is made with the iteration.
 2. Choose **Feature** and **Live**. If you know which service it is about, choose that too. Then press **Continue**.
 3. Describe what you want, or choose a text file. Say who uses it, what they can do and what is out of scope. Small and specific works best. Then press **Create iteration**.
-4. Press **Start**.
+4. Press **Start paid analysis**. The page says at which amount the work stops. A practice run says **Start practice run** and costs nothing.
 
 You are asked to decide at these points:
 
 | Point | What you see | What to check |
 |---|---|---|
-| Where this belongs | The architect's advice: extend a service or build a new one. It comes at the start, or after G1 if your request was not clear enough. Not shown while there are no services | Does that service own the data? Press **Choose differently** if not, and say why |
-| G1 Requirements | What will be built | Is this what you meant? Is anything extra? |
+| G1 Requirements | Three things in one review: what will be built, what it needs (a backend, a frontend, data), and which service it belongs in | Is this what you meant? Press **Change what it needs** if a part is missing or not wanted. Press **Choose differently** if another service should own the work, and say why |
 | Questions | Things the agents could not decide | Answer each one, or choose **Defer as blocker** |
 | G2 Specification | The detailed behaviour | Are errors and limits covered? |
-| Architecture choice | Options with reasons | Pick one for the frontend and backend |
+| Questions about the architecture | At most three, and only if an answer would change the recommendation. Each option says what it changes | Answer them. The architect then looks once more and cannot ask again |
+| Architecture choice | What is recommended for each part, why, and one drawback | Press **Use this architecture**. **Choose differently** shows the other options and asks for a reason |
 | G3 Architecture | The design | Cannot be skipped |
 | G4 Planning | The tasks, and which files each may change | Is the work split sensibly? Are the libraries acceptable? |
 | G5 Final | The code changes and check results | Read the code. Cannot be skipped |
@@ -216,7 +195,18 @@ At each one, choose **Approve**, or **Request fix** and say what to change. The 
 
 **Only a backend, or only a frontend.** The agents decide from your requirements which parts are needed. For an API without a user interface there is no frontend to choose an architecture for, plan or build, and the other way round. If the requirements do not make it clear, both are built, so say it: "There is no user interface." You can also decide yourself with **What it needs** when you create the iteration. The first artifact you approve says what will be built.
 
+**When the data exists already.** The requirements say whether data is kept, and whether it is there already. If it is, the work stops after G1 and asks you to look at the tables:
+
+1. Add the schema if the workspace has none. Under **User that signs in**, name a user that may only read, if you have one.
+2. Say whether another system uses the schema. **I don't know** is a fair answer.
+3. Press **Read the tables**. This reads the names of tables and columns, their types and the keys. It reads no rows and changes nothing.
+4. Look at the list and press **Approve these tables**. The design starts from them.
+
+If the design changes one of these tables, G3 lists it by name and you approve each one separately. The change is written and tested here, but never run against your database: hand it to your database administrator. Before the build the tables are read once more. If somebody changed them meanwhile, you see what changed. You then approve them as they are, or have the design made again.
+
 **Starting from an empty repository.** For a frontend, the plan can include a starter project made from the built-in React template. You approve it at G4, with every library version listed. There is no built-in starter for a backend: put a minimal Maven project with its wrapper in the repository first.
+
+**Before the build.** Nothing is spent on writing code until everything it needs is there. When you approve the plan at G4, the button says what happens next. **Approve plan and start build** means that nothing is missing. After **Approve plan and prepare** you see a short list under the drawing: the GitLab projects, the checks and the database, but only what is missing. Each line has one button. When the list is done, press **Start build**. It never starts by itself, and everything is looked at once more before it begins.
 
 ## Step 7: Merge
 
@@ -315,6 +305,14 @@ Stopping is normal. The tool prefers to ask rather than guess. Read the message 
 | "being worked on from …" | Another computer holds the workspace. See [Move work to another computer](#move-work-to-another-computer) |
 | "already running for …" | The service is already running for this data folder. Stop the other one |
 
+### When the same failure comes back
+
+If a pass fails on everything an earlier pass failed on, another one would probably spend money on the same mistake. The iteration stops and names both passes. Write under **Your answer** what the agents should do differently and press **Blocker resolved, continue**, or cancel. A pass that leaves fewer failures than before counts as progress and goes on.
+
+### What a run cost
+
+`dc record <iteration>` prints what it cost, how long it worked and how long it waited for you. It has four lines at the end for your own notes. **Time and cost** in Details shows the same work stage by stage.
+
 ### Fix the code yourself
 
 When the agents run out of attempts, you can finish the work:
@@ -360,6 +358,7 @@ Stop the service and take a backup first.
 
 - It has never run against a self-hosted GitLab 16.8 or an Oracle 19c database, which are the intended targets.
 - A run that started from an empty repository cost about $13 and did not finish. Its faults were fixed, but the full run has not been repeated.
+- Reading the tables of an existing schema was tested with a stand-in, not yet with a real database.
 - The Oracle test, existing source, the group list and the pipeline templates were tested with stand-ins, not yet with a real database or GitLab server.
 - Without a container, checks run generated code on your PC.
 - GitLab Free cannot stop a Maintainer from merging around the process.

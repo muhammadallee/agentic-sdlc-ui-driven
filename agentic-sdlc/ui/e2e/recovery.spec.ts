@@ -11,7 +11,7 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { approve, button, describe, firstIteration, more, putAway, review } from './helpers.ts';
+import { approve, button, describe, firstIteration, more, putAway, review, start } from './helpers.ts';
 
 const script = fileURLToPath(new URL('../../api/test/fixtures/e2e-handoff-service.ts', import.meta.url));
 const linux = process.env.AGENTIC_E2E_LINUX;
@@ -91,7 +91,7 @@ test('over the spending limit, raised by a person, handed off and finished on an
   await page.getByRole('radio', { name: /^Live/ }).check();
   await describe(page, 'Saved links', 'Show my saved links.');
   await button(page, 'Create iteration').click();
-  await button(page, 'Start').click();
+  await start(page);
 
   await expect(state(page)).toHaveText('BLOCKED');
   await expect(page.getByRole('main').getByRole('status')).toContainText('spending limit of $1.00');

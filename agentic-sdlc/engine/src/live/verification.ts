@@ -6,6 +6,8 @@
  * the verdict worse. It cannot turn a failed check into a pass, and it gets no second opinion on code
  * that has not changed since it found work missing.
  */
+import { failureKeys } from './progress.ts';
+import { tableName, tablesChangedBy } from '../oracle/structure.ts';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { openCoordinator } from '../artifacts/coordinator.ts';
 import { PhaseBlockedError, type PhaseContext, type PhaseRunner } from '../engine/phase-runner.ts';
+import { dataOf } from '../engine/scope.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { runSpecKitStep } from '../speckit/adapter.ts';
 import { data, preamble } from './prompt.ts';
@@ -52,7 +55,7 @@ function isQuoted(quote: string, document: string): boolean {
   return has(plain(document), plain(quote)) || has(plain(unmarked(document)), plain(unmarked(quote)));
 }
 /** What converge last found missing, and the code it found it in. */
-const Unconverged = z.object({ code: z.string(), findings: z.string(), suggestions: z.array(z.string()).default([]) });
+const Unconverged = z.object({ code: z.string(), findings: z.string(), suggestions: z.array(z.string()).default([]), keys: z.array(z.string()).default([]) });
 
 const BUILD_FILES = /(^|\/)(pom\.xml|build\.gradle(\.kts)?|package\.json)$/;
 const OTHER_DATABASES = /<artifactId>\s*(h2|postgresql|mysql-connector-j|mysql-connector-java|mariadb-java-client|sqlite-jdbc|hsqldb|derby)\s*<\/artifactId>|com\.h2database|org\.xerial:sqlite-jdbc|org\.postgresql:|mysql:mysql-connector|com\.mysql:|org\.hsqldb|org\.mariadb\.jdbc/i;
@@ -93,13 +96,27 @@ function oracle19cFindings(path: string, sql: string): string[] {
   return [...findings].map((issue) => 'backend: ' + path + ' targets Oracle 19c. Remove ' + issue + '.');
 }
 
-async function staticFindings(target: Target): Promise<string[]> {
+/** The tables a Liquibase change log names, where it is not written in SQL. */
+const CHANGE_LOG = /(change-?log|liquibase|migrations?)[^\n]*\.(xml|ya?ml|json)$/i;
+const TESTS = /(^|\/)(tests?|testdata|__tests__)\//i;
+
+/** What a person approved about the tables that were there before. Null when there are none. */
+interface TableRules { existing: ReadonlySet<string>; approved: ReadonlySet<string> }
+
+async function staticFindings(target: Target, storesNothing: boolean, tables: TableRules | null): Promise<string[]> {
   const gitDir = target.gitDir;
   const changed = (await git(['diff', '--name-only', '--no-renames', '--diff-filter=AM', '-z', `refs/heads/${target.base}...${target.head}`], { gitDir })).split('\0').filter(Boolean);
   const findings: string[] = [];
   for (const path of changed) {
     const content = await git(['cat-file', 'blob', `${target.head}:${path}`], { gitDir });
+    if (storesNothing && target.role === 'backend' && /\.sql$/i.test(path)) findings.push(`backend: ${path} is a database script, but the approved requirements store no data. Remove it.`);
     if (target.role === 'backend' && /\.sql$/i.test(path)) findings.push(...oracle19cFindings(path, content));
+    if (tables && target.role === 'backend' && !TESTS.test(path) && (/\.sql$/i.test(path) || CHANGE_LOG.test(path))) {
+      // Only what was added: an existing script also holds what it always did.
+      const added = (await git(['diff', '-U0', '--no-renames', '--no-ext-diff', '--no-color', `refs/heads/${target.base}...${target.head}`, '--', path], { gitDir })).split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).map((l) => l.slice(1)).join('\n');
+      const named = /\.sql$/i.test(path) ? tablesChangedBy(added) : [...added.matchAll(/\b(?:base)?tableName["']?\s*[:=]\s*["']?([\w$#]+)/gi)].map((m) => tableName(m[1] ?? ''));
+      for (const table of new Set(named)) if (tables.existing.has(table) && !tables.approved.has(table)) findings.push(`backend: ${path} changes the table ${table}, which was there before this work, and nobody approved that change. Leave the table as it is and use a table of its own.`);
+    }
     for (const [what, pattern] of SECRETS) {
       if (pattern.test(content)) findings.push(`${target.role}: ${path} contains what looks like ${what}. Remove it and read the value from configuration.`);
     }
@@ -136,6 +153,16 @@ interface Invocation {
 function onThisComputer(command: string[]): Invocation {
   const [program = '', ...args] = command;
   return { program, args, env: checkEnvironment() };
+}
+
+/** Installs what the checks need, in the same image and checkout. Only this may use the network. Null when all went well. */
+export async function runPrepare(container: CheckContainer, runtime: string[], cwd: string, timeoutMs: number, signal: AbortSignal): Promise<string | null> {
+  for (const [index, command] of container.prepare.entries()) {
+    const failure = await runCheck(command, cwd, timeoutMs, signal, { container: { ...container, network: 'bridge' }, runtime });
+    signal.throwIfAborted();
+    if (failure) return `\`prepare ${index + 1}\` ${failure}`;
+  }
+  return null;
 }
 
 /**
@@ -224,7 +251,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
     return found;
   }
 
-  async function converge(ctx: PhaseContext, all: Target[], scratch: string): Promise<{ missing: string; suggestions: string[] }> {
+  async function converge(ctx: PhaseContext, all: Target[], scratch: string): Promise<{ missing: string; suggestions: string[]; keys: string[] }> {
     const root = resolveInside(join(options.dataDir, 'projects'), ctx.doc.workspace_id);
     const coordinator = openCoordinator(root);
     const id = `TASKS-${ctx.doc.id}`;
@@ -297,7 +324,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
     const appended = coordinator.read(id).slice(before.length).trim();
     // An agent that appended work but returned none contradicts itself, so its own words stand.
     const unexplained = missing.length + suggestions.length === 0 ? appended : '';
-    return { missing: unexplained || missing.map((item) => `- ${item.missing} (required by: "${item.quote.replace(/\s+/g, ' ').trim()}")`).join('\n'), suggestions };
+    return { missing: unexplained || missing.map((item) => `- ${item.missing} (required by: "${item.quote.replace(/\s+/g, ' ').trim()}")`).join('\n'), suggestions, keys: unexplained ? failureKeys('missing', unexplained) : missing.map((item) => `missing:${plain(item.quote)}`) };
   }
 
   /** Identifies the content of all targets. An empty commit does not change it. */
@@ -328,32 +355,48 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
   return {
     async run(ctx) {
       const all = await targets(ctx);
-      if (all.some((t) => t.role === 'backend')) {
+      // New tables are tested in a throwaway Oracle that the tests start themselves. A schema is needed only for existing data.
+      if (all.some((t) => t.role === 'backend') && ['existing', 'unknown'].includes(dataOf(ctx.doc))) {
         const oracle = options.oracleFor(ctx.doc.workspace_id);
         if (!oracle.ready) throw new PhaseBlockedError(`Backend work cannot be verified without Oracle: ${oracle.reason}`);
       }
 
+      const approvedTables = ctx.doc.tables?.approved;
+      const tableRules = approvedTables && dataOf(ctx.doc) === 'existing' ? { existing: new Set(approvedTables.names), approved: new Set((ctx.doc.table_changes?.changes ?? []).map((c) => c.table)) } : null;
       const findings: string[] = [];
       const lines: string[] = [];
-      for (const target of all) findings.push(...await staticFindings(target));
+      for (const target of all) findings.push(...await staticFindings(target, dataOf(ctx.doc) === 'none', tableRules));
 
       mkdirSync(join(options.dataDir, 'work'), { recursive: true });
       const scratch = mkdtempSync(join(options.dataDir, 'work', `${ctx.doc.id}-verify-`));
       let remaining = '';
       let suggestions: string[] = [];
+      /** The same failures in a form that can be compared with those of an earlier pass. */
+      const failed = findings.flatMap((f) => failureKeys('rule', f));
       try {
         for (const target of all) {
           const dir = join(scratch, target.role);
           await checkout(target, dir, join(scratch, `index-${target.role}`));
+          const container = target.container;
+          const contained = container && { container, runtime: options.containerProgram?.(container.runtime) ?? [container.runtime] };
+          const timeoutMs = target.timeoutMs ?? options.checkTimeoutMs ?? 15 * 60_000;
+          const unprepared = contained ? await runPrepare(contained.container, contained.runtime, dir, timeoutMs, ctx.signal) : null;
+          if (unprepared) {
+            lines.push(`- FAILED: ${target.role} installation. No check of it was run.`);
+            findings.push(`${target.role}: ${unprepared}`);
+            failed.push(...failureKeys(`${target.role}:prepare`, unprepared));
+            continue;
+          }
           for (const [index, command] of target.checks.entries()) {
-            const container = target.container;
-            const contained = container && { container, runtime: options.containerProgram?.(container.runtime) ?? [container.runtime] };
-            const failure = await runCheck(command, dir, target.timeoutMs ?? options.checkTimeoutMs ?? 15 * 60_000, ctx.signal, contained);
+            const failure = await runCheck(command, dir, timeoutMs, ctx.signal, contained);
             ctx.signal.throwIfAborted();
             const shown = `check ${index + 1}`;
             const where = container ? ` (in ${container.image}, ${container.network === 'none' ? 'no network' : 'with network'})` : '';
             lines.push(`- ${failure ? 'FAILED' : 'passed'}: ${target.role} \`${shown}\`${where}`);
-            if (failure) findings.push(`${target.role}: \`${shown}\` ${failure}`);
+            if (failure) {
+              findings.push(`${target.role}: \`${shown}\` ${failure}`);
+              failed.push(...failureKeys(`${target.role}:${shown}`, failure));
+            }
           }
         }
         if (findings.length === 0) {
@@ -363,9 +406,12 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
           if (last?.code === code) {
             findings.push(`The code has not changed since the convergence check found work missing:\n${last.findings}`);
             suggestions = last.suggestions;
+            failed.push(...last.keys);
           } else {
-            ({ missing: remaining, suggestions } = await converge(ctx, all, scratch));
-            if (remaining) writeFileSync(memo, JSON.stringify({ code, findings: remaining, suggestions }));
+            let keys: string[];
+            ({ missing: remaining, suggestions, keys } = await converge(ctx, all, scratch));
+            failed.push(...keys);
+            if (remaining) writeFileSync(memo, JSON.stringify({ code, findings: remaining, suggestions, keys }));
             else rmSync(memo, { force: true });
           }
         }
@@ -383,7 +429,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
         ...(passed ? ['## Convergence\n\nNo approved work is missing.'] : [`## Findings\n\n${data('findings', findings.join('\n\n'))}`]),
         ...(suggestions.length > 0 ? [`## Suggestions outside the approved scope\n\nThe reviewing agent named these but could not quote approved words that require them. They did not fail verification. If one is really needed, request a fix.\n\n${data('suggestions', suggestions.map((s) => `- ${s}`).join('\n'))}`] : []),
       ].join('\n\n');
-      return { content: `${content}\n`, verification: { passed, findings: findings.join('\n\n') } };
+      return { content: `${content}\n`, verification: { passed, findings: findings.join('\n\n'), ...(passed ? {} : { failed: [...new Set(failed)].sort() }) } };
     },
   };
 }

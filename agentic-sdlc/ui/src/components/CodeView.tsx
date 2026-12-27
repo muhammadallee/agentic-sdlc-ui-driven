@@ -88,7 +88,7 @@ export function CodeView({ iteration }: { iteration: Iteration }) {
   return (
     <>
       {!live && <p className={note}>A small working example made for this practice run, with its tests and a GitLab pipeline. Export the package to get the files.</p>}
-      {live && iteration.state !== 'MANUAL_FIX_REQUIRED' && <p className={note}>Commits you make in GitLab are brought in when the iteration waits for a manual fix. At a gate, request a fix instead.</p>}
+      {live && iteration.state !== 'MANUAL_FIX_REQUIRED' && <p className={note}>Commits you make in GitLab are brought in when the iteration waits for a manual fix. At a review, request a fix instead.</p>}
       {changes.map((c) => <Repository key={c.role} change={c} remote={remotes.find((r) => r.role === c.role)} />)}
     </>
   );

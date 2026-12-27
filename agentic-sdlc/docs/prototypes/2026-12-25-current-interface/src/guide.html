@@ -1,0 +1,34 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; frame-src 'self' about:; connect-src 'none'"><title>Agentic SDLC · Walkthrough</title><link rel=icon href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;display:flex;height:100dvh;background:#101921;color:#d1dfe7;font:13px/1.5 system-ui}iframe{border:0;flex:1;min-width:0;background:white}aside{width:308px;overflow:auto;padding:18px;overflow-wrap:anywhere}h2{font-size:15px;color:white;margin:18px 0 8px;border-top:1px solid #345;padding-top:12px}strong{color:#86e4ca}button,select,textarea{background:#203241;color:white;border:1px solid #476071;padding:7px;border-radius:6px;font:inherit;max-width:100%}button,select{cursor:pointer}button:hover{background:#34596a}select,textarea{width:100%;margin:6px 0}p{margin:6px 0;white-space:pre-wrap}#toggle{position:fixed;right:8px;top:8px}#events{max-height:180px;overflow:auto}small{color:#acbfca}summary{cursor:pointer} @media(max-width:720px){aside{position:fixed;bottom:0;right:0;left:0;width:100%;max-height:78dvh;background:#101921;border-radius:18px 18px 0 0}}
+</style><iframe title="Agentic SDLC"></iframe><button hidden id=toggle>Guide</button><aside>
+<button style="float:right" id=hide>Hide ›</button><strong>WALKTHROUGH</strong>
+<p>Copy of today's interface. Nothing here is real and nothing is saved.</p>
+<label>Starting point · resets the product<select id=scene><option>First use</option><option>New product</option><option>Existing code and an existing schema</option><option>Frontend only</option><option>Backend only</option><option>In the middle</option></select></label>
+<label>Outside the product<select id=task><option value=all>Live mode and all credentials</option><option value=live>Start live mode</option><option value=gitlab>Store GitLab tokens</option><option value=oracle>Store Oracle password</option><option value=repos>Configure bound project remotes</option><option value=checks>Configure build and test commands</option><option value=release>Add release profile</option></select></label><button id=reset>Restart</button> <button id=pretend>Pretend I ran this</button>
+<p><small>For Live, configure remotes after GitLab setup, then configure checks. Use fictional references only. Reopen a wizard to refresh its options.</small></p>
+<h2>What exists now</h2><div id=facts></div>
+<h2>Settings by level</h2><div id=levels></div>
+<h2>My note</h2><small id=screen></small><textarea id=draft aria-label="My note"></textarea>
+<button id=add>Add note</button> <button id=copy>Copy all notes</button><div id=notes></div><textarea hidden id=fallback readonly></textarea>
+<h2>Service log</h2><div id=events></div></aside>
+<script>
+/*payload*/
+const $=id=>document.getElementById(id),frame=()=>document.querySelector('iframe'),notes=[]
+function rows(id,lines){if($(id).dataset.last===JSON.stringify(lines))return;$(id).dataset.last=JSON.stringify(lines);$(id).replaceChildren(...lines.map(line=>{let p=document.createElement('p');p.textContent=line;return p}))}
+function show(g){$('toggle').hidden=g;document.querySelector('aside').hidden=!g}
+$('toggle').onclick=()=>show(true);$('hide').onclick=()=>show(false)
+$('add').onclick=()=>{if($('draft').value.trim()){notes.push($('screen').textContent+' — '+$('draft').value);$('draft').value='';rows('notes',notes)}}
+$('copy').onclick=async()=>{let t=notes.join('\n\n');try{await navigator.clipboard.writeText(t)}catch{let f=$('fallback');f.hidden=false;f.value=t;f.select()}}
+function boot(){
+$('task').selectedIndex=0;frame().replaceWith(frame().cloneNode());let w=frame().contentWindow,d=w.document
+d.open();d.write(markup);d.close();w.scenario=$('scene').selectedIndex
+w.report=(a,b,c)=>{rows('facts',a);rows('levels',b);rows('events',c)}
+$('pretend').onclick=()=>w.pretend($('task').value)
+let s=d.createElement('script');s.textContent=bundle;d.body.append(s)
+}
+$('scene').onchange=$('reset').onclick=boot
+if(matchMedia('(max-width:720px)').matches)show(false)
+boot()
+setInterval(()=>{let d=frame().contentDocument,h=d.querySelector('dialog[open] h2,[role=dialog] h2,dialog[open] h1')||d.querySelector('main h1,main h2,main h3')||d.querySelector('h1,h2');$('screen').textContent=h?.innerText||'Agentic SDLC';frame().contentWindow.reportNow?.()},400)
+</script></html>

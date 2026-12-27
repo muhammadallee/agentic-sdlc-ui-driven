@@ -24,6 +24,13 @@ function show(status: ManualFixRepository[]) {
 }
 beforeEach(() => { act.mockClear(); });
 
+it('says when the last pass brought an old failure back', () => {
+  vi.spyOn(api, 'manualFixStatus').mockResolvedValue([]);
+  vi.spyOn(api, 'changes').mockResolvedValue([]);
+  render(<ManualFixPanel iteration={{ ...iteration, repeats_pass: 1 }} role="owner" act={act} />);
+  expect(screen.getByText(/Pass 3 failed in the same way as pass 1/)).toBeTruthy();
+});
+
 describe('opening the fix in GitLab', () => {
   it('offers the editor on each changed file, the file the failure names first', async () => {
     show([repository('in_sync')]);

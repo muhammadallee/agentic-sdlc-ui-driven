@@ -381,3 +381,50 @@ describe('fixing by hand in GitLab', () => {
     expect(seen).toEqual([]);
   });
 });
+
+describe('facts that would change the architecture', () => {
+  const question = (id: string) => ({ id, question: `${id}?`, context: '', options: ['a', 'b'], recommended: 'a' });
+  const toArchitecture = async () => {
+    await toG1();
+    approve('G1'); await idle();
+    approve('G2'); await idle();
+  };
+  const assessed = (questions: ReturnType<typeof question>[], topology: string): PhaseOutput => {
+    const rec = simulatedRecommendation('rev');
+    return { content: `# ${topology}\n`, recommendation: { ...rec, simulated: false, topology: { ...rec.topology, recommended: topology } }, questions };
+  };
+  it('are asked before the choice, and the answers reach one more assessment, which cannot ask again', async () => {
+    id = create('live');
+    script.architecture_assess = (ctx) => (ctx.doc.architecture_questions ? assessed([question('A9')], 'microservices') : assessed([question('A1'), question('A2')], 'modular_monolith'));
+    await toArchitecture();
+    expect(doc()).toMatchObject({ state: 'WAITING_CLARIFICATION', waiting_for: 'architecture_questions' });
+    expect(() => select()).toThrow(/not waiting for an architecture selection/);
+    run({ type: 'answer', question_id: 'A1', answer: 'b' }); await idle();
+    expect(called('architecture_assess')).toHaveLength(1);
+    // The questions are still there after the service was stopped.
+    engine.close(); open();
+    run({ type: 'answer', question_id: 'A2', answer: 'a' }); await idle();
+    expect(called('architecture_assess')).toHaveLength(2);
+    expect(called('architecture_assess').at(-1)?.doc.architecture_questions?.map((q) => q.answer?.text)).toEqual(['b', 'a']);
+    expect(doc()).toMatchObject({ waiting_for: 'architecture_selection', architecture: { recommendation: { topology: { recommended: 'microservices' } } } });
+    expect(doc().phases.architecture_assess.generation).toBe(2);
+  });
+  it('are not asked when nothing would change', async () => {
+    id = create('live');
+    script.architecture_assess = () => assessed([], 'modular_monolith');
+    await toArchitecture();
+    expect(doc().waiting_for).toBe('architecture_selection');
+    select(); await idle();
+    expect(doc().gate?.id).toBe('G3');
+  });
+  it('are not asked again when only the design is corrected', async () => {
+    id = create('live');
+    script.architecture_assess = (ctx) => assessed(ctx.doc.architecture_questions ? [] : [question('A1')], 'modular_monolith');
+    await toArchitecture();
+    run({ type: 'answer', question_id: 'A1', answer: 'a' }); await idle();
+    select(); await idle();
+    run({ type: 'decide_gate', gate_id: 'G3', decision: { action: 'FIX', comment: 'Other design', target_phase: 'architecture_design' } }); await idle();
+    expect(called('architecture_assess')).toHaveLength(2);
+    expect(doc().gate?.id).toBe('G3');
+  });
+});

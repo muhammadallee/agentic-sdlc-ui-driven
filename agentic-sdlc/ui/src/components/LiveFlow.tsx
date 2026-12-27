@@ -1,6 +1,6 @@
 import { Check, ChevronLeft, ChevronRight, Minus, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { between, buildFlow, duration, isMoving, needsPerson, type Edge, type Stage, type StageState } from '../flow.ts';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { buildFlow, duration, isMoving, needsPerson, type Edge, type Stage, type StageState } from '../flow.ts';
 import type { EngineEvent, Iteration, IterationWork } from '../types.ts';
 import { button, card, note, phaseLabels } from './ui.ts';
 
@@ -32,7 +32,7 @@ const spoken = (badge: string) => badge.toLowerCase().replace(/^g(?=\d)/, 'G');
 const traceSteps = (stages: Stage[]): string[][] => {
   const steps: string[][] = [];
   for (const s of stages) {
-    if (s.zone === 'Implement' && steps.at(-1)?.some((id) => ['backend', 'frontend'].includes(id))) steps.at(-1)?.push(s.id);
+    if (s.beside && steps.at(-1)?.some((id) => ['backend', 'frontend'].includes(id))) steps.at(-1)?.push(s.id);
     else steps.push([s.id]);
   }
   return steps;
@@ -70,7 +70,7 @@ function Node({ stage, moving, selected, traced, onSelect }: { stage: Stage; mov
     <div className={`group absolute -translate-x-1/2 -translate-y-1/2 hover:z-30 ${large || selected || traced ? 'z-20' : 'z-10'}`} style={{ left: `${stage.left}%`, top: `${stage.top}%` }}>
       {traced && <span className="absolute -inset-2 rounded-full border-2 border-primary animate-pulse-ring pointer-events-none" aria-hidden="true" />}
       <button type="button" aria-label={`${stage.title}: ${spoken(stage.badge)}`} aria-pressed={selected} onClick={onSelect}
-        className={`flow-node-btn relative rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer hover:scale-110 ${NODE[state]} ${moving && state === 'active' ? 'animate-blue-pulse' : state === 'gate' ? 'animate-soft-pulse' : ''} ${traced ? 'ring-4 ring-primary/45 scale-110' : ''}`}>
+        className={`flow-node-btn relative rounded-full flex items-center justify-center transition-all duration-150 cursor-pointer hover:scale-110 ${NODE[state]} ${stage.maybe ? 'border-dashed' : ''} ${moving && state === 'active' ? 'animate-blue-pulse' : state === 'gate' ? 'animate-soft-pulse' : ''} ${traced ? 'ring-4 ring-primary/45 scale-110' : ''}`}>
         {state === 'active' && (
           <svg viewBox="0 0 64 64" className={`absolute -inset-1.5 w-[68px] h-[68px] pointer-events-none ${moving ? 'animate-spin-slow' : ''}`} aria-hidden="true">
             <circle cx="32" cy="32" r="29" fill="none" stroke="#2563EB" strokeWidth="2.5" strokeDasharray="115 65" strokeLinecap="round" />
@@ -110,13 +110,6 @@ function Graph({ stages, edges, moving, selected, traced, onSelect }: { stages: 
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-surface-sunken" role="group" aria-label="Delivery flow">
       <div ref={canvas} className="relative min-w-[960px] h-[400px] min-[1700px]:h-[460px]">
-        <div className="absolute inset-0 pointer-events-none grid grid-cols-12" aria-hidden="true">
-          {([['col-span-6', 'left-4', 'ZONE 1 · FOUNDATION'], ['col-span-2 bg-surface/55', 'inset-x-0 text-center', 'ZONE 2 · IMPLEMENT'], ['col-span-4', 'right-4', 'ZONE 3 · VERIFY & RELEASE']] as const).map(([span, place, name], i) => (
-            <div key={name} className={`${span} relative ${i < 2 ? 'border-r border-dashed border-border-strong/70' : ''}`}>
-              <span className={`absolute top-3 ${place} font-mono text-[11px] text-foreground-muted`}>{name}</span>
-            </div>
-          ))}
-        </div>
         <svg viewBox={`0 0 ${size.width} ${size.height}`} className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
           {/* Pending lines lie underneath where several share a stretch. */}
           {[...edges].sort((a, b) => Number(a.state !== 'pending') - Number(b.state !== 'pending')).map((edge) => {
@@ -129,7 +122,7 @@ function Graph({ stages, edges, moving, selected, traced, onSelect }: { stages: 
             const running = lit || (moving && edge.state === 'active');
             return (
               <g key={id}>
-                <path id={id} d={line} fill="none" stroke={colour} strokeWidth="2.5" />
+                <path id={id} d={line} fill="none" stroke={colour} strokeWidth="2.5" {...(edge.maybe && !lit ? { strokeDasharray: '2 7', strokeLinecap: 'round' as const } : {})} />
                 <path d={head} fill={colour} stroke={colour} strokeWidth="1.5" strokeLinejoin="round" />
                 {running && (
                   <circle r="4" fill={colour} className="motion-reduce:hidden">
@@ -143,55 +136,6 @@ function Graph({ stages, edges, moving, selected, traced, onSelect }: { stages: 
         {stages.map((s) => <Node key={s.id} stage={s} moving={moving} selected={selected === s.id} traced={traced.has(s.id)} onSelect={() => onSelect(s)} />)}
       </div>
     </div>
-  );
-}
-
-/** Real durations and costs from the journal. A bar is that phase's share of the longest one. */
-function Telemetry({ work }: { work: IterationWork | null }) {
-  const rows = new Map<string, { ms: number; tries: number; cost: number; active: boolean }>();
-  const row = (phase: string) => {
-    const found = rows.get(phase) ?? { ms: 0, tries: 0, cost: 0, active: false };
-    rows.set(phase, found);
-    return found;
-  };
-  for (const a of work?.attempts ?? []) {
-    const r = row(a.phase);
-    r.ms += between(a.started_at, a.ended_at) ?? 0;
-    r.tries += 1;
-  }
-  for (const run of work?.runs ?? []) {
-    const r = row(run.phase);
-    r.cost += run.cost_usd;
-    if (run.status === 'running') {
-      r.active = true;
-      r.ms += between(run.started_at, new Date().toISOString()) ?? 0;
-    }
-  }
-  const longest = Math.max(1, ...[...rows.values()].map((r) => r.ms));
-  const total = [...rows.values()].reduce((sum, r) => sum + r.ms, 0);
-  return (
-    <section aria-labelledby="telemetry-heading" className="h-full bg-surface-sunken border border-border rounded-lg p-lg flex flex-col gap-md">
-      <div className="flex items-center justify-between gap-sm">
-        <h2 id="telemetry-heading" className="font-h3 text-h3 text-foreground">Execution telemetry</h2>
-        {rows.size > 0 && <span className="font-mono text-mono text-foreground-muted tabular-nums">{duration(total)} of work</span>}
-      </div>
-      {rows.size === 0 ? <p className={note}>Times and costs appear here once a phase has run.</p> : (
-        <ul className="flex flex-col gap-sm">
-          {[...rows].map(([phase, r]) => (
-            <li key={phase} className="flex flex-col gap-xs">
-              <span className="flex items-baseline justify-between gap-sm">
-                <span className="font-label text-label text-foreground">{phaseLabels[phase] ?? phase}{r.tries > 1 && <span className="text-foreground-muted">, {r.tries} attempts</span>}</span>
-                <span className="font-mono text-mono text-foreground-muted tabular-nums">{duration(r.ms)}{r.cost > 0 && ` · $${r.cost.toFixed(2)}`}</span>
-              </span>
-              <span className="relative h-2 w-full rounded-full bg-surface border border-border overflow-hidden" aria-hidden="true">
-                <span className={`block h-full rounded-full ${r.active ? 'bg-primary' : 'bg-success'}`} style={{ width: `${Math.max(2, (r.ms / longest) * 100)}%` }} />
-                {r.active && <span className="absolute inset-y-0 w-16 bg-gradient-to-r from-transparent via-white/50 to-transparent animate-signal-sweep" />}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
   );
 }
 
@@ -218,8 +162,8 @@ function Events({ events }: { events: EngineEvent[] }) {
   );
 }
 
-export function LiveFlow({ iteration, work, events, onReviewGate, onAnswer }: { iteration: Iteration; work: IterationWork | null; events: EngineEvent[]; onReviewGate: () => void; onAnswer: () => void }) {
-  const { stages, edges, completed } = buildFlow(iteration, work);
+export function LiveFlow({ iteration, work, events, onReviewGate, onAnswer, children }: { /** What a person has to decide now. It stands directly under the drawing. */ children?: ReactNode; iteration: Iteration; work: IterationWork | null; events: EngineEvent[]; onReviewGate: () => void; onAnswer: () => void }) {
+  const { stages, edges, completed, steps: named, summary } = buildFlow(iteration, work);
   const moving = isMoving(iteration);
   /** Null follows the work. */
   const [picked, setPicked] = useState<string | null>(null);
@@ -244,7 +188,7 @@ export function LiveFlow({ iteration, work, events, onReviewGate, onAnswer }: { 
         <div className="flex flex-wrap items-center justify-between gap-md">
           <div className="flex flex-wrap items-center gap-md">
             <h2 id="flow-heading" className="font-h2 text-h2 text-foreground">Visual Flow</h2>
-            <span className="font-mono text-mono text-foreground-muted tabular-nums">{completed} of {stages.length} stages complete</span>
+            <span className="font-mono text-mono text-foreground-muted tabular-nums">{completed} of {named.length} stages complete</span>
           </div>
           <div className="flex flex-wrap items-center gap-sm">
             <ul className="flex flex-wrap items-center gap-x-md gap-y-xs bg-surface-sunken border border-border rounded-md px-md py-xs" aria-label="What the colours mean">
@@ -257,13 +201,14 @@ export function LiveFlow({ iteration, work, events, onReviewGate, onAnswer }: { 
           </div>
         </div>
         <Graph stages={stages} edges={edges} moving={moving} selected={stage.id} traced={new Set(tracing === null ? [] : steps[tracing])} onSelect={(s) => { setPicked(s.id); act(s); }} />
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-lg">
-          <section aria-label="Selected stage" className="lg:col-span-7 bg-surface-sunken border border-border rounded-lg p-lg flex flex-col gap-md">
+        <p data-testid="flow-summary" className={note}>{summary}</p>
+        {children}
+          <section aria-label="Selected stage" className="bg-surface-sunken border border-border rounded-lg p-lg flex flex-col gap-md">
             <div className="flex items-start justify-between gap-md">
               <div className="flex items-start gap-md min-w-0">
                 <span className={`inline-flex items-center justify-center w-10 h-10 rounded-lg shrink-0 ${TILE[stage.state]}`}><span className="material-symbols-outlined text-[20px]" aria-hidden="true">{stage.icon}</span></span>
                 <div className="min-w-0">
-                  <p className="font-label text-label text-foreground-muted">{stage.zone}{stage.elapsed !== null && <>, took <span className="font-mono tabular-nums">{duration(stage.elapsed)}</span></>}</p>
+                  <p className="font-label text-label text-foreground-muted">{stage.step !== stage.title && `Part of ${stage.step}`}{stage.step !== stage.title && stage.elapsed !== null && ', '}{stage.elapsed !== null && <>{stage.step === stage.title ? 'Took' : 'took'} <span className="font-mono tabular-nums">{duration(stage.elapsed)}</span></>}</p>
                   <h3 className="font-h2 text-h2 text-foreground">{stage.title}</h3>
                 </div>
               </div>
@@ -275,13 +220,11 @@ export function LiveFlow({ iteration, work, events, onReviewGate, onAnswer }: { 
             </div>
             <p className="font-body text-body text-foreground whitespace-pre-line break-words">{stage.description}</p>
             <div className="flex flex-wrap items-center justify-between gap-sm pt-md mt-auto border-t border-border">
-              <span className={note}>Stage {index + 1} of {stages.length}: {spoken(stage.badge)}</span>
+              <span className={note}>Stage {named.indexOf(stage.step) + 1} of {named.length}: {spoken(stage.badge)}</span>
               {stage.opens && <button type="button" className={button.accent} onClick={() => act(stage)}>{stage.opens === 'review' ? 'Open the review' : 'Answer the question'}</button>}
               {!stage.opens && picked && !needsPerson(iteration) && <button type="button" className={button.secondary} onClick={() => setPicked(null)}>Follow the work</button>}
             </div>
           </section>
-          <div className="lg:col-span-5"><Telemetry work={work} /></div>
-        </div>
       </section>
       <Events events={events.filter((e) => e.iteration_id === iteration.id)} />
     </>

@@ -1,92 +1,34 @@
 /**
  * Puts the live phase runners together for a running service.
  *
- * A workspace's repositories and check commands come from `<dataDir>/config/workspaces/<id>.json`,
- * a file a person writes. Nothing an agent produces is read as configuration.
+ * What it knows about the repositories of a workspace is read by `config.ts`.
  */
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { z } from 'zod';
 import type { Engine } from '../engine/engine.ts';
 import type { Workspace } from '../engine/types.ts';
-import { PhaseBlockedError, type PhaseRunner } from '../engine/phase-runner.ts';
+import type { PhaseRunner } from '../engine/phase-runner.ts';
 import { createGitLabClient } from '../gitlab/client.ts';
 import { portability, type Portability } from '../portable/handoff.ts';
 import { withWriterLease } from '../portable/lease.ts';
-import { resolveInside } from '../platform/paths.ts';
 import { readChanges, type RepositoryChange } from './changes.ts';
 import { readDelivered } from './delivered.ts';
 import { readCodeContext } from './code-context.ts';
+import type { DataNeed } from '../engine/scope.ts';
 import { runOracleCheck } from './oracle-check.ts';
 import { discoveryRunner } from './discovery.ts';
 import { importManualFix, manualFixStatus, publishManualFix, type ManualFixImport, type ManualFixRepository } from './manual-fix.ts';
 import { implementationRunner } from './implementation.ts';
 import { mergeRunner, type MergeTarget } from './merge.ts';
-import { readSources } from './source.ts';
-import { CheckContainer, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
+import { inspectBuildSetup, type SetupRow } from './build-setup.ts';
+import { readConfig } from './config.ts';
+import type { RepositoryRole } from './repositories.ts';
+import type { Repositories } from '../gitlab/service.ts';
 import { createLiveRunner, type Agent } from './runner.ts';
 import { verificationRunner } from './verification.ts';
 
 /** A database check can include starting a container, which takes minutes. */
 const ORACLE_CHECK_TIMEOUT_MS = 20 * 60_000;
-
-const text = z.string().trim().min(1);
-const Repository = z.strictObject({
-  /** Left out when the source was chosen on the page. */
-  remote: text.optional(),
-  base: text.optional(),
-  checks: z.array(z.array(text).min(1)).default([]),
-  db_path: text.optional(),
-  timeout_minutes: z.number().positive().max(120).optional(),
-  container: CheckContainer.optional(),
-  quick_checks: z.array(z.array(text).min(1)).optional(),
-  repair_attempts: z.number().int().min(0).max(5).optional(),
-});
-const Config = z.strictObject({
-  repositories: z.strictObject({ backend: Repository.optional(), frontend: Repository.optional() }).default({}),
-  oracle_check: z.array(text).min(1).optional(),
-});
-
-function hasCredential(remote: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(remote);
-  } catch {
-    return false; // A local path or scp-style `git@host:path`.
-  }
-  return url.password !== '' || (/^https?:$/.test(url.protocol) && url.username !== '');
-}
-
-function readConfig(dataDir: string, workspaceId: string): WorkspaceLiveConfig {
-  const file = resolveInside(dataDir, `config/workspaces/${workspaceId}.json`);
-  const chosen = readSources(dataDir, workspaceId);
-  const plain: WorkspaceLiveConfig['repositories'] = {};
-  for (const role of ['backend', 'frontend'] as const) {
-    const source = chosen[role];
-    if (source) plain[role] = { remote: source.remote, base: source.base, checks: [] };
-  }
-  if (!existsSync(file)) return { repositories: plain };
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    throw new PhaseBlockedError(`${file} is not valid JSON.`);
-  }
-  const parsed = Config.safeParse(raw);
-  if (!parsed.success) throw new PhaseBlockedError(`${file} is not a valid live configuration: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
-  for (const [role, repository] of Object.entries(parsed.data.repositories)) {
-    if (repository?.remote && hasCredential(repository.remote)) throw new PhaseBlockedError(`The ${role} remote in ${file} contains a credential. Take it out of the URL: it would end up in logs and error messages. The token is read from the operating system's credential store.`);
-  }
-  const repositories: WorkspaceLiveConfig['repositories'] = {};
-  for (const role of ['backend', 'frontend'] as const) {
-    const written = parsed.data.repositories[role];
-    // The file wins over what was chosen on the page, and adds the checks to it.
-    const remote = written?.remote ?? plain[role]?.remote;
-    if (written && !remote) throw new PhaseBlockedError(`${file} describes the ${role} without a remote, and no existing source was chosen for it. Add the remote or choose the source on the Workspaces page.`);
-    if (remote) repositories[role] = { checks: [], ...written, remote, base: written?.base ?? (written?.remote && written.remote !== plain[role]?.remote ? 'main' : plain[role]?.base ?? 'main') };
-  }
-  return { repositories, ...(parsed.data.oracle_check ? { oracle_check: parsed.data.oracle_check } : {}) };
-}
 
 type OracleProfile = NonNullable<Workspace['oracle_profile']>;
 type Outcome = { passed: boolean; detail: string };
@@ -122,6 +64,8 @@ export interface LiveServiceOptions {
 export interface LiveService {
   runner: PhaseRunner;
   portable: Portability;
+  /** What the build of an iteration still needs, looked up now. */
+  buildSetup: (workspaceId: string, roles: readonly RepositoryRole[], data: DataNeed | 'unknown') => Promise<SetupRow[]>;
   /** What an iteration changed in each repository. */
   changes: (workspaceId: string, iterationId: string) => Promise<RepositoryChange[]>;
   /** Fixing the code by hand on the remote. */
@@ -159,8 +103,8 @@ function credentialsFor(tokenFor: LiveServiceOptions['tokenFor']) {
  * Takes the writer lease of a workspace for a release. Releases also run on a service without live mode,
  * and unlike an iteration they must not go on when no repository is configured to keep the lease in.
  */
-export function releaseClaim(options: Pick<LiveServiceOptions, 'dataDir' | 'tokenFor'>): (workspaceId: string) => Promise<void> {
-  const portable = portability({ dataDir: options.dataDir, configFor: (id) => readConfig(options.dataDir, id), envFor: credentialsFor(options.tokenFor) });
+export function releaseClaim(options: Pick<LiveServiceOptions, 'dataDir' | 'tokenFor'> & { repositories?: (workspaceId: string) => Repositories }): (workspaceId: string) => Promise<void> {
+  const portable = portability({ dataDir: options.dataDir, configFor: (id) => readConfig(options.dataDir, id, options.repositories?.(id)), envFor: credentialsFor(options.tokenFor) });
   return (workspaceId) => portable.claim(workspaceId, true);
 }
 
@@ -170,7 +114,8 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
     if (!engine) throw new Error('the live service is not attached to an engine');
     return engine;
   };
-  const configFor = (workspaceId: string) => readConfig(options.dataDir, workspaceId);
+  // Without an engine there are no GitLab projects to know of. The addresses a person gave still count.
+  const configFor = (workspaceId: string) => readConfig(options.dataDir, workspaceId, engine?.gitlab.repositories(workspaceId));
   const { dataDir, guidelinesDir, agent, specKitInit } = options;
 
   const envFor = credentialsFor(options.tokenFor);
@@ -220,6 +165,13 @@ export function createLiveService(options: LiveServiceOptions): LiveService {
   return {
     runner,
     portable,
+    buildSetup: async (workspaceId, roles, data) => {
+      const bound = await attached().gitlab.describe(workspaceId);
+      return inspectBuildSetup({
+        dataDir, workspaceId, roles, data, bound, envFor, readiness: attached().readiness(workspaceId),
+        hasToken: async (origin) => Boolean(await options.tokenFor(origin)),
+      });
+    },
     changes: (workspaceId, iterationId) => readChanges({ dataDir, workspaceId, iterationId, configFor }),
     manualFix: {
       status: (workspaceId, iterationId) => manualFixStatus({ dataDir, workspaceId, iterationId, configFor, envFor }),

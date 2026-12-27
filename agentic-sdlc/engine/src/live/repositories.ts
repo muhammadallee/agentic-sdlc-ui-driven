@@ -19,6 +19,8 @@ export const CheckContainer = z.strictObject({
   runtime: z.enum(['docker', 'podman']).default('docker'),
   image: z.string().regex(/^[A-Za-z0-9][\w.\-/:@]*$/, 'enter an image name such as node:22'),
   network: z.enum(['none', 'bridge']).default('none'),
+  /** Installs what the checks need. These commands may use the network, and only these unless `network` says otherwise. */
+  prepare: z.array(z.array(z.string().trim().min(1)).min(1)).max(5).default([]),
 });
 export type CheckContainer = z.infer<typeof CheckContainer>;
 

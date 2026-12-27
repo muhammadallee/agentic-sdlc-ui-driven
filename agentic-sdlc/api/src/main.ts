@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { assertSpecKitVersion, claudeAgent, createLiveService, EngineError, initSpecKit, openEngine, oracleCheckFor, releaseClaim, type Engine, type LiveService } from '@agentic-sdlc/engine';
 import { createAuth } from './auth.ts';
 import { gitlabTokens } from './credentials.ts';
-import { oracleConnection } from './oracle.ts';
+import { oracleConnection, oracleTables } from './oracle.ts';
 import { buildServer } from './server.ts';
 
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -80,7 +80,7 @@ if (values.live) {
 
 let engine: Engine;
 try {
-  engine = openEngine({ dataDir, iterationBudgetUsd, ...(live ? { agentDefaults: { model: values['live-model'], call_budget_usd: Number(values['live-budget']), call_timeout_minutes: Number(values['live-timeout-minutes']) } } : {}), phaseDelayMs: Number(values['phase-delay']), gitlab, oracleCheck: oracleCheckFor({ dataDir, connect: oracleConnection() }), claimWriter: releaseClaim({ dataDir, tokenFor: (origin) => gitlab.tokenFor(origin) }), ...(live ? { liveRunner: live.runner, portable: live.portable, changes: live.changes, manualFix: live.manualFix } : {}) });
+  engine = openEngine({ dataDir, iterationBudgetUsd, ...(live ? { agentDefaults: { model: values['live-model'], call_budget_usd: Number(values['live-budget']), call_timeout_minutes: Number(values['live-timeout-minutes']) } } : {}), phaseDelayMs: Number(values['phase-delay']), gitlab, oracleCheck: oracleCheckFor({ dataDir, connect: oracleConnection() }), readTables: (_workspaceId, profile) => oracleTables()(profile), claimWriter: releaseClaim({ dataDir, tokenFor: (origin) => gitlab.tokenFor(origin), repositories: (id) => engine.gitlab.repositories(id) }), ...(live ? { liveRunner: live.runner, portable: live.portable, changes: live.changes, manualFix: live.manualFix, buildSetup: live.buildSetup } : {}) });
   live?.attach(engine);
 } catch (e) {
   if (e instanceof EngineError && e.code === 'locked') {

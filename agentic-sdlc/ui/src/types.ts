@@ -44,6 +44,7 @@ export interface Question {
   answer: { text: string; actor_id: string; timestamp: string } | null;
 }
 export type Builds = 'both' | 'backend' | 'frontend';
+export type DataNeed = 'none' | 'new' | 'existing';
 /** A clone of an existing GitLab project on this computer. It is only read. */
 export interface Source {
   path: string;
@@ -126,12 +127,20 @@ export interface Iteration {
   title: string;
   flow: 'feature' | 'defect_fix' | 'brownfield';
   requirements: string;
-  /** What is built. Absent until the requirements are written, unless a person chose it. */
-  scope?: { builds: Builds; decided_by: 'requirements' | 'person'; reason: string };
+  /** What is built, and whether data is kept. Absent until the requirements are written, unless a person chose it. */
+  scope?: { builds: Builds; decided_by: 'requirements' | 'person'; reason: string; because?: { backend?: string; frontend?: string }; data?: { need: DataNeed; because: string; decided_by: 'requirements' | 'person' } };
+  /** What a stage found wrong with something approved before it. Its gate can then only go back. */
+  correction?: { gate: GateId; target_phase: 'requirements'; comment: string } | null;
   state: IterationState;
   previous_state: IterationState | null;
   revision: number;
-  waiting_for: 'questions' | 'architecture_selection' | 'service_questions' | 'service_decision' | null;
+  waiting_for: 'questions' | 'architecture_questions' | 'architecture_selection' | 'service_questions' | 'service_decision' | 'existing_tables' | 'build_setup' | null;
+  /** Work on data that exists already: whether its tables were read and approved. */
+  tables?: { shared: SharedUse; found: { fingerprint: string } | null; approved: { fingerprint: string; names: string[] } | null };
+  /** What the design, or the plan of work without one, changes in tables that were there before. */
+  table_changes?: { phase: 'architecture_design' | 'planning'; changes: { table: string; change: string; why: string }[] } | null;
+  /** Live only: whether what the build needs was in place. */
+  setup?: { ready_for: number | null; asked: boolean };
   /** The architect's advice about the service the work belongs in, and what a person decided. */
   service?: {
     recommendation: ServiceFit;
@@ -148,14 +157,17 @@ export interface Iteration {
   first_service?: boolean;
   phases: Record<Exclude<PhaseName, 'service_fit' | 'service_check' | 'discovery'>, Phase> & { service_fit?: Phase; service_check?: Phase; discovery?: Phase };
   passes: { used: number; max: number };
+  /** The earlier pass whose failures have all come back in the last one. */
+  repeats_pass?: number | null;
   mode?: 'simulated' | 'live';
   findings?: string | null;
   gate: { id: GateId; opened_at: string; artifact_hashes: Record<string, string> } | null;
-  gates: Partial<Record<GateId, { status: 'APPROVED' | 'SKIPPED' | 'NOT_APPLICABLE'; actor_id: string; timestamp: string; comment: string | null; rationale?: string }>>;
+  gates: Partial<Record<GateId, { status: 'APPROVED' | 'SKIPPED' | 'NOT_APPLICABLE'; actor_id: string; timestamp: string; comment: string | null; rationale?: string; artifact_hashes?: Record<string, string> }>>;
   impact?: Record<'specification' | 'architecture', { affected: boolean; rationale: string }> | null;
   inherited_architecture?: { iteration_id: string } | null;
   baseline?: { database: 'oracle' | 'none' | 'other' | 'unknown' } | null;
   questions: { items: Question[] } | null;
+  architecture_questions?: Question[] | null;
   architecture: { recommendation: Recommendation; selection: unknown } | null;
   blocker: string | null;
   reapproval?: { gates: { id: GateId; changed: string[] }[] } | null;
@@ -192,6 +204,46 @@ export interface GateViews {
   required: boolean;
   gate: string | null;
   documents: { path: string; viewed: boolean }[];
+}
+/** One thing the build of a live iteration needs. */
+export type SharedUse = 'yes' | 'no' | 'unknown';
+export interface ExistingTable {
+  name: string;
+  columns: { name: string; type: string; nullable: boolean }[];
+  primary_key: string[];
+  unique: { name: string; columns: string[] }[];
+  foreign_keys: { name: string; columns: string[]; references: string }[];
+}
+/** The structure of an existing schema as it was read last. Never a row of it. */
+export interface TablesView {
+  shared: SharedUse;
+  fingerprint: string;
+  read_at: string;
+  structure: { schema: string; tables: ExistingTable[] };
+  approved: boolean;
+  differences: string[];
+  migrations: string | null;
+}
+export interface SetupRow {
+  id: string;
+  group: 'projects' | 'database' | 'checks';
+  fix: 'gitlab' | 'checks' | 'database' | 'tables' | 'look';
+  role?: 'backend' | 'frontend';
+  ok: boolean;
+  label: string;
+  detail: string;
+}
+export interface ChecksInput {
+  install: string[][];
+  checks: string[][];
+  place: { kind: 'container'; image: string; runtime: 'docker' | 'podman' } | { kind: 'this_computer' };
+}
+export interface ChecksView {
+  role: 'backend' | 'frontend';
+  remote: string | null;
+  answer: ChecksInput | null;
+  decided_by: 'person' | 'file' | null;
+  proposal: ChecksInput;
 }
 export interface IterationWork {
   budget: { limit_usd: number; spent_usd: number; reserved_usd?: number };
@@ -259,7 +311,7 @@ export interface Policy {
 export interface OracleReadiness {
   database_engine: 'oracle';
   status: 'NOT_CONFIGURED' | 'READY' | 'BLOCKED';
-  profile: { profile_id: string; oracle_version: string; service_name: string; environment: string; schema_ref: string; url?: string } | null;
+  profile: { profile_id: string; oracle_version: string; service_name: string; environment: string; schema_ref: string; login_user?: string; url?: string } | null;
   reasons: string[];
   /** What the last test said when it passed. */
   detail?: string;
@@ -297,8 +349,8 @@ export interface EngineEvent {
   data: Record<string, unknown>;
 }
 export type GateDecision =
-  | { action: 'APPROVE'; comment?: string; omit?: ('specification' | 'architecture')[] }
-  | { action: 'FIX'; comment: string; target_phase: string }
+  | { action: 'APPROVE'; comment?: string; omit?: ('specification' | 'architecture')[]; service?: ServiceDecisionInput; tables?: string[] }
+  | { action: 'FIX'; comment: string; target_phase: string; needs?: { builds: Builds; data: DataNeed } }
   | { action: 'SKIP'; rationale: string; risk: string; compensating_control: string };
 
 export type ReleaseState = 'DRAFT' | 'AUTHORIZED' | 'WAITING_MERGES' | 'PREPARING_DOCS' | 'WAITING_PIPELINES' | 'READY_TO_TAG' | 'TAGGING' | 'TAGGED' | 'PUBLISHING' | 'PUBLISHED' | 'BLOCKED' | 'PARTIAL_TAG' | 'PARTIAL_PUBLISH' | 'CANCELED';

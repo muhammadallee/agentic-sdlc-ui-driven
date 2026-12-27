@@ -65,7 +65,7 @@ function scripted(request: AgentRequest<unknown>): unknown {
     return { remaining: [] };
   } else if (p.includes('Turn the intake below into a requirements document')) {
     note('requirements');
-    return { document: '# Requirements\n\nREQ-001 A person can see their saved links.', scope: { builds: 'both', reason: 'r' } };
+    return { document: '# Requirements\n\nREQ-001 A person can see their saved links.', scope: { builds: 'both', reason: 'r', because: { backend: 'REQ-001', frontend: null }, data: { need: 'new', because: 'REQ-001' } } };
   } else if (p.includes('Recommend a backend organisation')) {
     note('assess');
     return {
@@ -73,7 +73,7 @@ function scripted(request: AgentRequest<unknown>): unknown {
       topology: { recommended: 'modular_monolith', rationale: 'One team.' },
       patterns: { recommended: [] },
       frontend: { recommended: 'feature_based_spa', rationale: 'One screen.', evidence: ['REQ-001'], dependency_rules: [] },
-      missing_information: [],
+      missing_information: [], decisive_questions: [],
     };
   } else if (p.includes('A person selected this architecture')) {
     note('design');
@@ -173,6 +173,10 @@ it('after three failed passes, only what a person really pushed gets verified an
   approve('G3');
   await idle();
   approve('G4');
+  await idle();
+  // The second pass failed exactly as the first did, so the third is only paid for once a person says so.
+  expect(doc()).toMatchObject({ state: 'BLOCKED', passes: { used: 2, max: 3 }, blocker: expect.stringContaining('Pass 2 failed in the same way as pass 1') });
+  run({ type: 'unblock', note: 'Try once more.' });
   await idle();
   expect(doc()).toMatchObject({ state: 'MANUAL_FIX_REQUIRED', passes: { used: 3, max: 3 } });
   expect(agentCalls.filter((c) => c === 'implement')).toHaveLength(3);

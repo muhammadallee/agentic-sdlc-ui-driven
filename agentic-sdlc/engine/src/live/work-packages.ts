@@ -40,7 +40,9 @@ export const PlannedPackage = z.strictObject({
 export type PlannedPackage = z.output<typeof PlannedPackage>;
 
 // Files that control git, the agent or the pipeline that judges the agent's work.
-const PROTECTED_SEGMENTS = new Set(['.git', '.claude', '.mcp.json', '.gitlab-ci.yml', '.gitattributes', '.gitmodules', '.gitignore']);
+const PROTECTED_SEGMENTS = new Set(['.git', '.claude', '.mcp.json', '.gitlab-ci.yml', '.gitattributes', '.gitmodules', '.gitignore',
+  // They steer an installation, which may use the network.
+  '.npmrc', '.yarnrc', '.yarnrc.yml', '.pnpmfile.cjs']);
 
 /** True for a path that no work package may touch, whatever it was allowed. */
 export function isProtectedPath(path: string): boolean {

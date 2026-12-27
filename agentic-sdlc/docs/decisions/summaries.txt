@@ -471,3 +471,51 @@
 110 | useful | medium | Ways of working | Existing code is read before it is extended, even late
 = If you choose the service after G1, its code is read then, and you approve what was found.
 > You approve the requirements again only if the code shows they have to change.
+
+111 | first | high | Ways of working | Nothing is spent on a build until everything is ready
+= After you approve the plan, you see only what is missing. You start the build yourself.
+> Work that cannot be checked or delivered is found before agents are paid.
+
+112 | first | high | Safety | You say on the page how code is checked, and where
+= A suggestion is filled in. A container is the normal choice, and only an owner can choose this computer.
+> If you had no container in the old file, you are asked once per repository.
+
+113 | first | high | Safety | Only the installation can use the network
+= Libraries are downloaded first. The checks then run without the network.
+> Code that agents wrote cannot send your files anywhere while it is tested in a container.
+
+114 | useful | medium | GitLab and releases | Addresses are taken from your GitLab projects
+= You no longer copy them into a file. If two places name different projects, the build does not start.
+> Work cannot be written in one project and merged in another.
+
+115 | first | high | Ways of working | You decide once where the work belongs, with the requirements
+= The architect's advice is part of the first review. Approving it follows the advice, and another choice needs a reason.
+> There is no separate stage for it any more, and you are not asked twice.
+
+116 | first | high | Ways of working | Oracle is needed only for data that exists already
+= The requirements say whether data is kept, and you can change that. New data is tested in a throwaway Oracle.
+> A service that stores nothing can be built without any database. A person still has to arrange the real schema later.
+
+117 | first | high | Ways of working | Existing tables are read first, and each change to one is approved by name
+= The structure is read, never the rows. You approve the list before the design, and every changed table separately.
+> No change is ever run against your database here. A script that changes a table you did not approve fails the check.
+
+118 | useful | medium | Ways of working | You begin by describing the work
+= A new product is named in the same dialog and gets its workspace there. GitLab and Oracle come before the build.
+> The start button says whether it costs money, and the page says at which amount it stops.
+
+119 | first | high | Ways of working | Work stops when an old failure comes back
+= If a pass fails on everything an earlier pass failed on, no more money is spent until you say what should be different.
+> On the recorded $13 run this stops at the third failed check. Fewer failures than before count as progress.
+
+120 | useful | medium | Ways of working | The page counts and names stages once, and says once that you are needed
+= Visual Flow and Details show the same stages. The page says review instead of gate, and final check instead of converge.
+> Terminal commands and the API keep their names. Some reasons that come from the policy file still say gate.
+
+121 | useful | medium | Ways of working | Facts that would change the architecture are asked first, once
+= You get at most three questions, each saying what an answer changes. Then you see one recommendation with a reason and a drawback.
+> Such questions cost one more assessment. Another choice still needs a reason.
+
+122 | useful | medium | Ways of working | Notices come from the open page and say only the number
+= Your browser can tell you that an iteration needs you, and the title of the tab counts them.
+> The page has to be open in a tab. The notice never shows what the work is about.

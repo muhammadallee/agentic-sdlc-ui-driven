@@ -4,7 +4,7 @@
  * usage: node e2e-live-service.ts <dataDir>
  */
 import { fileURLToPath } from 'node:url';
-import { openEngine, PhaseBlockedError, type PhaseContext, type PhaseOutput, type PhaseRunner } from '@agentic-sdlc/engine';
+import { openEngine, PhaseBlockedError, type Engine, type PhaseContext, type PhaseOutput, type PhaseRunner } from '@agentic-sdlc/engine';
 import { createAuth } from '../../src/auth.ts';
 import { buildServer } from '../../src/server.ts';
 
@@ -14,7 +14,13 @@ if (!dataDir) throw new Error('usage: node e2e-live-service.ts <dataDir>');
 const options = (ids: string[]) => ids.map((id) => ({ id, label: id, fits: 'Scripted option', tradeoff: 'Scripted' }));
 function output(ctx: PhaseContext): PhaseOutput {
   const content = `# ${ctx.phase}\n\nScripted output for the browser test.\n`;
+  // A request that speaks of orders is about data that exists already.
+  const existing = ctx.doc.requirements.includes('orders');
   switch (ctx.phase) {
+    case 'requirements':
+      return existing ? { content, scope: { builds: 'both', reason: 'People return an order on a page.', because: { backend: 'REQ-001: A return is saved.', frontend: 'REQ-001: People see a page.' }, data: { need: 'existing', because: 'REQ-001: The orders exist already.' } } } : { content };
+    case 'architecture_design':
+      return existing ? { content, table_changes: [{ table: 'ORDERS', change: 'Add a column RETURNED_AT.', why: 'REQ-001: A return has a date.' }, { table: 'RETURNS', change: 'New table.', why: 'REQ-001' }] } : { content };
     case 'specify':
       return { content, questions: [] };
     case 'architecture_assess':
@@ -54,8 +60,25 @@ const repository = {
     edit: 'https://gitlab.example.invalid/acme/links/-/edit/feature-agentic/i-0001/', ide: 'https://gitlab.example.invalid/-/ide/project/acme/links/edit/feature-agentic/i-0001/-/',
   },
 };
-const engine = openEngine({
+const number = (name: string) => ({ name, type: 'NUMBER(19)', nullable: false });
+let readings = 0;
+const engine: Engine = openEngine({
   dataDir, liveRunner,
+  oracleCheck: () => Promise.resolve({ passed: true, detail: 'Signed in as SHOP_READ. Oracle 19 answered a test query.' }),
+  // The second reading, before the build, finds that somebody added a column.
+  readTables: () => Promise.resolve({ schema: 'SHOP', tables: [
+    { name: 'ORDERS', columns: [number('ID'), number('CUSTOMER_ID'), ...((readings += 1) > 1 ? [number('TOTAL')] : [])], primary_key: ['ID'], unique: [], foreign_keys: [{ name: 'FK_CUSTOMER', columns: ['CUSTOMER_ID'], references: 'CUSTOMERS' }] },
+    { name: 'CUSTOMERS', columns: [number('ID'), { name: 'NAME', type: 'VARCHAR2(200 CHAR)', nullable: true }], primary_key: ['ID'], unique: [], foreign_keys: [] },
+  ] }),
+  // The checks are the real setting. The projects count as made, so that nothing here needs GitLab.
+  buildSetup: async (workspaceId) => {
+    const answered = (await engine.checks(workspaceId)).find((c) => c.role === 'frontend')?.answer;
+    return [
+      { id: 'gitlab', group: 'projects', fix: 'gitlab', ok: true, label: 'GitLab projects', detail: '' },
+      { id: 'token', group: 'projects', fix: 'look', ok: true, label: 'GitLab token', detail: '' },
+      { id: 'checks:frontend', group: 'checks', fix: 'checks', role: 'frontend', ok: Boolean(answered), label: 'Checks of the frontend', detail: answered ? '' : 'Say how the frontend is installed and tested, and where that runs.' },
+    ];
+  },
   manualFix: { status: () => Promise.resolve([repository]), publish: () => Promise.resolve([repository]), importRemote: () => Promise.resolve([]) },
   changes: () => Promise.resolve([{
     role: 'frontend', base: 'main', head: 'c0ffee'.repeat(7).slice(0, 40),
@@ -63,6 +86,7 @@ const engine = openEngine({
     diff: 'diff --git a/src/LinkList.tsx b/src/LinkList.tsx\n+++ b/src/LinkList.tsx\n@@ -0,0 +1 @@\n+export const LinkList = () => null;\n', truncated: false,
   }]),
 });
+engine.setConnections({ id: 'tester', role: 'owner' }, { oracle: { url: '//db.example.invalid:1521/APPDB', oracle_version: '19c', service_name: 'APPDB', environment: 'test' } });
 const auth = createAuth();
 let port = 0;
 const app = buildServer({ engine, auth, port: () => port, uiDir: fileURLToPath(new URL('../../../ui/dist', import.meta.url)) });

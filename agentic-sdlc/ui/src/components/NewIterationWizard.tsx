@@ -9,14 +9,16 @@ import { SourcePanel } from './SourcePanel.tsx';
 import { button, field, note } from './ui.ts';
 
 const flows = [
-  { id: 'feature', label: 'Feature', hint: 'New or changed behaviour, through all five gates.' },
-  { id: 'defect_fix', label: 'Fix', hint: 'Something is broken. At the first gate you can leave out stages the fix does not touch.' },
+  { id: 'feature', label: 'Feature', hint: 'New or changed behaviour, through all five reviews.' },
+  { id: 'defect_fix', label: 'Fix', hint: 'Something is broken. At the first review you can leave out stages the fix does not touch.' },
 ];
+/** A product that has no workspace yet. It gets one together with its first iteration. */
+const NEW = 'new';
 /** Existing code that no service in the list stands for. */
 const CODE = 'code';
 
 const modes = [
-  { id: 'simulated', label: 'Simulated', hint: 'Walk through the gates with example artifacts and a small piece of working code. Nothing is called and nothing costs anything.' },
+  { id: 'simulated', label: 'Simulated', hint: 'Walk through the reviews with example artifacts and a small piece of working code. Nothing is called and nothing costs anything.' },
   { id: 'live', label: 'Live', hint: 'Claude writes the artifacts and the code, in the GitLab projects of this workspace. This costs money.' },
 ] as const;
 const parts: { value: '' | Builds; label: string; hint?: string }[] = [
@@ -45,7 +47,10 @@ function Cards({ name, legend, columns, options, value, onChange }: { name: stri
 
 export function NewIterationWizard({ role, workspaces, initialWorkspace, onCreated, onClose }: { role: Role; workspaces: Workspace[]; initialWorkspace?: string; onCreated: (iterationId: string) => void; onClose: () => void }) {
   const [step, setStep] = useState(0);
-  const [workspaceId, setWorkspaceId] = useState(initialWorkspace ?? workspaces.at(-1)?.id ?? '');
+  const [workspaceId, setWorkspaceId] = useState(initialWorkspace || (workspaces.at(-1)?.id ?? NEW));
+  const [productName, setProductName] = useState('');
+  /** Made from here already: because its code was chosen, or because creating the iteration failed after it. */
+  const [made, setMade] = useState<Workspace | null>(null);
   const [builds, setBuilds] = useState<'' | Builds>('');
   const [limitsOpen, setLimitsOpen] = useState(false);
   const [flow, setFlow] = useState('feature');
@@ -88,8 +93,30 @@ export function NewIterationWizard({ role, workspaces, initialWorkspace, onCreat
     }
   }
 
+  async function workspace(): Promise<string> {
+    if (workspaceId !== NEW) return workspaceId;
+    const name = productName.trim();
+    const created = await api.createWorkspace(name, keyFor({ workspace: name }));
+    setMade(created);
+    setWorkspaceId(created.id);
+    return created.id;
+  }
+  const unnamed = () => {
+    if (workspaceId !== NEW) return false;
+    const name = productName.trim().toLowerCase();
+    const taken = workspaces.find((w) => w.name.trim().toLowerCase() === name);
+    if (name && !taken) return false;
+    setError(taken ? `There is a product called ${taken.name} already. Choose it from the list, or give this one another name.` : 'Give the new product a name.');
+    return true;
+  };
+
   function next() {
-    if (step === 0) return setStep(1);
+    if (step === 0) {
+      if (unnamed()) return;
+      if (workspaceId === NEW && place === CODE) return setError('Create the workspace first, so that its code can be chosen.');
+      setError(null);
+      return setStep(1);
+    }
     const incomplete = (message: string) => { setLimitsOpen(false); setError(message); };
     if (!title.trim() || !requirements.trim()) return incomplete('A title and the requirements are both needed.');
     const isDefect = flow === 'defect_fix';
@@ -102,10 +129,11 @@ export function NewIterationWizard({ role, workspaces, initialWorkspace, onCreat
       if (Object.keys(changed).length > 0) limits = changed;
     }
     void run(async () => {
+      const workspace_id = await workspace();
       // Source that was chosen here is in the catalogue by now.
-      const linked = place === CODE && builds !== 'frontend' ? (await api.services()).find((s) => s.workspace_id === workspaceId && s.history[0]?.change === 'linked') : undefined;
+      const linked = place === CODE && builds !== 'frontend' ? (await api.services()).find((s) => s.workspace_id === workspace_id && s.history[0]?.change === 'linked') : undefined;
       const service_id = place === CODE ? linked?.id : place;
-      const input = { workspace_id: workspaceId, title: title.trim(), flow: place === CODE && !isDefect ? 'brownfield' : flow, ...(service_id ? { service_id } : {}), requirements: requirements.trim(), ...(mode === 'live' ? { mode } : {}), ...(builds ? { builds } : {}), ...(isDefect ? { defect } : {}), ...(limits ? { limits } : {}) };
+      const input = { workspace_id, title: title.trim(), flow: place === CODE && !isDefect ? 'brownfield' : flow, ...(service_id ? { service_id } : {}), requirements: requirements.trim(), ...(mode === 'live' ? { mode } : {}), ...(builds ? { builds } : {}), ...(isDefect ? { defect } : {}), ...(limits ? { limits } : {}) };
       onCreated((await api.createIteration(input, keyFor(input))).iteration_id);
     });
   }
@@ -124,7 +152,7 @@ export function NewIterationWizard({ role, workspaces, initialWorkspace, onCreat
     { value: CODE, label: 'Existing code that is not listed', hint: 'Point to the folder of a clone from GitLab. It is read before anything is planned.' },
   ];
   const changedLimits = Boolean(defaults && draft && JSON.stringify(draft) !== JSON.stringify(toDraft(defaults.values)));
-  const dirty = [title, requirements, defect.id, defect.reproduction, defect.expected].some((t) => t.trim() !== '') || changedLimits;
+  const dirty = [productName, title, requirements, defect.id, defect.reproduction, defect.expected].some((t) => t.trim() !== '') || changedLimits;
   const footer = (
     <>
       <button type="button" className={button.secondary} onClick={step === 0 ? onClose : () => { setError(null); if (limitsOpen) setLimitsOpen(false); else setStep(0); }}>
@@ -142,14 +170,20 @@ export function NewIterationWizard({ role, workspaces, initialWorkspace, onCreat
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-lg">
             <div className="flex flex-col gap-xs">
-              <label htmlFor="iteration-workspace" className="font-label text-label text-foreground">Product workspace</label>
-              <Select id="iteration-workspace" value={workspaceId} onChange={(id) => { setWorkspaceId(id); if (place !== CODE) setPlace(''); }} options={workspaces.map((w) => ({ value: w.id, label: w.name }))} />
+              <label htmlFor="iteration-workspace" className="font-label text-label text-foreground">Product</label>
+              <Select id="iteration-workspace" value={workspaceId} onChange={(id) => { setWorkspaceId(id); if (place !== CODE) setPlace(''); }} options={[...workspaces, ...(made && !workspaces.some((w) => w.id === made.id) ? [made] : [])].map((w) => ({ value: w.id, label: w.name })).concat({ value: NEW, label: 'A new product' })} />
             </div>
             <div className="flex flex-col gap-xs">
               <label htmlFor="iteration-builds" className="font-label text-label text-foreground">What it needs</label>
               <Select id="iteration-builds" value={builds} onChange={(v) => { setBuilds(v as typeof builds); if (v === 'frontend' && place !== CODE) setPlace(''); }} options={parts} />
             </div>
           </div>
+          {workspaceId === NEW && (
+            <label className="flex flex-col gap-xs font-label text-label text-foreground">Name of the new product
+              <input className={field} value={productName} disabled={busy} onChange={(e) => { setProductName(e.target.value); setError(null); }} placeholder="Such as Expense claims" />
+              <span className={note}>It gets a workspace of its own on this computer. Nothing is created in GitLab now.</span>
+            </label>
+          )}
           <Cards name="flow" legend="What kind of work is it?" columns="md:grid-cols-2" options={flows} value={flow} onChange={setFlow} />
           <div className="flex flex-col gap-xs">
             <label htmlFor="iteration-place" className="font-label text-label text-foreground">{builds === 'frontend' ? 'Does it change existing code?' : flow === 'defect_fix' ? 'Which service has the defect?' : 'Service it is about, if you know it'}</label>
@@ -161,7 +195,9 @@ export function NewIterationWizard({ role, workspaces, initialWorkspace, onCreat
                 <h3 id="wizard-source" className="font-h3 text-h3 text-foreground">Existing source</h3>
                 <p className={note}>The code is only read. {liveAvailable && 'A live run needs the source. The GitLab project for the artifacts, and its parent group, are set on the workspace page.'}</p>
               </div>
-              <SourcePanel key={workspaceId} workspaceId={workspaceId} role={role} />
+              {workspaceId === NEW
+                ? <div><button type="button" className={button.secondary} disabled={busy} onClick={() => { if (!unnamed()) void run(async () => { await workspace(); }); }}>Create the workspace and choose its code</button></div>
+                : <SourcePanel key={workspaceId} workspaceId={workspaceId} role={role} />}
             </section>
           )}
           {liveAvailable && <Cards name="mode" legend="How it runs" columns="md:grid-cols-2" options={modes} value={mode} onChange={(id) => { setMode(id as typeof mode); if (id === 'live' && services.find((s) => s.id === place)?.simulated) setPlace(''); }} />}

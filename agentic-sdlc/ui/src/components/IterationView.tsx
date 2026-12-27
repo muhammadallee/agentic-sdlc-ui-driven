@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { ExistingTablesPanel } from './ExistingTables.tsx';
 import { api } from '../api.ts';
 import { save } from '../download.ts';
-import { askedQuestions, isMoving, needsPerson } from '../flow.ts';
+import { askedQuestions, isMoving } from '../flow.ts';
 import { useWork } from '../useWork.ts';
 import type { EngineEvent, Iteration, Policy, Role } from '../types.ts';
 import { ArchitectureSelection } from './ArchitectureSelection.tsx';
@@ -11,6 +12,7 @@ import { DetailsView } from './DetailsView.tsx';
 import { LiveFlow } from './LiveFlow.tsx';
 import { ManualFixPanel } from './ManualFixPanel.tsx';
 import { Menu } from './Menu.tsx';
+import { PreparePanel } from './PreparePanel.tsx';
 import { ReapprovalPanel } from './ReapprovalPanel.tsx';
 import { ServiceDecisionPanel, ServiceUndecided } from './ServiceDecisionPanel.tsx';
 import { StatusPill } from './StatusPill.tsx';
@@ -31,6 +33,7 @@ interface Props {
   act: (fn: () => Promise<unknown>) => void;
   onReviewGate: (mode?: 'review' | 'fix') => void;
   onAnswerQuestion: (id: string) => void;
+  onOpenSettings?: (section: 'gitlab' | 'oracle') => void;
 }
 
 const runnable = new Set(['RUNNING', 'WAITING_CLARIFICATION', 'WAITING_GATE', 'VERIFYING']);
@@ -43,7 +46,7 @@ function Controls({ iteration, role, act, onCancel }: Pick<Props, 'iteration' | 
   const exportPackage = () => act(async () => { const { name, content } = await api.downloadPackage(iteration.id); save(name, content); });
   return (
     <div className="flex flex-wrap gap-sm">
-      {!over && s === 'READY' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('start')}>Start</button>}
+      {!over && s === 'READY' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('start')}>{iteration.mode === 'live' ? 'Start paid analysis' : 'Start practice run'}</button>}
       {!over && s === 'PAUSED' && <button type="button" className={button.primary} disabled={!can} onClick={() => send('resume')}>Resume</button>}
       <Menu label="More actions" items={[
         ...(!over && runnable.has(s) ? [{ label: 'Pause', icon: 'pause', disabled: !can, onSelect: () => send('pause') }] : []),
@@ -76,7 +79,7 @@ function NeedsYou({ iteration, role, act, onReviewGate, onAnswerQuestion }: Pick
   if (iteration.state === 'WAITING_GATE' && iteration.gate) {
     return (
       <div className="bg-accent-muted border border-accent/30 rounded-lg p-lg flex flex-wrap items-center justify-between gap-md">
-        <p className="font-body text-body text-on-accent-muted">Gate <span className="font-mono">{iteration.gate.id}</span> is waiting for a decision. Read the artifacts and approve them, or ask for changes.</p>
+        <p className="font-body text-body text-on-accent-muted">Review <span className="font-mono">{iteration.gate.id}</span> needs your decision. Read the artifacts and approve them, or ask for changes.</p>
         <button type="button" className={button.accent} onClick={() => onReviewGate()}>Review {iteration.gate.id}</button>
       </div>
     );
@@ -99,6 +102,14 @@ function NeedsYou({ iteration, role, act, onReviewGate, onAnswerQuestion }: Pick
       </div>
     );
   }
+  if (iteration.state === 'READY' && iteration.mode === 'live') {
+    const limit = iteration.settings?.iteration_budget_usd;
+    return (
+      <p className={`${sunken} font-body text-body text-foreground`}>
+        Starting lets the agents write the requirements, the design and the plan, which costs money.{limit === undefined ? '' : ` All work on this iteration stops at $${limit.toFixed(2)}.`} You decide at each review, and the build begins only after you approve the plan.
+      </p>
+    );
+  }
   if (iteration.state === 'BLOCKED') {
     return <Blocked key={iteration.id} iteration={iteration} role={role} act={act} />;
   }
@@ -107,12 +118,12 @@ function NeedsYou({ iteration, role, act, onReviewGate, onAnswerQuestion }: Pick
 
 const chips = {
   done: ['bg-success-muted text-on-success-muted', 'bg-success', 'Complete'],
-  person: ['bg-accent-muted text-on-accent-muted', 'bg-accent', 'Paused, input needed'],
   live: ['bg-primary-muted text-on-primary-muted', 'bg-primary animate-pulse', 'Working'],
 } as const;
 
 function Chip({ iteration }: { iteration: Iteration }) {
-  const kind = iteration.state === 'COMPLETED' ? 'done' : needsPerson(iteration) ? 'person' : isMoving(iteration) ? 'live' : null;
+  // That a person is needed is said once, beside the button. The status keeps its colour.
+  const kind = iteration.state === 'COMPLETED' ? 'done' : isMoving(iteration) ? 'live' : null;
   if (!kind) return null;
   const [tone, dot, text] = chips[kind];
   return <span className={`inline-flex items-center gap-xs font-label text-label px-sm py-xs rounded-full ${tone}`}><span className={`w-2 h-2 rounded-full ${dot}`} aria-hidden="true" />{text}</span>;
@@ -130,7 +141,9 @@ export function IterationView(props: Props) {
     : iteration.state === 'MANUAL_FIX_REQUIRED' ? 'Verification still fails, and the code needs a person.'
       : iteration.state === 'REAPPROVAL_REQUIRED' ? 'Something that was approved has changed, and needs another look.'
         : iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'architecture_selection' ? 'The architecture is waiting to be chosen.'
-          : iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'service_decision' ? 'Which service the work belongs in is waiting to be decided.' : null;
+          : iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'service_decision' ? 'Which service the work belongs in is waiting to be decided.'
+          : iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'existing_tables' ? 'The existing tables wait to be read and approved.'
+            : iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'build_setup' ? 'The plan is approved. The build waits to be prepared and started.' : null;
   return (
     <div className={page}>
       <header className="flex flex-wrap items-start justify-between gap-lg pb-lg border-b border-border">
@@ -148,7 +161,7 @@ export function IterationView(props: Props) {
             </span>
             <Chip iteration={iteration} />
             {iteration.scope && iteration.scope.builds !== 'both' && <span title={iteration.scope.reason} className="font-label text-label text-foreground-muted border border-border rounded-full px-sm py-xs">{iteration.scope.builds === 'backend' ? 'Backend only' : 'Frontend only'}</span>}
-            {iteration.mode === 'live' && <span className="font-label text-label text-on-primary-muted bg-primary-muted rounded-full px-sm py-xs">Live run</span>}
+            {iteration.mode === 'live' ? <span className="font-label text-label text-on-primary-muted bg-primary-muted rounded-full px-sm py-xs">Live run</span> : <span className="font-label text-label text-foreground-muted border border-border rounded-full px-sm py-xs">Practice run</span>}
             {iteration.state === 'PAUSED' && iteration.previous_state && <span className="font-label text-label text-foreground-muted">before the pause: {iteration.previous_state.replaceAll('_', ' ').toLowerCase()}</span>}
           </div>
           <h1 className="font-display text-display text-foreground text-balance break-words mt-sm">{iteration.title}</h1>
@@ -162,23 +175,12 @@ export function IterationView(props: Props) {
         </div>
       ) : (
         <>
-          <NeedsYou {...props} />
+          {view !== 'live-flow' && <NeedsYou {...props} />}
           {elsewhere && (
             <div className="bg-accent-muted border border-accent/30 rounded-lg p-lg flex flex-wrap items-center justify-between gap-md">
               <p className="font-body text-body text-on-accent-muted">{elsewhere}</p>
               <button type="button" className={button.accent} onClick={() => props.onView('live-flow')}>See what to do</button>
             </div>
-          )}
-          {view === 'live-flow' && iteration.state === 'MANUAL_FIX_REQUIRED' && <ManualFixPanel iteration={iteration} role={role} act={act} />}
-          {view === 'live-flow' && iteration.state === 'REAPPROVAL_REQUIRED' && <ReapprovalPanel iteration={iteration} policy={policy} role={role} act={act} />}
-          {view === 'live-flow' && iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'service_decision' && iteration.service && (
-            <ServiceDecisionPanel key={iteration.service.earlier ? 'again' : 'first'} iteration={iteration} service={iteration.service} iterations={props.iterations ?? []} role={role}
-              onDecide={(decision, revision) => act(() => api.decideService(iteration.id, decision, revision))} />
-          )}
-          {view === 'live-flow' && undecided && iteration.service && <ServiceUndecided fit={iteration.service.recommendation} />}
-          {view === 'live-flow' && iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'architecture_selection' && iteration.architecture && (
-            <ArchitectureSelection recommendation={iteration.architecture.recommendation} revision={iteration.revision} role={role}
-              onSelect={(selection, revision) => act(() => api.select(iteration.id, selection, revision))} />
           )}
         </>
       )}
@@ -191,7 +193,32 @@ export function IterationView(props: Props) {
           ))}
         </nav>
       )}
-      {view === 'live-flow' && <LiveFlow iteration={iteration} work={work} events={events} onReviewGate={() => onReviewGate()} onAnswer={() => { if (openQuestion) onAnswerQuestion(openQuestion.id); }} />}
+      {view === 'live-flow' && (
+        <LiveFlow iteration={iteration} work={work} events={events} onReviewGate={() => onReviewGate()} onAnswer={() => { if (openQuestion) onAnswerQuestion(openQuestion.id); }}>
+          {!iteration.handed_off_at && (
+        <>
+          <NeedsYou {...props} />
+          {iteration.state === 'MANUAL_FIX_REQUIRED' && <ManualFixPanel iteration={iteration} role={role} act={act} />}
+          {iteration.state === 'REAPPROVAL_REQUIRED' && <ReapprovalPanel iteration={iteration} policy={policy} role={role} act={act} />}
+          {iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'service_decision' && iteration.service && (
+            <ServiceDecisionPanel key={iteration.service.earlier ? 'again' : 'first'} iteration={iteration} service={iteration.service} iterations={props.iterations ?? []} role={role}
+              onDecide={(decision, revision) => act(() => api.decideService(iteration.id, decision, revision))} />
+          )}
+          {undecided && iteration.service && <ServiceUndecided fit={iteration.service.recommendation} />}
+          {iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'architecture_selection' && iteration.architecture && (
+            <ArchitectureSelection storesNothing={iteration.scope?.data?.need === 'none'} recommendation={iteration.architecture.recommendation} revision={iteration.revision} role={role}
+              onSelect={(selection, revision) => act(() => api.select(iteration.id, selection, revision))} />
+          )}
+          {iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'existing_tables' && (
+            <ExistingTablesPanel iteration={iteration} workspaceName={props.workspaceName ?? ''} role={role} act={act} onOpenSettings={props.onOpenSettings ?? (() => undefined)} />
+          )}
+          {iteration.state === 'WAITING_CLARIFICATION' && iteration.waiting_for === 'build_setup' && (
+            <PreparePanel iteration={iteration} iterations={props.iterations ?? []} workspaceName={props.workspaceName ?? ''} work={work} role={role} act={act} onOpenSettings={props.onOpenSettings ?? (() => undefined)} />
+          )}
+        </>
+          )}
+        </LiveFlow>
+      )}
       {view === 'details' && <DetailsView iteration={iteration} work={work} role={role} act={act} onAllArtifacts={() => props.onView('artifacts')} />}
       {view === 'artifacts' && <ArtifactsView iteration={iteration} role={role} onReview={onReviewGate} />}
       {view === 'code' && <CodeView iteration={iteration} />}

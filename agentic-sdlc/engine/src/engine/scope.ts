@@ -1,4 +1,4 @@
-/** Which parts of a product an iteration builds: the backend, the frontend or both. Decided once, from the requirements. */
+/** What an iteration needs: a backend, a frontend or both, and whether data is kept. Read from the requirements, and approved with them. */
 import type { RepositoryRole } from '../live/repositories.ts';
 import type { IterationDoc } from './types.ts';
 
@@ -7,12 +7,49 @@ export interface Scope {
   builds: Builds;
   decided_by: 'requirements' | 'person';
   reason: string;
+  /** The requirement that causes each part. */
+  because?: Partial<Record<RepositoryRole, string>> | undefined;
+  data?: { need: DataNeed; because: string; decided_by: 'requirements' | 'person' };
 }
+/** `new`: tables of its own, which do not exist yet. `existing`: it works on tables that are there already. */
+export type DataNeed = 'none' | 'new' | 'existing';
 
 /** Iterations from before there was a scope build both. */
 export function rolesOf(doc: Pick<IterationDoc, 'scope'>): RepositoryRole[] {
   const builds = doc.scope?.builds ?? 'both';
   return builds === 'both' ? ['backend', 'frontend'] : [builds];
+}
+
+/** Whether data is kept. `unknown` for iterations from before that was asked: they are treated as they always were. */
+export function dataOf(doc: Pick<IterationDoc, 'scope' | 'baseline'>): DataNeed | 'unknown' {
+  if (!rolesOf(doc).includes('backend')) return 'none';
+  const need = doc.scope?.data?.need;
+  return need === 'new' && doc.baseline?.database === 'oracle' ? 'existing' : need ?? 'unknown';
+}
+
+/** What the requirements say, beside what a person has already decided. */
+export function scopeWith(current: Scope | undefined, found: Omit<Scope, 'decided_by' | 'data'> & { data?: { need: DataNeed; because: string } | undefined }): Scope {
+  const { data, because, ...rest } = found;
+  const decided = current?.decided_by === 'person' ? current : { ...rest, decided_by: 'requirements' as const };
+  const kept = current?.data?.decided_by === 'person' ? current.data : data ? { ...data, decided_by: 'requirements' as const } : undefined;
+  return { builds: decided.builds, decided_by: decided.decided_by, reason: decided.reason, ...(because ? { because } : {}), ...(kept ? { data: kept } : {}) };
+}
+
+const NO_DATA = /\bstateless\b|\b(?:no|without(?: an?| any)?|not? (?:need|require)s?(?: an?| any)?) (?:\w+ )?(?:database|persistence|storage|tables?)\b|\b(?:nothing|none of (?:it|this)|not) (?:is |are |gets? |be |has to be |needs to be )?(?:ever )?(?:stored|saved|kept|persisted|recorded)\b|\bwithout (?:storing|saving|keeping|persisting|recording)\b|\b(?:do|does|must|should|shall|will) not (?:store|save|keep|persist|record)\b/i;
+const KEEPS_DATA = /\b(?:stor(?:e|es|ed)|sav(?:e|es|ed)|keep(?:s)?|persist(?:s|ed)?|record(?:s|ed)?|histor(?:y|ies)|archive[sd]?|register(?:s|ed)?|creat(?:e|es)|delet(?:e|es)|updat(?:e|es))\b/i;
+/** For a practice run. Only a text that says nothing is kept leaves the data out. */
+export function dataFromText(text: string, flow: IterationDoc['flow']): { need: DataNeed; because: string } {
+  const lines = statements(text);
+  const named = (pattern: RegExp) => { const i = lines.findIndex((l) => pattern.test(l)); return i < 0 ? null : `REQ-${String(i + 1).padStart(3, '0')}: ${lines[i] ?? ''}`; };
+  if (NO_DATA.test(text)) return { need: 'none', because: named(NO_DATA) ?? 'The request says that nothing is kept.' };
+  if (flow === 'brownfield') return { need: 'existing', because: 'The existing system keeps its data already.' };
+  return { need: 'new', because: named(KEEPS_DATA) ?? 'Nothing in the request says that no data is kept.' };
+}
+/** The requirement that causes each part, for a practice run. */
+export function causesIn(text: string, builds: Builds): Partial<Record<RepositoryRole, string>> {
+  const lines = statements(text);
+  const cause = (pattern: RegExp) => { const i = Math.max(0, lines.findIndex((l) => pattern.test(l))); return `REQ-${String(i + 1).padStart(3, '0')}: ${lines[i] ?? ''}`; };
+  return { ...(builds !== 'frontend' ? { backend: cause(API) } : {}), ...(builds !== 'backend' ? { frontend: cause(UI) } : {}) };
 }
 
 const NO_UI = /\b(?:no|without(?: an?| any)?|not? (?:need|require)s?(?: an?| any)?|excluding(?: the)?) (?:\w+ )?(?:ui|user interface|front-?end|web ?page|screens?|pages?)\b|\b(?:api|back-?end|service)[ -]only\b|\bonly (?:an? |the )?(?:rest )?(?:api|back-?end)\b|\bheadless\b/i;
@@ -43,4 +80,11 @@ export function scopeFromText(text: string): Scope {
   if (noApi && !noUi) return decided('frontend', 'The requirements ask for no new API.');
   if (API.test(text) && !UI.test(text)) return decided('backend', 'The requirements describe an API and mention no user interface.');
   return decided('both', 'The requirements need a user interface and an API.');
+}
+
+/** The request as short statements: its lines, or the sentences of a single paragraph. */
+export function statements(text: string): string[] {
+  const lines = text.split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6})\s+/, '').trim()).filter(Boolean);
+  const parts = lines.length > 1 ? lines : (lines[0] ?? '').split(/(?<=[.!?])\s+/);
+  return parts.map((p) => p.trim()).filter(Boolean).slice(0, 8);
 }

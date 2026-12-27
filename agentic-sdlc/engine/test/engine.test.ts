@@ -80,6 +80,14 @@ describe('simulated feature flow', () => {
     await toG(1);
     expect(engine.getIteration(id)).toMatchObject({ state: 'WAITING_GATE', gate: { id: 'G1' } });
   });
+  it('keeps which file versions an approval was for', async () => {
+    run({ type: 'start' });
+    await engine.runUntilIdle();
+    const { artifact_hashes: open } = engine.getIteration(id).gate ?? {};
+    approve('G1');
+    expect(Object.keys(open ?? {})).not.toHaveLength(0);
+    expect(engine.getIteration(id).gates.G1?.artifact_hashes).toEqual(open);
+  });
   it('asks clarification questions after specify and waits for every answer', async () => {
     await toG(1);
     approve('G1'); await idle();

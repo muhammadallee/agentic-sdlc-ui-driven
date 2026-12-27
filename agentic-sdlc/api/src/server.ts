@@ -1,7 +1,7 @@
 /** Loopback control API. Handlers authenticate, shape the request and call the engine; rules live in the engine. */
 import fastifyCookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
-import { EngineError, type Actor, type Command, type Engine, type EngineErrorCode } from '@agentic-sdlc/engine';
+import { EngineError, renderRunRecord, type Actor, type Command, type Engine, type EngineErrorCode, type SharedUse } from '@agentic-sdlc/engine';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import type { ServerResponse } from 'node:http';
 import type { Writable } from 'node:stream';
@@ -213,6 +213,11 @@ export function buildServer(options: ServerOptions) {
     keyOf(req);
     return engine.linkSource(actorOf(req), req.params.id, bodyOf(req));
   });
+  app.get<{ Params: { id: string } }>('/api/v1/workspaces/:id/checks', (req) => engine.checks(req.params.id));
+  app.put<{ Params: { id: string; role: string } }>('/api/v1/workspaces/:id/checks/:role', (req) => {
+    keyOf(req);
+    return engine.setChecks(actorOf(req), req.params.id, req.params.role, bodyOf(req));
+  });
   app.post<{ Params: { id: string } }>('/api/v1/workspaces/:id/gitlab/preview', (req) => engine.gitlab.preview(actorOf(req), req.params.id, bodyOf(req)));
   // Safe to repeat: the confirmation hash pins what will happen, and every step looks before it creates.
   app.post<{ Params: { id: string } }>('/api/v1/workspaces/:id/gitlab/apply', (req) => {
@@ -250,6 +255,10 @@ export function buildServer(options: ServerOptions) {
     if (typeof path !== 'string' || path === '') throw new EngineError('invalid', 'path must name a document of the open gate');
     engine.recordGateView(actorOf(req), req.params.id, path);
     return engine.gateViews(req.params.id);
+  });
+  app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/record', (req) => {
+    const record = engine.runRecord(req.params.id);
+    return { record, markdown: renderRunRecord(record) };
   });
   app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/work', (req) => engine.work(req.params.id));
   app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/package', async (req, reply) => {
@@ -289,6 +298,16 @@ export function buildServer(options: ServerOptions) {
   command('manual-fix/capture', () => ({ type: 'capture_fix' }));
   command('manual-fix/authorize', () => ({ type: 'authorize_new_run' }));
   command('architecture/selection', (selection) => ({ type: 'select_architecture', selection }));
+  // Looked up each time it is asked for, because a person changes these things outside this tool too.
+  app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/setup', (req) => engine.buildSetup(req.params.id));
+  // The tables of an existing schema: what was read last, reading them again, and approving what was read.
+  app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/tables', (req) => ({ tables: engine.existingTables(req.params.id) }));
+  app.post<{ Params: { id: string } }>('/api/v1/iterations/:id/tables/read', async (req) => {
+    keyOf(req);
+    return { tables: await engine.readTables(actorOf(req), req.params.id, bodyOf(req) as { shared: SharedUse }) };
+  });
+  command('tables/approval', (rest) => ({ ...rest, type: 'approve_tables' }));
+  command('start-build', () => ({ type: 'start_build' }));
   command('service/decision', (decision) => ({ type: 'decide_service', decision }));
   command('gates/:gateId/decision', (decision, p) => ({ type: 'decide_gate', gate_id: p.gateId, decision }));
 

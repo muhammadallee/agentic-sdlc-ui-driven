@@ -6,6 +6,7 @@
  * at runtime and are NOT expressible in the exported JSON Schema.
  */
 import { z } from 'zod';
+import { ServiceDecisionInput } from '../catalogue/fit.ts';
 import { ORACLE_URL, ORACLE_URL_HELP } from './oracle-url.ts';
 import { ITERATION_STATES, PHASE_STATES, RELEASE_STATES, ROLES, WORK_PACKAGE_STATES } from '../state/states.ts';
 
@@ -125,8 +126,16 @@ export const GateDecision = z.discriminatedUnion('action', [
     comment: z.string().optional(),
     /** Fixes only, at G1: stages the approver confirms do not apply. */
     omit: z.array(z.enum(['specification', 'architecture'])).optional(),
+    /** At G1, where the work belongs. Without it the architect's advice, which is shown there, is followed. */
+    service: ServiceDecisionInput.optional(),
+    /** Where tables that were there before are changed: each of them, by name. */
+    tables: z.array(text).optional(),
   }),
-  z.strictObject({ action: z.literal('FIX'), comment: text, target_phase: text }),
+  z.strictObject({
+    action: z.literal('FIX'), comment: text, target_phase: text,
+    /** With the requirements as the target: what the work needs, instead of what was read from them. */
+    needs: z.strictObject({ builds: z.enum(['both', 'backend', 'frontend']), data: z.enum(['none', 'new', 'existing']) }).optional(),
+  }),
   z.strictObject({ action: z.literal('SKIP'), rationale: text, risk: text, compensating_control: text }),
 ]);
 
@@ -354,6 +363,8 @@ export const OracleProfileRef = z.strictObject({
   service_name: text,
   environment: z.enum(['dev', 'test', 'staging']),
   schema_ref: text,
+  /** The user that signs in, when it is not the schema itself: one that may only read. */
+  login_user: text.optional(),
   credential_ref: text.regex(/^(os-keychain|vault):.+$/, 'credentials are referenced, never embedded'),
 });
 

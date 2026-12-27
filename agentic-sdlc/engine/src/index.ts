@@ -2,6 +2,7 @@ export { openEngine, type Engine, type EngineOptions } from './engine/engine.ts'
 export { EngineError, type EngineErrorCode } from './engine/errors.ts';
 export { PhaseBlockedError, type PhaseContext, type PhaseOutput, type PhaseRunner } from './engine/phase-runner.ts';
 export * from './engine/types.ts';
+export { renderRunRecord, type RunRecord } from './engine/run-record.ts';
 export type { Policy } from './policy/policy.ts';
 export type { GitLabOptions, Repositories, WorkspaceGitLab } from './gitlab/service.ts';
 export type { ProvisionPlan, PlanItem } from './gitlab/provision.ts';
@@ -11,6 +12,8 @@ export { createLiveService, oracleCheckFor, releaseClaim, type LiveService } fro
 export type { ContractVersion, ServiceDetail, ServiceView } from './catalogue/store.ts';
 export type { ServiceChoice, ServiceFit } from './catalogue/fit.ts';
 export type { SourceReport, Sources } from './live/source.ts';
+export type { ChecksView } from './live/checks.ts';
+export type { SetupRow } from './live/build-setup.ts';
 export type { RepositoryChange } from './live/changes.ts';
 export type { ManualFixImport, ManualFixRepository } from './live/manual-fix.ts';
 export type { Connections, GitLabCheck } from './engine/connections.ts';
@@ -18,5 +21,6 @@ export type { GateViews, Preferences, SettingBounds } from './engine/preferences
 export { portability, type HandoffBundle, type Portability } from './portable/handoff.ts';
 export { assertSpecKitVersion, initSpecKit } from './speckit/adapter.ts';
 export type { OracleReadiness } from './oracle/readiness.ts';
+export { ExistingTable, SchemaStructure, SharedUse, tablesChangedBy, type TablesView } from './oracle/structure.ts';
 export type { Recommendation, Option, Selection } from './architecture/catalogue.ts';
 export type { ReleaseDoc, ReleasePreview, ReleaseService } from './release/service.ts';

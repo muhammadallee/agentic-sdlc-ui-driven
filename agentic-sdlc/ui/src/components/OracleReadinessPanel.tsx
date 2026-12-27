@@ -14,6 +14,7 @@ const styles = {
 
 function DatabaseForm({ workspaceId, name, current, onSaved, onClose }: { workspaceId: string; name: string; current: OracleReadiness['profile']; onSaved: (r: OracleReadiness) => void; onClose: () => void }) {
   const [schema, setSchema] = useState(current?.schema_ref ?? '');
+  const [login, setLogin] = useState(current?.login_user ?? '');
   const [credential, setCredential] = useState(current ? '' : `os-keychain:${slugOf(name) || 'app'}-db`);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -22,12 +23,16 @@ function DatabaseForm({ workspaceId, name, current, onSaved, onClose }: { worksp
       e.preventDefault();
       setBusy(true);
       setError(null);
-      api.linkDatabase(workspaceId, { schema_ref: schema.trim(), ...(credential.trim() ? { credential_ref: credential.trim() } : {}) }).then(onSaved, (reason: Error) => { setError(reason.message); setBusy(false); });
+      api.linkDatabase(workspaceId, { schema_ref: schema.trim(), ...(login.trim() ? { login_user: login.trim() } : {}), ...(credential.trim() ? { credential_ref: credential.trim() } : {}) }).then(onSaved, (reason: Error) => { setError(reason.message); setBusy(false); });
     }}>
       <FormError>{error && `The database was not saved: ${error}`}</FormError>
       <label className="flex flex-col gap-xs font-label text-label text-foreground">Schema
         <input className={field} required value={schema} disabled={busy} onChange={(e) => setSchema(e.target.value)} />
-        <span className={note}>The database user that owns the tables. The test signs in as this user.</span>
+        <span className={note}>The database user that owns the tables.</span>
+      </label>
+      <label className="flex flex-col gap-xs font-label text-label text-foreground">User that signs in, if it is another one
+        <input className={field} value={login} disabled={busy} onChange={(e) => setLogin(e.target.value)} />
+        <span className={note}>For existing tables, a user that may only read is best. Leave it empty to sign in as the schema itself.</span>
       </label>
       <label className="flex flex-col gap-xs font-label text-label text-foreground">Where the password is kept
         <input className={field} required={!current} value={credential} disabled={busy} onChange={(e) => setCredential(e.target.value)} />
@@ -42,7 +47,7 @@ function DatabaseForm({ workspaceId, name, current, onSaved, onClose }: { worksp
 }
 
 /** The database of one workspace: its own schema and credential on the server that Settings describes. */
-export function OracleReadinessPanel({ workspaceId, name, role, shared, onOpenSettings }: { workspaceId: string; name: string; role: Role; shared: SharedOracle | null; onOpenSettings: () => void }) {
+export function OracleReadinessPanel({ workspaceId, name, role, shared, onOpenSettings, onReadiness }: { workspaceId: string; name: string; role: Role; shared: SharedOracle | null; onOpenSettings: () => void; /** Tells the page around it what is linked. */ onReadiness?: (readiness: OracleReadiness) => void }) {
   const [readiness, setReadiness] = useState<OracleReadiness | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -55,6 +60,8 @@ export function OracleReadinessPanel({ workspaceId, name, role, shared, onOpenSe
     );
     return () => { stale = true; };
   }, [workspaceId]);
+
+  useEffect(() => { if (readiness) onReadiness?.(readiness); }, [readiness, onReadiness]);
 
   function check() {
     if (checking) return;
@@ -85,6 +92,7 @@ export function OracleReadinessPanel({ workspaceId, name, role, shared, onOpenSe
               <dt className="text-foreground-muted">Service</dt><dd className="font-mono text-mono">{readiness.profile.service_name}</dd>
               <dt className="text-foreground-muted">Environment</dt><dd>{readiness.profile.environment}</dd>
               <dt className="text-foreground-muted">Schema</dt><dd className="font-mono text-mono">{readiness.profile.schema_ref}</dd>
+              {readiness.profile.login_user && <><dt className="text-foreground-muted">Signs in as</dt><dd className="font-mono text-mono">{readiness.profile.login_user}</dd></>}
             </dl>
           )}
           <FormError>{checkError && `The connection could not be tested: ${checkError}`}</FormError>

@@ -2,7 +2,7 @@
  * Does the work of the document phases of a live iteration: requirements, specification,
  * clarification, architecture and planning. Phases that touch source code are delegated.
  */
-import { rolesOf } from '../engine/scope.ts';
+import { dataOf, rolesOf } from '../engine/scope.ts';
 import { ServiceDraft, draftProblems, renderDrafts, withoutMarker } from '../catalogue/drafts.ts';
 import { ServiceFit, fitProblem, type CatalogueContext } from '../catalogue/fit.ts';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -111,11 +111,22 @@ const Assessment = z.strictObject({
   frontend: side(FRONTEND_ORGANIZATIONS),
   missing_information: z.array(text),
 });
-const Scope = z.strictObject({ builds: z.enum(['both', 'backend', 'frontend']), reason: text });
+/** Only what would change the recommendation. Each option says what it would change, so the person sees why it is asked. */
+const Decisive = { decisive_questions: z.array(z.strictObject({
+  question: text.max(300), context: z.string().max(400), options: z.array(z.strictObject({ answer: text.max(80), changes: text.max(80) })).min(2).max(4), assumed: text.max(80),
+})).max(3) };
+type DecisiveQuestion = z.output<typeof Decisive.decisive_questions>[number];
+const Scope = z.strictObject({
+  builds: z.enum(['both', 'backend', 'frontend']), reason: text,
+  because: z.strictObject({ backend: text.nullable(), frontend: text.nullable() }),
+  data: z.strictObject({ need: z.enum(['none', 'new', 'existing']), because: text }),
+});
+const scopeFrom = ({ because, ...rest }: z.output<typeof Scope>): NonNullable<PhaseOutput['scope']> => ({ ...rest, because: { ...(because.backend ? { backend: because.backend } : {}), ...(because.frontend ? { frontend: because.frontend } : {}) } });
 
 /** Asks only about what is built. A change to an existing system goes into it or beside it. */
-function assessmentFor(roles: readonly string[], existing: boolean, settled: boolean): z.ZodType<Partial<z.output<typeof Assessment>> & { missing_information: string[] }> {
-  const asked = existing ? Assessment.extend({ topology: z.strictObject({ recommended: z.enum(['existing', 'microservices']), rationale: text }) }) : Assessment;
+function assessmentFor(roles: readonly string[], existing: boolean, settled: boolean, mayAsk: boolean): z.ZodType<Partial<z.output<typeof Assessment>> & { missing_information: string[]; decisive_questions?: DecisiveQuestion[] }> {
+  const base = mayAsk ? Assessment.extend(Decisive) : Assessment;
+  const asked = existing ? base.extend({ topology: z.strictObject({ recommended: z.enum(['existing', 'microservices']), rationale: text }) }) : base;
   if (settled) return roles.includes('frontend') ? asked.omit({ topology: true }) : asked.omit({ topology: true, frontend: true });
   if (!roles.includes('frontend')) return asked.omit({ frontend: true });
   return roles.includes('backend') ? asked : asked.omit({ backend: true, topology: true, patterns: true });
@@ -127,6 +138,11 @@ const Design = z.strictObject({
 });
 
 const DesignWithServices = Design.extend({ services: z.array(ServiceDraft).min(1).max(12) });
+/** Asked only when it was approved that nothing is stored. */
+/** Only for data that exists already. A person approves a change to a table that was there before by its name. */
+const TableChanges = { table_changes: z.array(z.strictObject({ table: text, change: text, why: text })).max(60) };
+const TABLE_CHANGES = 'Return in `table_changes` every table this work creates or changes, with its exact name, what changes in it, in one sentence, and which requirement needs that. A person approves each change to an existing table by name, so leave none out. Return an empty list when none changes.';
+const needsData = { needs_data: text.max(1000).nullable() };
 
 /** Enough to compare with. The full contract is given only for the service that is extended. */
 const MAX_LISTED_ENDPOINTS = 40;
@@ -249,19 +265,19 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
     });
   }
 
-  const scopeQuestion = 'Also return the scope: whether the requirements need a backend, a frontend or both, with a one-sentence reason a person can check. A request for an API, a job or an integration that mentions no user interface is `backend`. A change to pages that use an API that already exists, or need none, is `frontend`. Do not add a part because products usually have one. If the intake says what is or is not wanted, that decides it.';
+  const scopeQuestion = 'Also return the scope: whether the requirements need a backend, a frontend or both, with a one-sentence reason a person can check. In `because`, name for each part that is needed the requirement that causes it, as "REQ-001: ...", and null for a part that is not. In `data`, say whether something has to be kept between requests: `none`, `new` when it needs tables that do not exist yet, or `existing` when it works on data that an existing system already keeps, with the requirement that causes it, or why nothing has to be kept. Do not ask for data because services usually have some. A request for an API, a job or an integration that mentions no user interface is `backend`. A change to pages that use an API that already exists, or need none, is `frontend`. Do not add a part because products usually have one. If the intake says what is or is not wanted, that decides it.';
 
-  /** The architect compares the work with the services that exist: first the request, and again once there are approved requirements. */
+  /** The architect compares the work with the services that exist: first the request, and again once the requirements are written. */
   async function compare(ctx: PhaseContext, final: boolean): Promise<PhaseOutput> {
     const catalogue = ctx.catalogue ?? { services: [], in_progress: [] };
     const { defect, service, preferred_service } = ctx.doc;
     const named = catalogue.services.find((s) => s.id === preferred_service);
     const answer = await ask(ctx, ServiceFit, [
       preamble(options.guidelinesDir, ctx),
-      `You are the architect. ${final ? 'A person approved the requirements below. Compare each of them' : 'Before anything is planned, compare the request'} with the services that already exist, and advise where the backend work belongs. Use \`enhance\` with the service_id when an existing service should be extended, \`new\` with a short new_name when it needs a service of its own, and \`none\` when no service has to change. A service of another workspace may be the right place: the work then continues in that workspace. Look at what the work is for, not at single words. In \`considered\`, name the services that came close and why each is or is not the place. Leave service_id and new_name null when they do not apply. A person makes the decision.`,
+      `You are the architect. ${final ? 'The requirements below were just written, and a person reviews them together with your advice. Compare each of them' : 'Before anything is planned, compare the request'} with the services that already exist, and advise where the backend work belongs. Use \`enhance\` with the service_id when an existing service should be extended, \`new\` with a short new_name when it needs a service of its own, and \`none\` when no service has to change. A service of another workspace may be the right place: the work then continues in that workspace. Look at what the work is for, not at single words. In \`considered\`, name the services that came close and why each is or is not the place. Leave service_id and new_name null when they do not apply. A person decides, once, together with the requirements.`,
       final
         ? 'You have to give an answer now: `unsure` is not allowed. In `coverage`, list every requirement with its id: `has` when the recommended service does it already, `adds` when the work adds it there, `elsewhere` when it belongs somewhere else, each with a short note. If the requirements contradict an earlier decision, say so plainly in the rationale. If they do not, keep to it.'
-        : 'Use `unsure` when the request does not settle it, for example because it is vague, or because two services could own it and it depends on whose data or rules it is about. A guess is worse than `unsure`: you look again once the requirements are approved. Then return in `questions` at most three questions whose answers would settle it, with ids S1, S2, ... Ask about the business, such as which records change or who owns a rule, in words a product owner understands. Never ask which service to use. Give each at most 6 options with the recommended one word for word among them. Leave `questions` empty in every other case.',
+        : 'Use `unsure` when the request does not settle it, for example because it is vague, or because two services could own it and it depends on whose data or rules it is about. A guess is worse than `unsure`: you look again once the requirements are written. Then return in `questions` at most three questions whose answers would settle it, with ids S1, S2, ... Ask about the business, such as which records change or who owns a rule, in words a product owner understands. Never ask which service to use. Give each at most 6 options with the recommended one word for word among them. Leave `questions` empty in every other case.',
       'In `existing_endpoints`, list the endpoints of the recommended service that already do part of this, as "GET /path", and in `new_endpoints` those the work would add. An iteration changes one service. When others have to change too, recommend the main one and name each of the others in `follow_ups`, as a separate piece of work.',
       `The kind of work: ${{ feature: 'new behaviour', defect_fix: 'a fix of a defect', brownfield: 'a change to an existing system' }[ctx.doc.flow]}.`,
       ...(named ? [`The person who asked for this named the service ${named.name} (${named.id}). Recommend it unless there is a concrete reason against it, and give that reason.`] : []),
@@ -283,7 +299,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
     const section = (title: string, lines: string[]) => (lines.length > 0 ? [`## ${title}\n\n${lines.map((l) => `- ${l}`).join('\n')}`] : []);
     const content = [
       final ? '# Service check' : '# Service advice',
-      fit.action === 'unsure' ? 'It cannot be told from the request alone. It is decided once the requirements are approved.' : fit.action === 'enhance' ? `Extend the existing service ${called(fit.service_id)}.` : fit.action === 'new' ? `Build a new service: ${fit.new_name ?? ''}.` : 'No service has to change.',
+      fit.action === 'unsure' ? 'It cannot be told from the request alone. The architect looks again once the requirements are written.' : fit.action === 'enhance' ? `Extend the existing service ${called(fit.service_id)}.` : fit.action === 'new' ? `Build a new service: ${fit.new_name ?? ''}.` : 'No service has to change.',
       `## Why\n\n${fit.rationale}`,
       ...section('Requirement by requirement', fit.coverage.map((c) => `**${c.requirement}**: ${c.note}`)),
       ...section('Endpoints that already do part of it', fit.existing_endpoints),
@@ -311,14 +327,14 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         'Turn the intake below into a requirements document in Markdown: numbered requirements (REQ-001, ...), each with measurable acceptance criteria, then the gaps and assumptions. Do not invent scope.',
         data('intake', ctx.doc.requirements),
         ...(answersOf(ctx).length > 0 ? ['A person answered these questions about it beforehand. The answers are requirements too: work them in, and do not leave them open.', ...answersOf(ctx)] : []),
-        ...(ctx.doc.service && !ctx.doc.service.decision ? ['Whether this extends an existing service or becomes a new one is decided after the requirements are approved. State which records and business rules the work is about and who owns them, and do not assume either.'] : []),
+        ...(ctx.doc.service && !ctx.doc.service.decision ? ['Whether this extends an existing service or becomes a new one is decided together with the requirements, once they are written. State which records and business rules the work is about and who owns them, and do not assume either.'] : []),
         ...(ctx.inputs.discovery ? ['This is an existing system. A person approved the baseline below; write requirements for the change only, and keep what the baseline shows as it is.', inputs(ctx, 'discovery')] : []),
         ...(ctx.doc.baseline?.requirements?.affected ? [`The requirements were approved once before this baseline was made. It changes them for this reason: ${ctx.doc.baseline.requirements.rationale}`] : []),
       ];
       const { defect } = ctx.doc;
       if (!defect) {
         const answer = await ask(ctx, z.strictObject({ document: text, scope: Scope }), [...task, scopeQuestion].join('\n\n'));
-        return { content: `${answer.document}\n`, scope: answer.scope };
+        return { content: `${answer.document}\n`, scope: scopeFrom(answer.scope) };
       }
       const answer = await ask(ctx, z.strictObject({ document: text, impact: ImpactSchema, scope: Scope }), [
         ...task,
@@ -326,7 +342,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         data('defect', `Defect: ${defect.id}\n\nHow to reproduce it:\n${defect.reproduction}\n\nWhat should happen instead:\n${defect.expected}`),
         'This is a defect fix. Also return the impact assessment: whether fixing it changes the specified behaviour (specification) and whether it changes the approved architecture (architecture), each with a one-sentence rationale. If you are not sure, say it is affected. A person decides which stages to leave out.',
       ].join('\n\n'));
-      return { content: `${answer.document}\n`, impact: answer.impact, scope: answer.scope };
+      return { content: `${answer.document}\n`, impact: answer.impact, scope: scopeFrom(answer.scope) };
     },
 
     async specify(ctx) {
@@ -360,12 +376,23 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       /** Where the change goes was decided about the service, so it is not asked again. */
       const settled = decided === 'enhance' ? 'existing' as const : ctx.doc.flow === 'brownfield' && decided === 'new' ? 'microservices' as const : undefined;
       const roles = rolesOf(ctx.doc);
-      const assessment = await ask(ctx, assessmentFor(roles, existing, settled !== undefined && roles.includes('backend')), [
+      const answered = (ctx.doc.architecture_questions ?? []).filter((q) => q.answer);
+      const mayAsk = !ctx.doc.architecture_questions;
+      const assessment = await ask(ctx, assessmentFor(roles, existing, settled !== undefined && roles.includes('backend'), mayAsk), [
         preamble(options.guidelinesDir, ctx),
         `Recommend ${roles.length > 1 ? `a backend organisation, ${settled ? '' : 'a deployment topology, '}optional patterns and a frontend organisation` : roles[0] === 'backend' ? `a backend organisation${settled ? '' : ', a deployment topology'} and optional patterns` : 'a frontend organisation'} for this specification. Recommend the simplest option that satisfies the real requirements and tie each rationale to requirement ids. Persistence is Oracle Database and is not up for choice. A person makes the final selection.`,
         ...(existing && !settled && roles.includes('backend') ? ['This changes an existing system. For the topology, decide where the change goes: `existing` puts it in the existing service, `microservices` makes it a new microservice beside it. Recommend a new microservice only if the baseline and the requirements give a concrete reason, such as separate releases, scaling, ownership or data. Name that reason in the rationale. A person can still decide to keep it in the existing service.'] : []),
+        mayAsk
+          ? 'Return in `decisive_questions` at most three facts that are missing and would change what you recommend. For each option give the `answer` and what it `changes` in the recommendation, and set `assumed` to the answer your recommendation is based on. A person answers them and you assess once more. If no missing fact would change it, return an empty list: every question costs a person time. A missing fact that changes nothing belongs in `missing_information`, and in only one of the two lists.'
+          : 'A person answered what you had to know. Base the recommendation on the answers. You cannot ask again: what is still missing belongs in `missing_information`.',
+        ...(answered.length > 0 ? [data('answers', answered.map((q) => `${q.question}\n${q.answer?.text ?? ''}`).join('\n\n'))] : []),
         inputs(ctx, 'discovery', 'requirements', 'clarify_apply'),
       ].join('\n\n'));
+      const questions = (assessment.decisive_questions ?? []).map((q, i) => {
+        const shown = q.options.map((o) => ({ answer: o.answer, text: `${o.answer} (${o.changes})` }));
+        const recommended = shown.find((o) => o.answer === q.assumed)?.text ?? q.assumed;
+        return { id: `A${i + 1}`, question: q.question, context: q.context, options: offered({ options: shown.map((o) => o.text), recommended }), recommended };
+      });
       const catalogue = existing ? forExistingSystem(simulatedRecommendation(ctx.doc.requirements), settled) : simulatedRecommendation(ctx.doc.requirements);
       const recommendation: Recommendation = {
         simulated: false,
@@ -382,9 +409,10 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         ...(assessment.topology ? [`## Deployment: ${assessment.topology.recommended}\n\n${assessment.topology.rationale}`] : []),
         ...(assessment.patterns ? [`## Optional patterns\n\n${assessment.patterns.recommended.join(', ') || 'None recommended.'}`] : []),
         ...(assessment.frontend ? [`## Frontend: ${assessment.frontend.recommended}\n\n${assessment.frontend.rationale}`] : []),
+        ...(answered.length > 0 ? [`## Answered by a person\n\n${answered.map((q) => `- ${q.question} ${q.answer?.text ?? ''}`).join('\n')}`] : []),
         `## Missing information\n\n${assessment.missing_information.map((m) => `- ${m}`).join('\n') || 'None.'}`,
       ].join('\n\n');
-      return { content: `${content}\n`, recommendation };
+      return { content: `${content}\n`, recommendation, ...(questions.length > 0 ? { questions } : {}) };
     },
 
     async architecture_design(ctx) {
@@ -397,13 +425,17 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       // The catalogue is part of what the architect answers for. Work that changes no service has nothing to add to it.
       const describes = roles.includes('backend') && decision?.action !== 'none';
       const contract = ctx.catalogue?.contract ? JSON.stringify(ctx.catalogue.contract) : null;
-      const answer: z.output<typeof Design> & { services?: ServiceDraft[] } = await ask(ctx, describes ? DesignWithServices : Design, [
+      const storesNothing = roles.includes('backend') && dataOf(ctx.doc) === 'none';
+      const shape = describes ? DesignWithServices : Design;
+      const answer: z.output<typeof Design> & { services?: ServiceDraft[]; needs_data?: string | null; table_changes?: PhaseOutput['table_changes'] } = await ask(ctx, storesNothing ? shape.extend(needsData) : ctx.tables ? shape.extend(TableChanges) : shape, [
         preamble(options.guidelinesDir, ctx),
         ...(existing && selection.backend ? [selection.backend.topology === 'microservices'
           ? 'The change becomes a new microservice. Design it in a directory of its own, `services/<name>`, in the backend repository, with its own build and its own data, and say how the existing system calls it. Change existing code only where it has to call the new service.'
           : 'The change goes into the existing service. Keep its structure and conventions, and do not split anything off.'] : []),
         `A person selected this architecture. Design for it, even where it differs from the recommendation:\n${JSON.stringify({ backend: selection.backend, frontend: selection.frontend, rationale: selection.rationale }, null, 2)}`,
         'Return the technical design in Markdown (module tree, dependency rules, data model, API outline, testing strategy) and one ADR per significant decision.',
+        ...(ctx.tables ? [TABLE_CHANGES] : []),
+        ...(storesNothing ? ['A person approved that nothing is stored. If a requirement cannot be met without storing something, do not design around it: say in `needs_data` which requirement and what has to be stored, in words a person can send back as a correction. Otherwise set it to null.'] : []),
         ...(describes ? [
           `You also keep the service catalogue. Return in \`services\` every service this work creates${extend ? ' or extends' : ''}: what it is for, what it can do, how callers are authenticated and authorised, and its complete API contract as an OpenAPI 3.1 document with the security schemes and the schema of every request and response body. ${extend ? `Set service_id to "${extend}" for the service that is extended. Its description and its contract must cover what it has now together with what is added, and must not break its callers.` : 'Set service_id to null, because each of them is new.'} Set directory to where the code of the service is in the backend repository, empty when it is the whole repository, and contract_path to where the repository keeps the contract, such as openapi.json. Never put a password, a token or an invented address of a running system in it.`,
           ...(contract ? [contract.length <= MAX_CONTRACT_IN_PROMPT ? data('current_contract', contract) : 'The current contract is too long to show here. Its endpoints are in the service catalogue below, and all of them have to stay.'] : []),
@@ -411,7 +443,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         ...(ctx.catalogue && ctx.catalogue.services.length > 0 ? ['These services exist already. Where this work needs what one of them does, call it through its API instead of building it again.', data('service_catalogue', catalogueText(ctx.catalogue, ctx.doc.workspace_id))] : []),
         inputs(ctx, 'clarify_apply', 'architecture_assess'),
       ].join('\n\n'));
-      const problems = draftProblems(answer.services ?? [], extend);
+      const problems = draftProblems(answer.services ?? [], extend, describes ? decision?.directory : undefined);
       if (problems.length > 0) throw new Error(`the service catalogue entry cannot be used: ${problems.join('; ')}`);
       const adrs = answer.adrs.map((adr, i) => [
         `### ADR-${String(i + 1).padStart(3, '0')}: ${adr.title}`,
@@ -422,7 +454,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         `#### Consequences\n${adr.consequences}`,
         `#### Related Requirements\n${adr.related_requirements}`,
       ].join('\n\n'));
-      return { content: `${withoutMarker(`${answer.document}\n\n## Decision records\n\n${adrs.join('\n\n')}`)}\n${answer.services ? `\n${renderDrafts(answer.services)}\n` : ''}` };
+      return { ...(answer.needs_data ? { correction: { target_phase: 'requirements' as const, comment: answer.needs_data } } : {}), ...(answer.table_changes ? { table_changes: answer.table_changes } : {}), content: `${withoutMarker(`${answer.document}\n\n## Decision records\n\n${adrs.join('\n\n')}`)}\n${answer.services ? `\n${renderDrafts(answer.services)}\n` : ''}` };
     },
 
     async planning(ctx) {
@@ -451,12 +483,16 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       if (critical.length > 0) throw new PhaseBlockedError(`analysis found problems that must be fixed before planning can be approved: ${critical.map((f) => f.summary).join('; ')}`);
 
       const { read } = project(ctx);
+      // Without a design of its own, the plan is where a change to an existing table is seen first.
+      const undesigned = Boolean(ctx.tables) && ctx.inputs.architecture_design === undefined;
+      const shape: z.ZodType<z.output<typeof Packages> & { table_changes?: PhaseOutput['table_changes'] }> = undesigned ? Packages.extend(TableChanges) : Packages;
       const question = [
         preamble(options.guidelinesDir, ctx),
         'Split the tasks below into work packages for implementation agents. Each package belongs to one repository (backend or frontend), lists the narrowest paths it needs to write, relative to that repository, and says what to build and which tests to write. Use ids WP-001, WP-002, ... and depends_on for ordering. Never include CI configuration, .git or .claude in the paths.',
         'The packages run as soon as a person approves this plan, and nobody is asked anything in between. Never tell a package to wait for a confirmation, a decision, a review or another gate. Where something is still open, decide it here: follow the requirements, including any file names and languages they state.',
         ...(rolesOf(ctx.doc).includes('backend') ? ['The repository keeps the API contract of each service as an OpenAPI document, at the contract_path the approved design names. The package that adds or changes endpoints also writes that file, so that it says exactly what the code does. List the file in its paths.'] : []),
         scaffoldAdvice(),
+        ...(undesigned ? [TABLE_CHANGES] : []),
         ...(ctx.doc.defect ? [`This fixes defect ${ctx.doc.defect.id}. Where the repository can run tests, the first thing the first package does is add a regression test that fails because of the defect, before changing the code. If that is not feasible, its instructions must say why.`] : []),
         data('requirements', ctx.doc.requirements),
         data('plan', read('PLAN')),
@@ -467,13 +503,13 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         ...packages.filter((p) => !rolesOf(ctx.doc).includes(p.repository)).map((p) => `${p.id} is for the ${p.repository}, but this iteration builds none`),
         ...scaffoldProblems(packages, templatesDir),
       ];
-      let answer = await ask(ctx, Packages, question);
+      let answer = await ask(ctx, shape, question);
       const problems = structural(answer.work_packages);
       if (problems.length > 0) throw new Error(problems.join('; '));
       // The planner cannot see a registry. Dependencies it names that do not install with the template go back to it once.
       const uninstallable = await installProblems(ctx, answer.work_packages);
       if (uninstallable.length > 0) {
-        answer = await ask(ctx, Packages, [question, `Your answer was refused because a scaffold's dependencies do not install with the template:\n${data('problems', uninstallable.join('\n\n'))}\nReturn the whole list of work packages again. Change only what the message makes necessary, usually a version or a library to leave out.`].join('\n\n'));
+        answer = await ask(ctx, shape, [question, `Your answer was refused because a scaffold's dependencies do not install with the template:\n${data('problems', uninstallable.join('\n\n'))}\nReturn the whole list of work packages again. Change only what the message makes necessary, usually a version or a library to leave out.`].join('\n\n'));
         const again = [...structural(answer.work_packages), ...await installProblems(ctx, answer.work_packages)];
         if (again.length > 0) throw new Error(again.join('; '));
       }
@@ -486,7 +522,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         `## Analysis\n\n${findings.map((f) => `- **${f.severity}**: ${f.summary.replaceAll('\n', ' ')}`).join('\n') || 'No findings.'}`,
         `## Work packages\n\n${renderPlanBlock(answer.work_packages)}`,
       ].join('\n\n');
-      return { content };
+      return { ...(answer.table_changes ? { table_changes: answer.table_changes } : {}), content };
     },
   };
 

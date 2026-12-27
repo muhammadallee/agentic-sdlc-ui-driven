@@ -5,17 +5,24 @@
  * What to do next is derived from the persisted document (`nextAction`), so a restart needs no
  * in-memory state to carry on.
  */
+import { runRecord, type RunRecord } from './run-record.ts';
+import { repeats } from '../live/progress.ts';
+import { SchemaStructure, SharedUse, differences, fingerprintOf, ordered, structureText, tableName, type TablesView } from '../oracle/structure.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { forExistingSystem, onlyFor, simulatedRecommendation, validateSelection } from '../architecture/catalogue.ts';
 import { MutationEnvelope, OracleProfileRef } from '../contracts/index.ts';
 import { ORACLE_URL } from '../contracts/oracle-url.ts';
 import { ConnectionsPatch, SharedGitLab, SharedOracle, WorkspaceDatabase, type Connections } from './connections.ts';
-import { inspectSource, readContract, readSources, repositoryName, SourceInput, withoutCredential, writeSource, writtenRemote, type SourceReport, type Sources } from '../live/source.ts';
+import { answerFor, ChecksInput, proposeChecks, readChecks, writeChecks, writtenAnswer, type ChecksView } from '../live/checks.ts';
+import { readConfig, ROLES } from '../live/config.ts';
+import type { SetupRow } from '../live/build-setup.ts';
+import type { RepositoryRole, WorkspaceLiveConfig } from '../live/repositories.ts';
+import { inspectSource, readContract, readManifest, readSources, repositoryName, SourceInput, withoutCredential, writeSource, writtenRemote, type SourceReport, type Sources } from '../live/source.ts';
 import { parsePlanBlock } from '../live/work-packages.ts';
-import { rolesOf, scopeFromText } from './scope.ts';
+import { causesIn, dataFromText, dataOf, rolesOf, scopeFromText, scopeWith, type DataNeed, type Scope } from './scope.ts';
 import { hasSimulatedCode, simulatedArtifact, simulatedChanges, simulatedFiles, simulatedServices, statements } from './simulation.ts';
 import { buildPackage, openPackage } from '../portable/package.ts';
 import { workspaceGitLab, type GitLabOptions, type WorkspaceGitLab } from '../gitlab/service.ts';
@@ -38,13 +45,13 @@ import type { Role } from '../state/states.ts';
 import { iterationTransitions, phaseTransitions } from '../state/transitions.ts';
 import { EngineError } from './errors.ts';
 import { parseDrafts, renderDrafts } from '../catalogue/drafts.ts';
-import { decideService, simulatedFit, stillStands, type CatalogueContext, type ServiceChoice, type ServiceFit } from '../catalogue/fit.ts';
+import { decideService, simulatedFit, stillStands, type CatalogueContext, type ServiceChoice, type ServiceDecisionInput, type ServiceFit } from '../catalogue/fit.ts';
 import { parseContract, type OpenApi } from '../catalogue/openapi.ts';
 import { holdsExistingCode, repositoryKey, serviceCatalogue, type NewContract, type Service, type ServiceDetail, type ServiceView } from '../catalogue/store.ts';
 import { parsePhaseOutput, PhaseBlockedError, type AgentRuns, type PhaseRunner } from './phase-runner.ts';
 import {
-  ALL_PHASES, Command, CreateIterationInput, CreateWorkspaceInput, GATE_AFTER, phasesOf, stagesOf,
-  type Accepted, type Actor, type EngineEvent, type GateId, type Impact, type IterationDoc, type PhaseName,
+  ALL_PHASES, Command, CreateIterationInput, CreateWorkspaceInput, GATE_AFTER, gateAfter, phasesOf, stagesOf,
+  type Accepted, type Actor, type EngineEvent, type GateId, type Impact, type IterationDoc, type PhaseName, type TablesReading,
   type PhaseRecord, type Question, type Workspace,
 } from './types.ts';
 
@@ -59,6 +66,8 @@ export interface EngineOptions {
   liveRunner?: PhaseRunner;
   /** What a live iteration changed in each repository, for a person reviewing it. Read only. */
   changes?: (workspaceId: string, iterationId: string) => Promise<RepositoryChange[]>;
+  /** What the build still needs, for the repositories an iteration changes. Without it the build begins unasked. */
+  buildSetup?: (workspaceId: string, roles: readonly RepositoryRole[], data: DataNeed | 'unknown') => Promise<SetupRow[]>;
   /** Fixing the code by hand on the remote: where the branches stand, putting the branch there, bringing commits back. */
   manualFix?: {
     status: (workspaceId: string, iterationId: string) => Promise<ManualFixRepository[]>;
@@ -66,6 +75,8 @@ export interface EngineOptions {
     importRemote: (workspaceId: string, iterationId: string) => Promise<ManualFixImport[]>;
   };
   /** Tests the Oracle database of a workspace. Without it, readiness can never become READY. */
+  /** Reads the tables, columns and keys of the workspace's schema, and no rows. Without it nobody is asked about them. */
+  readTables?: (workspaceId: string, profile: NonNullable<Workspace['oracle_profile']>) => Promise<SchemaStructure>;
   oracleCheck?: (workspaceId: string, profile: NonNullable<Workspace['oracle_profile']>) => Promise<{ passed: boolean; detail: string }>;
   /** Moves iterations between computers. Without it, handoffs are not offered. */
   portable?: Portability;
@@ -92,6 +103,13 @@ export interface ArtifactVersion {
   current: boolean;
 }
 
+interface EventRow { id: number; type: string; occurred_at: string; workspace_id: string; iteration_id: string | null; actor_id: string; actor_role: Role; revision: number; simulated: number; data: string }
+const eventOf = (r: EventRow): EngineEvent => ({
+  schema_version: 1, id: r.id, type: r.type, occurred_at: r.occurred_at, workspace_id: r.workspace_id, iteration_id: r.iteration_id,
+  actor: { id: r.actor_id, role: r.actor_role }, revision: r.revision, simulated: r.simulated === 1,
+  data: JSON.parse(r.data) as Record<string, unknown>,
+});
+
 export interface AgentRunRecord {
   id: string;
   phase: PhaseName;
@@ -115,8 +133,20 @@ export interface IterationWork {
 export interface Engine {
   /** What governs this engine: its spending limit and the guideline files it loads, by hash. */
   settings(): { iteration_budget_usd: number; bounds: SettingBounds; guidelines: { path: string; sha256: string }[] };
+  /** What has to be in place before the build of a live iteration begins, looked up now. Empty for a simulated one. */
+  buildSetup(iterationId: string): Promise<SetupRow[]>;
+  /** What was read last from the existing schema of an iteration, or null. */
+  existingTables(iterationId: string): TablesView | null;
+  /** Reads them again. Nothing is approved by it. */
+  readTables(actor: Actor, iterationId: string, input: { shared: SharedUse }): Promise<TablesView>;
+  /** How the repositories of a workspace are checked, and where. */
+  checks(workspaceId: string): Promise<ChecksView[]>;
+  /** Answers it for one repository. Only an owner may let the checks run directly on this computer. */
+  setChecks(actor: Actor, workspaceId: string, role: string, input: unknown): Promise<ChecksView[]>;
   /** What the agents of an iteration have done and spent. */
   work(iterationId: string): IterationWork;
+  /** What a run cost, how long it worked and how long it waited. */
+  runRecord(iterationId: string): RunRecord;
   /** The files and lines an iteration changed. A simulated one has a small example. */
   changes(iterationId: string): Promise<RepositoryChange[]>;
   /** Where each repository's iteration branch stands against the remote. Empty without live mode. */
@@ -221,7 +251,8 @@ type NextAction =
   | { kind: 'reapproval'; packet: Reapproval }
   | { kind: 'idle' }
   | { kind: 'run'; phase: PhaseName }
-  | { kind: 'ask'; waitingFor: 'questions' | 'architecture_selection' | 'service_questions' | 'service_decision' }
+  | { kind: 'ask'; waitingFor: 'questions' | 'architecture_questions' | 'architecture_selection' | 'service_questions' | 'service_decision' | 'existing_tables' }
+  | { kind: 'check_setup' }
   | { kind: 'no_service_check' }
   | { kind: 'open_gate'; gate: GateId }
   | { kind: 'begin_verification' }
@@ -312,9 +343,10 @@ export function openEngine(options: EngineOptions): Engine {
     addEvent: db.prepare<[string, string, string, string | null, string, string, number, number, string]>(
       'INSERT INTO events (type, occurred_at, workspace_id, iteration_id, actor_id, actor_role, revision, simulated, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ),
-    events: db.prepare<[number, number], { id: number; type: string; occurred_at: string; workspace_id: string; iteration_id: string | null; actor_id: string; actor_role: Role; revision: number; simulated: number; data: string }>(
+    events: db.prepare<[number, number], EventRow>(
       'SELECT * FROM events WHERE id > ? ORDER BY id LIMIT ?',
     ),
+    eventsOf: db.prepare<[string], EventRow>('SELECT * FROM events WHERE iteration_id = ? ORDER BY id'),
     getKey: db.prepare<[string], { request_hash: string; response: string }>('SELECT request_hash, response FROM idempotency WHERE key = ?'),
     putKey: db.prepare<[string, string, string]>('INSERT INTO idempotency (key, request_hash, response) VALUES (?, ?, ?)'),
     addJob: db.prepare<[string, string, string, number, string]>("INSERT INTO jobs (id, iteration_id, phase, generation, status, started_at) VALUES (?, ?, ?, ?, 'running', ?)"),
@@ -475,6 +507,11 @@ export function openEngine(options: EngineOptions): Engine {
   }
 
   const guidelinesDir = options.guidelinesDir ?? defaultGuidelinesDir;
+  /** The package.json of the starter a new repository begins with. */
+  function starterManifest(role: RepositoryRole): string | null {
+    const file = join(guidelinesDir, '..', 'templates', 'frontend-react', 'files', 'package.json');
+    return role === 'frontend' && existsSync(file) ? readFileSync(file, 'utf8') : null;
+  }
   function guidelineHashes(doc: IterationDoc, gate: GateId): Record<string, string> {
     const stages = [...new Set(GATE_COVERS[gate].flatMap((phase) => stagesFor(phase, doc.flow)))];
     return Object.fromEntries(loadGuidelines(guidelinesDir, stages).map((g) => [g.path, g.sha256]));
@@ -515,12 +552,13 @@ export function openEngine(options: EngineOptions): Engine {
       if (record.status === 'SUCCEEDED' || record.status === 'SKIPPED') {
         if (phase === 'service_fit' || phase === 'service_check') {
           if (doc.service?.questions?.some((q) => !q.answer)) return { kind: 'ask', waitingFor: 'service_questions' };
-          // Unsure is no advice to decide on. The check after the requirements always has an answer.
-          if (doc.service && !doc.service.decision && doc.service.recommendation.action !== 'unsure') return { kind: 'ask', waitingFor: 'service_decision' };
+          // It is decided at G1. Requirements that were approved before that was so leave it to be asked for on its own.
+          if (phase === 'service_check' && doc.gates.G1 && doc.service && !doc.service.decision) return { kind: 'ask', waitingFor: 'service_decision' };
         }
         if (phase === 'specify' && !doc.questions?.items.every((q) => q.answer)) return { kind: 'ask', waitingFor: 'questions' };
+        if (phase === 'architecture_assess' && record.status !== 'SKIPPED' && doc.architecture_questions?.some((q) => !q.answer)) return { kind: 'ask', waitingFor: 'architecture_questions' };
         if (phase === 'architecture_assess' && record.status !== 'SKIPPED' && !doc.architecture?.selection) return { kind: 'ask', waitingFor: 'architecture_selection' };
-        const gate = GATE_AFTER[phase];
+        const gate = gateAfter(doc, phase);
         if (gate && !doc.gates[gate]) {
           try {
             guidelineHashes(doc, gate);
@@ -534,11 +572,15 @@ export function openEngine(options: EngineOptions): Engine {
       }
       if (phase === 'verification') {
         if (doc.state === 'RUNNING') return { kind: 'begin_verification' };
-        if (record.status === 'FAILED' && record.error_class === 'verification_failed') return { kind: 'verification_failed' };
+        if (record.status === 'FAILED' && record.error_class === 'verification_failed') {
+          if (doc.repeats_pass && doc.passes.used < doc.passes.max) return { kind: 'block', reason: `Pass ${doc.passes.used} failed in the same way as pass ${doc.repeats_pass}, so no more money is spent on it. Say what should be done differently, or cancel.` };
+          return { kind: 'verification_failed' };
+        }
       }
-      // The approved requirements need no backend, so there is no service to look for.
+      // The requirements need no backend, so there is no service to look for.
       if (phase === 'service_check' && !rolesOf(doc).includes('backend') && (record.status === 'PENDING' || record.status === 'STALE')) return { kind: 'no_service_check' };
       if (doc.mode === 'live' && !options.liveRunner) return { kind: 'block', reason: NO_LIVE_RUNNER };
+      if (USES_TABLES.has(phase) && !doc.tables?.approved && readsTables(doc)) return { kind: 'ask', waitingFor: 'existing_tables' };
       if (record.status === 'FAILED') {
         if (record.error_class === 'needs_person') return { kind: 'block', reason: record.error ?? `${phase} needs a person to look at it` };
         const [last, previous] = doc.mode === 'live' ? sql.lastFailures.all(doc.id, phase, record.generation) : [];
@@ -549,9 +591,16 @@ export function openEngine(options: EngineOptions): Engine {
       if (phase === 'implementation' && !doc.passes.current_counted && doc.passes.used >= doc.passes.max) {
         return { kind: 'block', reason: `all ${doc.passes.max} implementation passes have been used` };
       }
+      if (phase === 'implementation' && doc.mode === 'live' && options.buildSetup && doc.setup?.ready_for !== record.generation) return { kind: 'check_setup' };
       return { kind: 'run', phase };
     }
     return { kind: 'finish' };
+  }
+
+  /** Something else is tried from here on, so what failed before is no measure for it. */
+  function forgetFailures(doc: IterationDoc): void {
+    if (doc.failed_passes) doc.failed_passes = [];
+    doc.repeats_pass = null;
   }
 
   /** Marks `target` and everything after it as needing to run again, and withdraws the approvals that covered them. */
@@ -571,18 +620,25 @@ export function openEngine(options: EngineOptions): Engine {
     if (from <= order.indexOf('specify')) doc.questions = null;
     if (from <= order.indexOf('architecture_assess')) {
       doc.architecture = null;
+      if (doc.architecture_questions) doc.architecture_questions = null;
       doc.inherited_architecture = null;
     }
     if (from <= order.indexOf('requirements')) {
       doc.impact = null;
       // What a person chose stands. What was read from the requirements is read again.
       if (doc.scope?.decided_by === 'requirements') delete doc.scope;
+      else if (doc.scope?.data?.decided_by === 'requirements') delete doc.scope.data;
+      // That no service is needed was the engine's own conclusion from them.
+      if (doc.service?.decision?.actor_id === ENGINE_ACTOR.id) doc.service.decision = null;
     }
+    forgetFailures(doc);
     if (target === 'discovery') doc.baseline = null;
+    if (doc.table_changes && ALL_PHASES.indexOf(target) <= ALL_PHASES.indexOf(doc.table_changes.phase)) doc.table_changes = null;
+    doc.correction = null;
     doc.passes.current_counted = false;
   }
 
-  function applyNonPhaseAction(id: string, action: Exclude<NextAction, { kind: 'idle' } | { kind: 'run' }>): void {
+  function applyNonPhaseAction(id: string, action: Exclude<NextAction, { kind: 'idle' } | { kind: 'run' } | { kind: 'check_setup' }>): void {
     atomically(() => {
       const doc = load(id);
       // Re-derive inside the transaction: a command may have landed since the scheduler looked.
@@ -613,7 +669,7 @@ export function openEngine(options: EngineOptions): Engine {
           break;
         case 'open_gate': {
           const hashes: Record<string, string> = {};
-          // The service advice is decided on apart from the gates, so none of them asks for it.
+          // The advice is on the page of G1 itself, with the decision, so no gate asks for its file to be read.
           for (const [phase, artifact] of Object.entries(doc.artifacts)) if (phase !== 'service_fit' && phase !== 'service_check') hashes[artifact.path] = artifact.sha256;
           doc.gate = { id: action.gate, opened_at: now(), artifact_hashes: hashes, guideline_hashes: guidelineHashes(doc, action.gate) };
           move(doc, 'open_gate', ENGINE_ACTOR, [], { gate_id: action.gate });
@@ -659,18 +715,114 @@ export function openEngine(options: EngineOptions): Engine {
     });
   }
 
+  /** The repositories the approved plan changes. */
+  function plannedRoles(doc: IterationDoc): RepositoryRole[] {
+    const planned = new Set(plannedPackages(doc).map((p) => p.repository));
+    return planned.size > 0 ? [...planned].sort() : rolesOf(doc);
+  }
+
+  /** Work on data that exists already, for which this service can read the tables. */
+  const readsTables = (doc: IterationDoc): boolean => doc.mode === 'live' && Boolean(options.readTables) && Boolean(doc.gates.G1) && rolesOf(doc).includes('backend') && dataOf(doc) === 'existing';
+
+  async function currentTables(doc: IterationDoc): Promise<SchemaStructure> {
+    const row = sql.getWorkspace.get(doc.workspace_id);
+    const profile = row ? (JSON.parse(row.doc) as Workspace).oracle_profile : null;
+    if (!profile) throw new EngineError('invalid', 'This workspace has no Oracle database linked. Add the schema first.');
+    if (!options.readTables) throw new EngineError('invalid', 'This service cannot read the tables of a database.');
+    return ordered(SchemaStructure.parse(await options.readTables(doc.workspace_id, profile)));
+  }
+
+  /** Reads a stored structure, and never one that was changed outside the engine. */
+  function storedTables(reading: TablesReading): SchemaStructure {
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(resolveInside(options.dataDir, reading.path));
+    } catch {
+      throw new PhaseBlockedError(`Cannot read ${reading.path}. Restore the recorded file before unblocking.`);
+    }
+    if (sha256(bytes) !== reading.sha256) throw new PhaseBlockedError(`${reading.path} changed outside the engine. Restore the recorded file before unblocking.`);
+    return SchemaStructure.parse(JSON.parse(bytes.toString('utf8')));
+  }
+
+  function tablesView(doc: IterationDoc): TablesView | null {
+    const { found, approved, shared } = doc.tables ?? {};
+    const shown = found ?? approved;
+    if (!shown || !shared) return null;
+    const structure = storedTables(shown);
+    return {
+      shared, fingerprint: shown.fingerprint, read_at: shown.read_at, structure, approved: approved?.fingerprint === shown.fingerprint,
+      differences: approved ? differences(storedTables(approved), structure) : [],
+      migrations: doc.baseline?.migrations ?? null,
+    };
+  }
+
+  /** What the build needs, and whether the existing tables are still the ones it was designed for. */
+  async function setupRows(doc: IterationDoc, look: NonNullable<EngineOptions['buildSetup']>): Promise<SetupRow[]> {
+    const rows = await look(doc.workspace_id, plannedRoles(doc), dataOf(doc));
+    const approved = doc.tables?.approved;
+    // Without a connection there is a row about that already.
+    if (!approved || !readsTables(doc) || rows.some((r) => r.id === 'database' && !r.ok)) return rows;
+    const row = (fix: SetupRow['fix'], detail: string): SetupRow => ({ id: 'tables', group: 'database', fix, ok: detail === '', label: 'Existing tables', detail });
+    try {
+      const current = await currentTables(doc);
+      const changed = current.schema === approved.schema ? differences(storedTables(approved), current) : [`The workspace now uses the schema ${current.schema}, and ${approved.schema} was approved.`];
+      const more = changed.length > 3 ? ` And ${changed.length - 3} more.` : '';
+      return [...rows, row('tables', changed.length > 0 ? `They changed since you approved them. ${changed.slice(0, 3).join(' ')}${more}` : '')];
+    } catch (e) {
+      return [...rows, row('look', `They could not be compared with what you approved. ${e instanceof Error ? e.message : String(e)}`)];
+    }
+  }
+
+  /** Looks whether the build can begin. If something is missing a person is asked, and nothing has been spent on it. */
+  async function checkSetup(id: string): Promise<void> {
+    const look = options.buildSetup;
+    if (!look) return;
+    const before = load(id);
+    running.set(id, new AbortController());
+    let missing: SetupRow[] = [];
+    let failure: string | null = null;
+    try {
+      missing = (await setupRows(before, look)).filter((r) => !r.ok);
+    } catch (e) {
+      failure = `It could not be checked whether everything is ready for the build: ${e instanceof Error ? e.message : String(e)}`;
+    } finally {
+      running.delete(id);
+    }
+    if (closed) return;
+    atomically(() => {
+      const doc = load(id);
+      // It may have been paused or canceled, or moved to another workspace, while this was looked up.
+      if (nextAction(doc).kind !== 'check_setup' || doc.workspace_id !== before.workspace_id) return;
+      if (failure) {
+        doc.blocker = failure;
+        move(doc, 'block', ENGINE_ACTOR, [], { reason: failure });
+      } else if (missing.length > 0) {
+        doc.setup = { ready_for: null, asked: true };
+        doc.waiting_for = 'build_setup';
+        move(doc, 'ask_clarification', ENGINE_ACTOR, [], { kind: 'build_setup', missing: missing.map((r) => r.id) });
+      } else {
+        doc.setup = { ready_for: doc.phases.implementation.generation, asked: doc.setup?.asked ?? false };
+        doc.revision += 1;
+        emit(doc, 'build.ready', ENGINE_ACTOR);
+      }
+      save(doc);
+    });
+  }
+
   /** From the words of the request and of any correction to it. */
-  function simulatedScope(doc: IterationDoc): NonNullable<IterationDoc['scope']> {
+  function simulatedScope(doc: IterationDoc): Scope {
     const corrections = (doc.overrides ?? []).filter((o) => o.target_phase === 'requirements').map((o) => o.comment);
     const last = corrections.length > 0 ? scopeFromText(corrections.join('\n')) : null;
-    return last && last.builds !== 'both' ? last : scopeFromText([doc.title, doc.requirements, ...corrections].join('\n'));
+    const found = last && last.builds !== 'both' ? last : scopeFromText([doc.title, doc.requirements, ...corrections].join('\n'));
+    const builds = doc.scope?.decided_by === 'person' ? doc.scope.builds : found.builds;
+    return scopeWith(doc.scope, { ...found, because: causesIn(doc.requirements, builds), data: dataFromText([doc.requirements, ...corrections].join('\n'), doc.flow) });
   }
 
   async function simulatePhase(doc: IterationDoc, phase: PhaseName, generation: number): Promise<Outcome> {
     if (options.phaseDelayMs) await new Promise((r) => setTimeout(r, options.phaseDelayMs));
     await options.hooks?.beforeSideEffect?.(phase);
     const path = `artifacts/${doc.id}/${phase}.g${generation}.md`;
-    const scoped = doc.scope ? doc : { ...doc, scope: simulatedScope(doc) };
+    const scoped = doc.scope && (phase !== 'requirements' || doc.scope.data) ? doc : { ...doc, scope: simulatedScope(doc) };
     const fit = phase === 'service_fit' || phase === 'service_check' ? simulatedFit(
       { ...doc, preferred: doc.preferred_service, frontend_only: scoped.scope?.builds === 'frontend' }, catalogue.offeredTo(doc.mode),
       phase === 'service_check' ? { requirements: statements(doc.requirements), answers: (doc.service?.questions ?? []).map((q) => q.answer?.text ?? '') } : undefined,
@@ -717,7 +869,7 @@ export function openEngine(options: EngineOptions): Engine {
         throw new PhaseBlockedError(`Cannot read ${artifact.path}. Restore the recorded file before unblocking.`);
       }
       if (sha256(bytes) !== artifact.sha256) {
-        throw new PhaseBlockedError(`${artifact.path} changed outside the engine. Restore the recorded file before unblocking. Use Fix at a gate to request changes.`);
+        throw new PhaseBlockedError(`${artifact.path} changed outside the engine. Restore the recorded file before unblocking. Use Request fix at a review to ask for changes.`);
       }
       inputs[phase] = bytes.toString('utf8');
     }
@@ -735,7 +887,7 @@ export function openEngine(options: EngineOptions): Engine {
     let output = savedOutput(phase, path, sidecar);
     const sideEffect = output ? 'reconciled' : 'written';
     if (!output) {
-      output = parsePhaseOutput(phase, await runner.run({ doc, phase, generation, inputs, findings: doc.findings ?? null, signal, agents: agentRuns(doc.id, phase), ...(CATALOGUE_PHASES.has(phase) ? { catalogue: catalogueFor(doc) } : {}) }));
+      output = parsePhaseOutput(phase, await runner.run({ doc, phase, generation, inputs, findings: doc.findings ?? null, signal, agents: agentRuns(doc.id, phase), ...(CATALOGUE_PHASES.has(phase) ? { catalogue: catalogueFor(doc) } : {}), ...(doc.tables?.approved && readsTables(doc) ? { tables: structureText(storedTables(doc.tables.approved)) } : {}) }));
       if (closed) throw new Error('the engine closed while this phase was running');
       const absolute = resolveInside(options.dataDir, path);
       mkdirSync(dirname(absolute), { recursive: true });
@@ -804,14 +956,27 @@ export function openEngine(options: EngineOptions): Engine {
         record.error_class = 'verification_failed';
         record.error = verdict.findings;
         doc.findings = verdict.findings;
-        movePhase(doc, phase, 'fail', [], { attempt, error_class: 'verification_failed' });
+        const keys = outcome.output?.verification?.failed;
+        if (keys && keys.length > 0) {
+          const passes = (doc.failed_passes ??= []);
+          passes.push({ pass: doc.passes.used, keys });
+          const earlier = repeats(passes.map((p) => p.keys));
+          doc.repeats_pass = earlier === null ? null : passes[earlier]?.pass ?? null;
+        } else doc.repeats_pass = null;
+        movePhase(doc, phase, 'fail', [], { attempt, error_class: 'verification_failed', ...(doc.repeats_pass ? { repeats_pass: doc.repeats_pass } : {}) });
       } else {
         record.error_class = null;
         record.error = null;
-        if (phase === 'verification') doc.findings = null;
+        if (phase === 'verification') {
+          doc.findings = null;
+          forgetFailures(doc);
+        }
         if (phase === 'service_fit' && outcome.output?.service_fit) {
           const fit = outcome.output.service_fit;
+          // The code of its own product is read before the requirements are written. That of another waits until a person confirms it.
+          const own = fit.action === 'enhance' ? catalogue.offeredTo(doc.mode).find((s) => s.id === fit.service_id && s.workspace_id === doc.workspace_id) : undefined;
           doc.service = { recommendation: fit, first: fit, decision: null, ...(fit.action === 'unsure' && fit.questions.length > 0 ? { questions: fit.questions.map((q) => ({ ...q, answer: null })) } : {}) };
+          if (own) studyExisting(doc, own.id, false);
         }
         if (phase === 'service_check' && outcome.output?.service_fit) {
           const fit = outcome.output.service_fit;
@@ -822,11 +987,25 @@ export function openEngine(options: EngineOptions): Engine {
         }
         if (phase === 'merge') publishServices(doc, outcome.output?.delivered);
         if (phase === 'specify' && outcome.output?.questions) doc.questions = { items: outcome.output.questions.map((q) => ({ ...q, answer: null })) };
-        if (phase === 'architecture_assess' && outcome.output?.recommendation) doc.architecture = { recommendation: outcome.output.recommendation, selection: null };
-        if (phase === 'requirements' && !doc.scope) {
+        if (phase === 'architecture_assess' && outcome.output?.recommendation) {
+          doc.architecture = { recommendation: outcome.output.recommendation, selection: null };
+          // Asked once. Whatever a second assessment would still like to know does not hold the work up again.
+          const asked = outcome.output.questions ?? [];
+          if (!doc.architecture_questions && asked.length > 0) doc.architecture_questions = asked.map((q) => ({ ...q, answer: null }));
+        }
+        if (phase === 'requirements') {
           const found = outcome.output?.scope;
-          if (found) doc.scope = { ...found, decided_by: 'requirements' };
+          if (found) doc.scope = scopeWith(doc.scope, { ...found, because: found.because as Scope['because'] });
           else if (doc.mode !== 'live') doc.scope = simulatedScope(doc);
+        }
+        const correction = outcome.output?.correction;
+        const reviewed = gateAfter(doc, phase);
+        if (reviewed) doc.correction = correction ? { gate: reviewed, ...correction } : null;
+        if (phase === 'architecture_design' || (phase === 'planning' && outcome.output?.table_changes)) {
+          const before = new Set(doc.tables?.approved?.names ?? []);
+          // New tables are part of the design. Only a table that was there before is approved on its own.
+          const changes = (outcome.output?.table_changes ?? []).map((c) => ({ ...c, table: tableName(c.table) })).filter((c) => before.has(c.table));
+          doc.table_changes = doc.tables?.approved ? { phase, changes } : null;
         }
         if (phase === 'discovery') doc.baseline = outcome.output?.baseline ?? { database: 'unknown' };
         if (phase === 'requirements' && doc.flow === 'defect_fix') doc.impact = outcome.output?.impact ?? (doc.mode === 'live' ? null : simulatedImpact());
@@ -838,6 +1017,8 @@ export function openEngine(options: EngineOptions): Engine {
     });
   }
 
+  /** Everything that is written or built with the existing tables in mind. */
+  const USES_TABLES: ReadonlySet<PhaseName> = new Set(['specify', 'clarify_apply', 'architecture_assess', 'architecture_design', 'planning', 'implementation']);
   const CATALOGUE_PHASES: ReadonlySet<PhaseName> = new Set(['service_fit', 'service_check', 'architecture_assess', 'architecture_design']);
 
   /** What exists and what is being built, for the architect. */
@@ -931,7 +1112,10 @@ export function openEngine(options: EngineOptions): Engine {
           const stopped = stagesOf(doc).filter((phase) => doc.phases[phase].status === 'FAILED');
           if (stopped.length === 0) throw new EngineError('invalid', 'no phase of this iteration has stopped, so there is nothing to give this answer to');
           for (const phase of stopped) (doc.overrides ??= []).push({ target_phase: phase, comment: command.note, actor_id: actor.id, actor_role: actor.role, timestamp: now() });
+          // It stopped at the check, but the next pass is what has to do something else.
+          if (doc.repeats_pass) (doc.overrides ??= []).push({ target_phase: 'implementation', comment: command.note, actor_id: actor.id, actor_role: actor.role, timestamp: now() });
         }
+        if (doc.repeats_pass) forgetFailures(doc);
         move(doc, 'unblock', actor, ['blocker_resolved', 'previous_state_recorded']);
         doc.blocker = null;
         // A person looked at it and chose to continue: failed phases get a fresh set of attempts.
@@ -951,8 +1135,16 @@ export function openEngine(options: EngineOptions): Engine {
         if (!question) throw new EngineError('not_found', `question ${command.question_id} does not exist`);
         question.answer = { text: command.answer.trim(), actor_id: actor.id, timestamp: now() };
         if (asked.every((q) => q.answer)) {
+          const again = doc.waiting_for === 'architecture_questions';
           doc.waiting_for = null;
           move(doc, 'clarifications_answered', actor, ['no_open_questions']);
+          if (again) {
+            // The recommendation was made without these answers, so it is made again. Nothing else ran on it yet.
+            movePhase(doc, 'architecture_assess', 'invalidate', ['upstream_changed']);
+            doc.phases.architecture_assess.generation += 1;
+            Reflect.deleteProperty(doc.artifacts, 'architecture_assess');
+            doc.architecture = null;
+          }
         } else {
           doc.revision += 1;
           emit(doc, 'clarification.answered', actor, { question_id: question.id });
@@ -982,19 +1174,41 @@ export function openEngine(options: EngineOptions): Engine {
         if (!result.ok) throw new EngineError('invalid', result.message);
         const { choice } = result;
         const from = doc.workspace_id;
-        const moved = moveToService(doc, choice);
-        studyExisting(doc, choice, moved);
-        doc.service.decision = { ...choice, actor_id: actor.id, timestamp: now() };
-        delete doc.service.earlier;
+        const moved = settleService(doc, choice, actor);
         doc.waiting_for = null;
         move(doc, 'clarifications_answered', actor, ['no_open_questions'], { kind: 'service_decision', action: choice.action, followed_advice: choice.followed_advice, ...(choice.service ? { service_id: choice.service.id } : {}), ...(moved ? { moved_from: from } : {}) });
         break;
       }
+      case 'approve_tables': {
+        const { tables } = doc;
+        if (doc.state !== 'WAITING_CLARIFICATION' || (doc.waiting_for !== 'existing_tables' && doc.waiting_for !== 'build_setup') || !tables?.found) throw new EngineError('conflict', 'this iteration has no tables waiting for approval');
+        if (tables.found.fingerprint !== command.fingerprint) throw new EngineError('conflict', 'The tables were read again since you looked at them. Look at them once more.');
+        if (tables.found.names.length === 0) throw new EngineError('policy', `No table of ${tables.found.schema} can be seen. Check the name of the schema, and that the user who signs in may read its tables.`);
+        if (command.redesign && doc.waiting_for !== 'build_setup') throw new EngineError('invalid', 'there is no design yet');
+        const first = doc.waiting_for === 'existing_tables';
+        tables.approved = { ...tables.found, actor_id: actor.id, timestamp: now() };
+        const detail = { kind: 'existing_tables', schema: tables.found.schema, tables: tables.found.names.length, fingerprint: tables.found.fingerprint };
+        if (first || command.redesign) {
+          if (command.redesign) invalidateFrom(doc, stagesOf(doc).includes('architecture_design') && doc.phases.architecture_design.status === 'SUCCEEDED' ? 'architecture_design' : 'planning');
+          doc.waiting_for = null;
+          move(doc, 'clarifications_answered', actor, ['no_open_questions'], detail);
+        } else {
+          doc.revision += 1;
+          emit(doc, 'tables.approved', actor, detail);
+        }
+        break;
+      }
+      case 'start_build':
+        if (doc.state !== 'WAITING_CLARIFICATION' || doc.waiting_for !== 'build_setup') throw new EngineError('conflict', 'this iteration is not waiting for its build to be started');
+        doc.waiting_for = null;
+        move(doc, 'clarifications_answered', actor, ['no_open_questions'], { kind: 'build_setup' });
+        break;
       case 'decide_gate':
         decide(actor, doc, command.gate_id, command.decision);
         break;
       case 'capture_fix': {
         move(doc, 'capture_fix', actor, ['diff_captured']);
+        forgetFailures(doc);
         const verification = doc.phases.verification;
         verification.generation += 1;
         verification.error = null;
@@ -1004,6 +1218,7 @@ export function openEngine(options: EngineOptions): Engine {
       case 'authorize_new_run': {
         move(doc, 'authorize_new_run', actor, ['bounded_budget_given'], { passes_max: doc.passes.max + 1 });
         doc.passes.max += 1;
+        doc.repeats_pass = null;
         doc.passes.current_counted = false;
         movePhase(doc, 'implementation', 'invalidate', ['upstream_changed']);
         doc.phases.implementation.generation += 1;
@@ -1037,7 +1252,7 @@ export function openEngine(options: EngineOptions): Engine {
 
   /** The questions a person is asked right now, if any. */
   function askedOf(doc: IterationDoc): Question[] | null {
-    return (doc.waiting_for === 'questions' ? doc.questions?.items : doc.waiting_for === 'service_questions' ? doc.service?.questions : null) ?? null;
+    return (doc.waiting_for === 'questions' ? doc.questions?.items : doc.waiting_for === 'architecture_questions' ? doc.architecture_questions : doc.waiting_for === 'service_questions' ? doc.service?.questions : null) ?? null;
   }
 
   /** The code of a service is in its own workspace, so that is where work on it happens. Nothing was written elsewhere yet. */
@@ -1065,7 +1280,7 @@ export function openEngine(options: EngineOptions): Engine {
   }
 
   /** Code that was there before is read, and its baseline approved, before a change to it is planned. A fix goes without. */
-  function studyExisting(doc: IterationDoc, choice: ServiceChoice, moved: boolean): void {
+  function studyExisting(doc: IterationDoc, serviceId: string | undefined, moved: boolean): void {
     const read = 'discovery' in doc.phases;
     if (read && moved && doc.phases.discovery.status !== 'PENDING') {
       // What was read is the code of the workspace it came from.
@@ -1075,7 +1290,7 @@ export function openEngine(options: EngineOptions): Engine {
       delete doc.gates.G0;
       doc.baseline = null;
     }
-    if (read || !choice.service || doc.flow === 'defect_fix' || !holdsExistingCode(catalogue.detail(choice.service.id))) return;
+    if (read || !serviceId || doc.flow === 'defect_fix' || !holdsExistingCode(catalogue.detail(serviceId))) return;
     doc.flow = 'brownfield';
     doc.phases.discovery = freshPhase();
     if (doc.service) doc.service.adds_baseline = true;
@@ -1084,6 +1299,46 @@ export function openEngine(options: EngineOptions): Engine {
     for (const [gate, record] of Object.entries(doc.gates) as [GateId, NonNullable<IterationDoc['gates'][GateId]>][]) {
       if (record.guideline_hashes) record.guideline_hashes = { ...guidelineHashes(doc, gate), ...record.guideline_hashes };
     }
+  }
+
+  /** Records where the work belongs, and brings it there. Returns whether it went to another workspace. */
+  function settleService(doc: IterationDoc, choice: ServiceChoice, actor: Actor): boolean {
+    if (!doc.service) throw new Error(`${doc.id} has no service advice to decide on`);
+    const moved = moveToService(doc, choice);
+    studyExisting(doc, choice.service?.id, moved);
+    doc.service.decision = { ...choice, actor_id: actor.id, timestamp: now() };
+    delete doc.service.earlier;
+    return moved;
+  }
+
+  /** A person says what the work needs. The requirements are then written again for exactly that. */
+  function setNeeds(doc: IterationDoc, target: string, needs: { builds: Scope['builds']; data: DataNeed }, reason: string): void {
+    if (target !== 'requirements') throw new EngineError('invalid', 'what the work needs is part of the requirements, so send it back to them');
+    const { builds } = needs;
+    const need = builds === 'frontend' ? 'none' : needs.data;
+    // What stays as it was keeps the requirement that causes it.
+    doc.scope = { builds, decided_by: 'person', reason, data: { need, because: doc.scope?.data?.need === need ? doc.scope.data.because : reason, decided_by: 'person' } };
+    // It began without a backend, so nobody has looked yet which service the work belongs in.
+    if (builds !== 'frontend' && !doc.phases.service_check && !doc.service?.decision && catalogue.offeredTo(doc.mode).length > 0) doc.phases.service_check = freshPhase();
+    setSource(doc);
+  }
+
+  /** Approving the requirements also settles where the work belongs: as the architect advises, unless a person says otherwise. */
+  function settleAtG1(doc: IterationDoc, actor: Actor, input: ServiceDecisionInput | undefined): void {
+    const { service } = doc;
+    if (!service || doc.phases.service_check?.status !== 'SUCCEEDED') {
+      if (input) throw new EngineError('invalid', 'there is no service to decide on: the requirements need none, or it was settled when the iteration was created');
+      return;
+    }
+    if (service.decision && !input) return;
+    const { action, service_id, new_name } = service.recommendation;
+    const wanted = input ?? { action, ...(service_id ? { service_id } : {}), ...(new_name ? { name: new_name } : {}) };
+    const result = decideService(wanted, service.recommendation, catalogue.offeredTo(doc.mode), doc.workspace_id);
+    if (!result.ok) throw new EngineError('invalid', result.message);
+    const { choice } = result;
+    const from = doc.workspace_id;
+    const moved = settleService(doc, choice, actor);
+    emit(doc, 'service.decided', actor, { action: choice.action, followed_advice: choice.followed_advice, ...(choice.service ? { service_id: choice.service.id } : {}), ...(moved ? { moved_from: from } : {}) });
   }
 
   function approvedArchitecture(doc: IterationDoc): NonNullable<IterationDoc['inherited_architecture']> | null {
@@ -1176,13 +1431,24 @@ export function openEngine(options: EngineOptions): Engine {
   function requireDocumentsRead(doc: IterationDoc): void {
     if (!settingsOf(doc).require_documents_viewed) return;
     const unread = unreadDocuments(doc);
-    if (unread.length > 0) throw new EngineError('policy', `This service is set to require that the documents of a gate are read before it is approved. Read ${unread.map((d) => d.path).join(', ')} first.`);
+    if (unread.length > 0) throw new EngineError('policy', `This service is set to require that the documents of a review are read before it is approved. Read ${unread.map((d) => d.path).join(', ')} first.`);
+  }
+
+  /** A change to a table that was there before is approved by name, and never as part of something larger. */
+  function tablesToApprove(doc: IterationDoc, gateId: GateId, named: string[]): string[] {
+    const here = doc.table_changes && gateAfter(doc, doc.table_changes.phase) === gateId ? doc.table_changes.changes : [];
+    const changed = [...new Set(here.map((c) => c.table))];
+    const missing = changed.filter((t) => !named.includes(t));
+    if (missing.length > 0) throw new EngineError('policy', `This changes tables that were there before. Approve each of them by name: ${missing.join(', ')}.`);
+    const other = named.filter((t) => !changed.includes(t));
+    if (other.length > 0) throw new EngineError('invalid', `This does not change ${other.join(', ')}.`);
+    return changed;
   }
 
   function decide(actor: Actor, doc: IterationDoc, gateId: GateId, decision: Extract<Command, { type: 'decide_gate' }>['decision']): void {
     const open = doc.gate;
     const fixingStaleApproval = decision.action === 'FIX' && doc.state === 'REAPPROVAL_REQUIRED' && doc.reapproval?.gates.some((g) => g.id === gateId);
-    if (!fixingStaleApproval && (doc.state !== 'WAITING_GATE' || open?.id !== gateId)) throw new EngineError('conflict', `${gateId} is not the gate awaiting a decision`);
+    if (!fixingStaleApproval && (doc.state !== 'WAITING_GATE' || open?.id !== gateId)) throw new EngineError('conflict', `${gateId} is not the review awaiting a decision`);
     const rules = policy.gates[gateId];
     const record = { actor_id: actor.id, actor_role: actor.role, timestamp: now() };
     const verified = ['gate_revision_matches'];
@@ -1191,24 +1457,31 @@ export function openEngine(options: EngineOptions): Engine {
 
     switch (decision.action) {
       case 'APPROVE':
+        if (doc.correction?.gate === gateId) throw new EngineError('policy', `This cannot be approved, because something approved earlier has to change first: ${doc.correction.comment} Send it back to the requirements.`);
         requireDocumentsRead(doc);
         if (gateId === 'G0' && doc.baseline?.database === 'other' && !decision.comment?.trim()) throw new EngineError('policy', 'This application does not use Oracle. To approve the baseline, name the approved Oracle migration or compatibility plan in the comment.');
+        const tables = tablesToApprove(doc, gateId, decision.tables ?? []);
         if (decision.omit?.length) omitStages(doc, gateId, [...new Set(decision.omit)], record);
         move(doc, 'gate_approve', actor, verified, { gate_id: gateId });
-        doc.gates[gateId] = { status: 'APPROVED', ...record, comment: decision.comment?.trim() || null, ...(open?.guideline_hashes ? { guideline_hashes: open.guideline_hashes } : {}) };
+        doc.gates[gateId] = { status: 'APPROVED', ...record, comment: decision.comment?.trim() || null, ...(open ? { artifact_hashes: open.artifact_hashes } : {}), ...(open?.guideline_hashes ? { guideline_hashes: open.guideline_hashes } : {}), ...(tables.length > 0 ? { tables } : {}) };
+        if (gateId === 'G1') settleAtG1(doc, actor, decision.service);
+        else if (decision.service) throw new EngineError('policy', 'where the work belongs is decided at G1');
         // The requirements were approved before the existing code was read. They are written again only if it changes them.
         if (gateId === 'G0' && doc.baseline?.requirements?.affected && doc.phases.requirements.status === 'SUCCEEDED') invalidateFrom(doc, 'requirements');
         break;
       case 'SKIP':
         if (!rules.skippable) throw new EngineError('policy', rules.skip_forbidden_reason ?? `${gateId} cannot be skipped`);
+        tablesToApprove(doc, gateId, []);
         move(doc, 'gate_skip', actor, [...verified, 'gate_is_skippable', 'skip_record_complete'], { gate_id: gateId });
         doc.gates[gateId] = { status: 'SKIPPED', ...record, comment: null, rationale: decision.rationale, risk: decision.risk, compensating_control: decision.compensating_control };
+        if (gateId === 'G1') settleAtG1(doc, actor, undefined);
         break;
       case 'FIX': {
         if (!rules.fix_targets.includes(decision.target_phase)) throw new EngineError('invalid', `${decision.target_phase} is not a valid Fix target for ${gateId}; choose one of ${rules.fix_targets.join(', ')}`);
         const rerunsImplementation = ALL_PHASES.indexOf(decision.target_phase as PhaseName) <= ALL_PHASES.indexOf('implementation');
         if (rerunsImplementation && doc.passes.used >= doc.passes.max) throw new EngineError('policy', `All ${doc.passes.max} implementation passes have been used, and this Fix would need another. Approve what is here or cancel the iteration.`);
         move(doc, 'gate_fix', actor, [...verified, 'comment_present', 'target_phase_valid'], { gate_id: gateId, target_phase: decision.target_phase, comment: decision.comment });
+        if (decision.needs) setNeeds(doc, decision.target_phase, decision.needs, decision.comment);
         doc.fix = { gate: gateId, target_phase: decision.target_phase as PhaseName, comment: decision.comment };
         (doc.overrides ??= []).push({ ...doc.fix, ...record });
         doc.reapproval = null;
@@ -1223,9 +1496,11 @@ export function openEngine(options: EngineOptions): Engine {
     switch (c?.type) {
       case 'start': case 'pause': case 'resume': case 'cancel': case 'unblock': return c.type;
       case 'answer': return 'clarifications_answered';
+      // The plan and its cost were approved at G4. This starts what was approved.
+      case 'start_build': return 'start';
       case 'defer': return 'defer_clarification';
       // Confirming an architecture is an approval-grade decision.
-      case 'select_architecture': case 'decide_service': return 'gate_approve';
+      case 'select_architecture': case 'decide_service': case 'approve_tables': return 'gate_approve';
       // So is allowing more money to be spent.
       case 'raise_budget': return 'gate_approve';
       case 'reapprove': return 'reapprove';
@@ -1362,6 +1637,8 @@ export function openEngine(options: EngineOptions): Engine {
         for (const j of bundle.jobs) sql.importJob.run(j.id, incoming.id, j.phase, j.generation, j.status, j.error, j.started_at, j.ended_at);
         for (const r of bundle.agent_runs) sql.importRun.run(r.id, incoming.id, r.phase, r.label, r.status, r.cost_usd, r.error, r.started_at, r.ended_at);
         const doc: IterationDoc = { ...incoming, handed_off_at: null, revision: Math.max(incoming.revision, existing?.revision ?? 0) + 1 };
+        // What was in place there may be missing here.
+        if (doc.setup) doc.setup = { ...doc.setup, ready_for: null };
         emit(doc, 'iteration.imported', actor);
         for (const phase of stagesOf(doc)) if (doc.phases[phase].status === 'RUNNING') interruptPhase(doc, phase, 'the package was exported while this phase was running');
         // What waited for a person still waits. What was working starts again only when a person says so.
@@ -1448,7 +1725,7 @@ export function openEngine(options: EngineOptions): Engine {
     recordGateView(actor, iterationId, path) {
       if (actor.role === 'engine' || actor.role === 'worker') throw new EngineError('forbidden', `role ${actor.role} may not record that a document was read`);
       const doc = load(iterationId);
-      if (!doc.gate) throw new EngineError('conflict', `${doc.id} has no gate waiting for a decision, so there is nothing to read for one`);
+      if (!doc.gate) throw new EngineError('conflict', `${doc.id} has no review waiting for a decision, so there is nothing to read for one`);
       const sha = doc.gate.artifact_hashes[path];
       if (sha === undefined) throw new EngineError('invalid', `${path} is not one of the documents of ${doc.gate.id}`);
       if (sql.viewsOf.all(doc.id).some((v) => v.path === path && v.sha256 === sha)) return;
@@ -1495,6 +1772,90 @@ export function openEngine(options: EngineOptions): Engine {
       });
     },
 
+    buildSetup(iterationId) {
+      const doc = load(iterationId);
+      return doc.mode === 'live' && options.buildSetup ? setupRows(doc, options.buildSetup) : Promise.resolve([]);
+    },
+    existingTables: (iterationId) => tablesView(load(iterationId)),
+    async readTables(actor, iterationId, input) {
+      requireRole(actor, 'clarifications_answered');
+      const shared = SharedUse.safeParse(input.shared);
+      if (!shared.success) throw new EngineError('invalid', 'shared: say whether another system uses this schema: yes, no or unknown');
+      const before = load(iterationId);
+      const waits = (doc: IterationDoc) => doc.state === 'WAITING_CLARIFICATION' && (doc.waiting_for === 'existing_tables' || (doc.waiting_for === 'build_setup' && Boolean(doc.tables?.approved)));
+      if (!waits(before)) throw new EngineError('conflict', 'this iteration is not waiting for the existing tables to be read');
+      const changes = oracleChanges.get(before.workspace_id);
+      return whileOccupied(before.workspace_id, async () => {
+        let structure: SchemaStructure;
+        try {
+          structure = await currentTables(before);
+        } catch (e) {
+          if (e instanceof EngineError) throw e;
+          throw new EngineError('conflict', `The tables could not be read. ${e instanceof Error ? e.message : String(e)}`);
+        }
+        const content = `${JSON.stringify(structure, null, 2)}\n`;
+        const fingerprint = fingerprintOf(structure);
+        const path = `artifacts/${iterationId}/existing-tables.${fingerprint.slice(0, 16)}.json`;
+        const absolute = resolveInside(options.dataDir, path);
+        mkdirSync(dirname(absolute), { recursive: true });
+        await writeFileAtomic(absolute, content);
+        return atomically(() => {
+          const doc = load(iterationId);
+          if (!waits(doc)) throw new EngineError('conflict', 'this iteration changed while its tables were read');
+          doc.tables = { shared: shared.data, approved: doc.tables?.approved ?? null, found: { schema: structure.schema, path, sha256: sha256(content), fingerprint, names: structure.tables.map((t) => t.name), read_at: now() } };
+          doc.revision += 1;
+          // Whoever could read them could sign in, so the connection counts as tested.
+          const row = sql.getWorkspace.get(doc.workspace_id);
+          const workspace = row ? JSON.parse(row.doc) as Workspace : null;
+          if (workspace?.oracle_profile && oracleChanges.get(doc.workspace_id) === changes) {
+            const { oracle_profile: profile } = workspace;
+            sql.updateWorkspace.run(JSON.stringify({ ...workspace, oracle_check: { passed: true, checked_at: now(), profile_id: profile.profile_id, detail: `Signed in as ${profile.login_user ?? profile.schema_ref} and read the structure of ${structure.schema}.` } }), workspace.id);
+          }
+          emit(doc, 'tables.read', actor, { schema: structure.schema, tables: structure.tables.length });
+          save(doc);
+          const view = tablesView(doc);
+          if (!view) throw new Error('the tables that were just read are gone');
+          return view;
+        });
+      });
+    },
+    async checks(workspaceId) {
+      const bound = gitlab.repositories(workspaceId);
+      let effective: WorkspaceLiveConfig;
+      let written: WorkspaceLiveConfig;
+      try {
+        effective = readConfig(options.dataDir, workspaceId, bound);
+        written = readConfig(options.dataDir, workspaceId, bound, false);
+      } catch (e) {
+        if (e instanceof PhaseBlockedError) throw new EngineError('conflict', e.message);
+        throw e;
+      }
+      const stored = readChecks(options.dataDir, workspaceId);
+      const sources = readSources(options.dataDir, workspaceId);
+      return Promise.all(ROLES.map(async (role): Promise<ChecksView> => {
+        const remote = effective.repositories[role]?.remote ?? null;
+        const own = answerFor(stored, role, remote);
+        const file = writtenAnswer(written.repositories[role]);
+        const said = own ? { install: own.install, checks: own.checks, place: own.place } : file;
+        const source = sources[role];
+        const proposal = said ?? proposeChecks(role, source ? { files: source.build, manifest: source.build.includes('package.json') ? await readManifest(source.path, source.commit) : null } : { files: [], manifest: starterManifest(role) });
+        // Commands in the file are a better start than a guess, even if the file does not say where they run.
+        const commands = written.repositories[role]?.checks ?? [];
+        return { role, remote, answer: said, decided_by: own ? 'person' : file ? 'file' : null, proposal: said || commands.length === 0 ? proposal : { install: [], checks: commands, place: { kind: 'this_computer' } } };
+      }));
+    },
+    async setChecks(actor, workspaceId, role, raw) {
+      if (actor.role !== 'owner' && actor.role !== 'operator') throw new EngineError('forbidden', `role ${actor.role} may not say how the checks run`);
+      if (role !== 'backend' && role !== 'frontend') throw new EngineError('invalid', 'role must be backend or frontend');
+      const parsed = ChecksInput.safeParse(raw);
+      if (!parsed.success) throw new EngineError('invalid', parsed.error.issues.map((i) => `${i.path.join('.') || 'checks'}: ${i.message}`).join('; '));
+      if (parsed.data.place.kind === 'this_computer' && actor.role !== 'owner') throw new EngineError('forbidden', 'Only an owner can let code that agents wrote run directly on this computer. Choose a container instead.');
+      const before = (await engine.checks(workspaceId)).find((v) => v.role === role);
+      await writeChecks(options.dataDir, workspaceId, role, { ...parsed.data, remote: before?.remote ?? null, actor_id: actor.id, at: now() });
+      atomically(() => emit({ id: null, workspace_id: workspaceId, revision: 0 }, 'checks.changed', actor, { role, place: parsed.data.place.kind, install: parsed.data.install, checks: parsed.data.checks }, false));
+      return engine.checks(workspaceId);
+    },
+
     changes(iterationId) {
       const doc = load(iterationId);
       if (doc.mode !== 'live') return Promise.resolve(simulatedChanges(doc));
@@ -1504,6 +1865,11 @@ export function openEngine(options: EngineOptions): Engine {
     work(iterationId) {
       const doc = load(iterationId);
       return { budget: budgetOf(doc), runs: sql.runs.all(doc.id), attempts: sql.jobRows.all(doc.id), packages: plannedPackages(doc) };
+    },
+
+    runRecord(iterationId) {
+      const doc = load(iterationId);
+      return runRecord(doc, { jobs: sql.jobRows.all(doc.id), agent_runs: sql.runs.all(doc.id), limit_usd: budgetOf(doc).limit_usd }, sql.eventsOf.all(doc.id).map(eventOf), now());
     },
 
     artifacts(iterationId) {
@@ -1668,7 +2034,7 @@ export function openEngine(options: EngineOptions): Engine {
             const profile = workspace.oracle_profile;
             if (!profile || (profile.oracle_version === oracle.oracle_version && profile.service_name === oracle.service_name && profile.environment === oracle.environment && profile.url === oracle.url)) continue;
             // An address that is no longer shared must not stay behind on the workspace.
-            storeProfile(actor, workspace.id, { schema_version: 1, profile_id: profile.profile_id, schema_ref: profile.schema_ref, credential_ref: profile.credential_ref, ...oracle });
+            storeProfile(actor, workspace.id, { schema_version: 1, profile_id: profile.profile_id, schema_ref: profile.schema_ref, ...(profile.login_user ? { login_user: profile.login_user } : {}), credential_ref: profile.credential_ref, ...oracle });
           }
         }
       });
@@ -1728,7 +2094,7 @@ export function openEngine(options: EngineOptions): Engine {
       const credential_ref = parsed.data.credential_ref ?? workspace.oracle_profile?.credential_ref;
       if (!credential_ref) throw new EngineError('invalid', 'credential_ref: say where the password is kept');
       const slug = workspace.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'workspace';
-      return engine.linkOracleProfile(actor, workspaceId, { schema_version: 1, profile_id: `${slug}-${database.environment}`, ...database, schema_ref: parsed.data.schema_ref, credential_ref });
+      return engine.linkOracleProfile(actor, workspaceId, { schema_version: 1, profile_id: `${slug}-${database.environment}`, ...database, schema_ref: parsed.data.schema_ref, ...(parsed.data.login_user ? { login_user: parsed.data.login_user } : {}), credential_ref });
     },
     async exportPackage(actor, iterationId) {
       if (actor.role === 'engine' || actor.role === 'worker') throw new EngineError('forbidden', `role ${actor.role} may not export a package`);
@@ -1775,11 +2141,7 @@ export function openEngine(options: EngineOptions): Engine {
       });
     },
     events: (after, limit = 1000) =>
-      sql.events.all(after, limit).map((r) => ({
-        schema_version: 1, id: r.id, type: r.type, occurred_at: r.occurred_at, workspace_id: r.workspace_id, iteration_id: r.iteration_id,
-        actor: { id: r.actor_id, role: r.actor_role }, revision: r.revision, simulated: r.simulated === 1,
-        data: JSON.parse(r.data) as Record<string, unknown>,
-      })),
+      sql.events.all(after, limit).map(eventOf),
     onEvent(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -1792,6 +2154,7 @@ export function openEngine(options: EngineOptions): Engine {
         const action = nextAction(doc);
         if (action.kind === 'idle') continue;
         if (action.kind === 'run') await runPhase(doc.id, action.phase);
+        else if (action.kind === 'check_setup') await checkSetup(doc.id);
         else applyNonPhaseAction(doc.id, action);
         return true;
       }

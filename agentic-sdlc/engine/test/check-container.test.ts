@@ -73,7 +73,7 @@ function configure(checks: string[][], container: unknown) {
 
 describe('the container setting', () => {
   it('has no network unless a person turns it on', () => {
-    expect(CheckContainer.parse({ image: 'node:22' })).toEqual({ runtime: 'docker', image: 'node:22', network: 'none' });
+    expect(CheckContainer.parse({ image: 'node:22' })).toEqual({ runtime: 'docker', image: 'node:22', network: 'none', prepare: [] });
   });
   it.each(['--privileged', '-v', 'node:22 --privileged', ''])('does not accept %j as an image', (image) => {
     expect(CheckContainer.safeParse({ image }).success).toBe(false);
@@ -114,6 +114,20 @@ describe('with a stand-in runtime', () => {
     configure([[process.execPath, '-e', `require('fs').writeFileSync(${JSON.stringify(marker)}, '')`]], { image: 'node:22' });
     await run({ containerProgram: standIn(0) });
     expect(existsSync(marker)).toBe(false);
+  });
+  it('installs first, and only the installation may use the network', async () => {
+    configure([['npm', 'test']], { image: 'node:22', prepare: [['npm', 'ci', '--ignore-scripts']] });
+    await run({ containerProgram: standIn(0) });
+    const starts = invoked().filter((args) => args.includes('run'));
+    expect(starts.map((args) => [args.slice(args.indexOf('node:22') + 1).join(' '), args[args.indexOf('--network') + 1]])).toEqual([['ci --ignore-scripts', 'bridge'], ['test', 'none']]);
+  });
+  it('runs no check when the installation fails, and reports what it said', async () => {
+    configure([['npm', 'test']], { image: 'node:22', prepare: [['npm', 'ci']] });
+    const output = await run({ containerProgram: standIn(1, 'lockfile is out of date') });
+    expect(output.verification?.passed).toBe(false);
+    expect(output.verification?.findings).toContain('lockfile is out of date');
+    expect(output.content).toContain('No check of it was run');
+    expect(invoked().filter((args) => args.includes('run'))).toHaveLength(1);
   });
   it('the report says the check ran in a container', async () => {
     configure([['npm', 'test']], { image: 'node:22' });

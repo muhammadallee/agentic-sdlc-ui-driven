@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,6 +47,77 @@ afterEach(async () => {
 });
 
 describe('dc', () => {
+  it('prints the record of a run, for people and as data', async () => {
+    const id = await newIteration();
+    expect((await dc('start', id)).code).toBe(0);
+    await engine.runUntilIdle();
+    const { code, out } = await dc('record', id);
+    expect(code).toBe(0);
+    expect(out).toContain(`# ${id}: Bookmarks`);
+    expect(out).toContain('| Kind | Practice run |');
+    expect(out.trimEnd()).toMatch(/What I would do differently:$/);
+    expect(JSON.parse((await dc('record', id, '--json')).out)).toMatchObject({ iteration_id: id, cost_usd: { spent: 0 } });
+    expect((await dc('record', 'I-9999')).code).not.toBe(0);
+  });
+
+  it('shows the advice about the service with the requirements, and can decide otherwise', async () => {
+    const run = async (title: string, requirements: string, stop: (d: ReturnType<Engine['getIteration']>) => boolean) => {
+      const ws = engine.listWorkspaces()[0]?.id ?? engine.createWorkspace({ id: 'ali', role: 'owner' }, { name: 'Billing' }, { idempotency_key: randomUUID() }).id;
+      const id = engine.createIteration({ id: 'ali', role: 'owner' }, { workspace_id: ws, title, flow: 'feature', requirements }, { idempotency_key: randomUUID() }).iteration_id;
+      const send = (command: Parameters<Engine['execute']>[2]) => engine.execute({ id: 'ali', role: 'owner' }, id, command, { idempotency_key: randomUUID(), expected_revision: engine.getIteration(id).revision });
+      send({ type: 'start' });
+      for (let i = 0; i < 30; i++) {
+        await engine.runUntilIdle();
+        const doc = engine.getIteration(id);
+        if (stop(doc) || doc.state === 'COMPLETED') return id;
+        const rec = doc.architecture?.recommendation;
+        if (doc.waiting_for === 'questions') for (const q of doc.questions?.items ?? []) send({ type: 'answer', question_id: q.id, answer: q.recommended });
+        else if (doc.waiting_for === 'architecture_selection') send({ type: 'select_architecture', selection: { ...(rec?.backend ? { backend: { organization: rec.backend.recommended, topology: rec.topology?.recommended, optional_patterns: [] } } : {}), ...(rec?.frontend ? { frontend: { organization: rec.frontend.recommended } } : {}) } });
+        else if (doc.gate) send({ type: 'decide_gate', gate_id: doc.gate.id, decision: { action: 'APPROVE' } });
+      }
+      throw new Error('it did not get there');
+    };
+    await run('Invoices', 'Expose a REST API for invoices. Customers can download an invoice as a PDF.', () => false);
+    const id = await run('Invoice archive', 'An API to archive an invoice as PDF for customers.', (d) => d.gate?.id === 'G1');
+    expect((await dc('read', id)).out).toMatch(/existing service `invoices`/);
+    expect((await dc('gate', id, 'G1', 'approve', '--no-service', '--extend', 'invoices')).code).toBe(2);
+    expect((await dc('gate', id, 'G1', 'approve', '--new-service', 'Archive')).err).toMatch(/Say why/);
+    expect((await dc('gate', id, 'G1', 'approve', '--new-service', 'Archive', '--reason', 'Another team.')).code).toBe(0);
+    expect(engine.getIteration(id).service?.decision).toMatchObject({ action: 'new', name: 'Archive', reason: 'Another team.' });
+  });
+  it('changes what the work needs, and reads and approves existing tables', async () => {
+    await app.close();
+    engine.close();
+    const table = { name: 'ORDERS', columns: [{ name: 'ID', type: 'NUMBER', nullable: false }], primary_key: ['ID'], unique: [], foreign_keys: [] };
+    engine = openEngine({
+      dataDir,
+      liveRunner: { run: (ctx) => Promise.resolve({ content: `# ${ctx.phase}\n`, ...(ctx.phase === 'requirements' ? { scope: { builds: 'both' as const, reason: 'r' } } : ctx.phase === 'specify' ? { questions: [] } : {}) }) },
+      readTables: () => Promise.resolve({ schema: 'SHOP', tables: [table] }),
+    });
+    app = buildServer({ engine, auth, port: () => port });
+    await app.listen({ host: '127.0.0.1', port: 0 });
+    port = (app.server.address() as { port: number }).port;
+    writeServerFile('owner');
+    const owner = { id: 'ali', role: 'owner' } as const;
+    const key = () => ({ idempotency_key: randomUUID() });
+    const ws = engine.createWorkspace(owner, { name: 'Shop' }, key()).id;
+    engine.linkOracleProfile(owner, ws, { schema_version: 1, profile_id: 'p', oracle_version: '19c', service_name: 'APPDB', environment: 'test', schema_ref: 'SHOP', credential_ref: 'os-keychain:shop' });
+    const id = engine.createIteration(owner, { workspace_id: ws, title: 'Returns', flow: 'feature', requirements: 'Return an order.', mode: 'live' }, key()).iteration_id;
+    await dc('start', id);
+    await engine.runUntilIdle();
+    expect((await dc('gate', id, 'G1', 'fix', '--comment', 'The orders exist.', '--target', 'requirements', '--builds', 'backend', '--data', 'existing')).code).toBe(0);
+    await engine.runUntilIdle();
+    expect(engine.getIteration(id).scope).toMatchObject({ builds: 'backend', data: { need: 'existing', decided_by: 'person' } });
+    await dc('gate', id, 'G1', 'approve');
+    await engine.runUntilIdle();
+    expect((await dc('status', id)).out).toContain('existing tables');
+    expect((await dc('tables', id, 'approve')).err).toMatch(/have not been read/);
+    expect((await dc('tables', id, 'read')).code).toBe(2);
+    expect((await dc('tables', id, 'read', '--shared', 'no')).out).toMatch(/SHOP: 1 tables, not approved yet\nORDERS: ID NUMBER\n.*unknown/);
+    expect((await dc('tables', id, 'approve')).code).toBe(0);
+    expect(engine.getIteration(id).tables?.approved).toMatchObject({ names: ['ORDERS'] });
+    expect((await dc('tables', id)).code).toBe(0);
+  }, 60_000);
   it('read shows the documents of the open gate and counts as reading them, so a service that asks for it lets approval through', async () => {
     engine.setPreferences({ id: 'ali', role: 'owner' }, { require_documents_viewed: true });
     const id = await newIteration();

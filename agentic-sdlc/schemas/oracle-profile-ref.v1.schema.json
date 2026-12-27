@@ -35,6 +35,10 @@
       "type": "string",
       "minLength": 1
     },
+    "login_user": {
+      "type": "string",
+      "minLength": 1
+    },
     "credential_ref": {
       "type": "string",
       "minLength": 1,

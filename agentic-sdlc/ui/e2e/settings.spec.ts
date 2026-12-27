@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { answer, approve, button, createWorkspace, describe, details, question, review, manage } from './helpers.ts';
+import { answer, approve, button, createWorkspace, describe, details, question, review, manage, start } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m6/evidence/screens', import.meta.url));
@@ -52,7 +52,7 @@ test('settings show the limits, the gate rules, the guidelines in force and the 
   await expect(main.getByLabel(/spending per iteration/i)).toHaveValue('10');
   await expect(main.getByLabel(/unattended implementation passes/i)).toHaveValue('3');
   await expect(main.getByLabel(/attempts at a phase that fails/i)).toHaveValue('3');
-  await button(page, 'Gates').click();
+  await button(page, 'Reviews').click();
   await expect(main).toContainText('The final implementation and security gate is mandatory.');
   await button(page, 'Guidelines').click();
   await expect(main).toContainText('global/');
@@ -60,7 +60,7 @@ test('settings show the limits, the gate rules, the guidelines in force and the 
   await button(page, 'Pinned tools').click();
   await expect(main).toContainText('spec-kit');
   await expect(main).toContainText('1.5.1');
-  for (const section of ['GitLab', 'Oracle database', 'Gates', 'Guidelines', 'About you', 'Iteration defaults']) {
+  for (const section of ['GitLab', 'Oracle database', 'Reviews', 'Guidelines', 'About you', 'Iteration defaults']) {
     await button(page, section).click();
     await noAxeViolations(page, `settings, ${section}`);
   }
@@ -71,7 +71,7 @@ test('an owner can make approval wait for the artifacts to be read, and the gate
   await page.goto(url);
   await manage(page, 'Settings');
   await button(page, 'Iteration defaults').click();
-  const toggle = page.getByRole('checkbox', { name: /read every artifact of a gate before approving/i });
+  const toggle = page.getByRole('checkbox', { name: /read every artifact of a review before approving/i });
   await expect(toggle).not.toBeChecked();
   await toggle.check();
   await page.getByLabel(/spending per iteration/i).fill('4');
@@ -83,7 +83,7 @@ test('an owner can make approval wait for the artifacts to be read, and the gate
   await page.reload();
   await manage(page, 'Settings');
   await button(page, 'Iteration defaults').click();
-  await expect(page.getByRole('checkbox', { name: /read every artifact of a gate before approving/i })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: /read every artifact of a review before approving/i })).toBeChecked();
   await expect(page.getByLabel(/spending per iteration/i)).toHaveValue('4');
 
   await manage(page, 'Workspaces');
@@ -99,10 +99,10 @@ test('an owner can make approval wait for the artifacts to be read, and the gate
   await button(page, 'Details').click();
   await expect(page.getByRole('main')).toContainText('Started with a spending limit of $4.00, 2 attempts at a failing phase, and approval waits until each artifact has been read.');
   await button(page, 'Visual Flow').click();
-  await button(page, 'Start').click();
+  await start(page);
   await review(page, 'G1');
   // The artifact is shown when the dialog opens, which counts as reading it, and Approve then works.
-  await expect(page.getByRole('tablist', { name: 'Artifacts in this gate' })).toBeVisible();
+  await expect(page.getByRole('tablist', { name: 'Artifacts in this review' })).toBeVisible();
   await expect(button(page, 'Approve')).toBeEnabled();
   await button(page, 'Approve').click();
   await question(page, 'Q1');
@@ -123,7 +123,7 @@ test('every screen fits a phone without sideways scrolling and stays accessible'
   await fits('new iteration dialog');
   await describe(page, 'Saved links with a fairly long title that has to wrap on a phone', 'People can save links.');
   await button(page, 'Create iteration').click();
-  await button(page, 'Start').click();
+  await start(page);
   await review(page, 'G1');
   await fits('gate dialog');
   await page.keyboard.press('Escape');

@@ -168,9 +168,10 @@ function NextRelease({ workspace, canDecide, onAuthorized }: { workspace: Worksp
       <label className="flex flex-col gap-xs font-label text-label text-foreground max-w-[240px]">Version
         <input className={field} value={version} disabled={busy} onChange={(e) => setVersion(e.target.value)} />
       </label>
-      <p className="font-body text-body-sm text-foreground-muted">Authorizing starts the release. The release notes and their attachments go to a merge request first. After that, once every job above has passed, the changed repositories are tagged and published without asking again.</p>
+      <p className="font-body text-body-sm text-foreground-muted">Authorizing starts the release. The release notes and their attachments go to a merge request first. After that the changed repositories are tagged and published.</p>
+      <p id="authorize-note" className="font-body text-body-sm text-foreground">This publishes without asking again once every job above has passed.</p>
       <div className="flex flex-wrap gap-sm">
-        <button type="button" className={button.primary} disabled={busy || !canDecide || preview.problems.length > 0} onClick={authorize}>Authorize release {version}</button>
+        <button type="button" className={button.primary} aria-describedby="authorize-note" disabled={busy || !canDecide || preview.problems.length > 0} onClick={authorize}>Authorize release {version}</button>
         <button type="button" className={button.secondary} disabled={busy} onClick={() => setShown(null)}>Close</button>
       </div>
     </section>

@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agentic SDLC</title>
+<style>
+*{box-sizing:border-box;min-width:0}body{margin:0;background:#f8fafc;color:#0f172a;font:14px/1.55 "Plus Jakarta Sans","Segoe UI",sans-serif;overflow-wrap:anywhere}
+header,.row,nav,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{background:white;padding:13px 22px;border-bottom:1px solid #e2e8f0;gap:24px}header strong{font-size:17px}header i,header b{background:#eff6ff;color:#1e40af;padding:6px 9px;border-radius:7px;font-style:normal}header b{margin-left:auto;border-radius:50%;font-size:12px}
+footer{background:#17243b;color:white;padding:5px 16px;font-size:12px;justify-content:space-between}footer button,aside button{background:#293951;color:white;border-color:#445570;font-size:12px;padding:5px 10px}
+#layout{display:flex;align-items:flex-start}#product{flex:1}#desk{display:flex}#queue{width:222px;padding:20px 14px;background:white;border-right:1px solid #e2e8f0;min-height:94vh}#queue button{width:100%;margin-bottom:12px;text-align:left}
+main{flex:1;padding:24px;max-width:1140px;margin:auto;margin-top:0}h1,h2,h3,p{margin:0 0 12px}h1{font-size:25px;letter-spacing:-.7px}h2{font-size:19px}h3{font-size:15px}p{color:#475569}small,code,.tag{font:12px/1.6 "JetBrains Mono",Consolas,monospace;color:#64748b}small{display:block;margin-bottom:7px}button,input,textarea,select{font:inherit;color:inherit;border:1px solid #cbd5e1;background:white;border-radius:7px;padding:9px 13px;max-width:100%}button{font-weight:600;cursor:pointer;font-size:13px}button:hover,summary:hover{border-color:#2563eb;color:#2563eb;background:#eff6ff}button.primary{background:#2563eb;color:white;border-color:#2563eb}button.primary:hover{background:#1d4ed8}:focus-visible{outline:3px solid #f59e0b;outline-offset:2px}
+input,textarea,select{display:block;width:100%;margin:6px 0 15px;font-weight:400}textarea{resize:vertical}label{font-weight:600;display:block}input[type=checkbox]{display:inline;width:auto;margin-right:9px}nav{border-bottom:1px solid #e2e8f0;margin-bottom:17px}nav button,header button{border:none;background:none;color:#475569;border-radius:0}nav .on{border-bottom:2px solid #2563eb;color:#2563eb}
+article,section{background:white;border:1px solid #e2e8f0;border-radius:12px;padding:22px;margin-bottom:16px;box-shadow:0 2px 4px #0f172a06}
+#track{display:flex;justify-content:space-between;background:linear-gradient(#cbd5e1,#cbd5e1) center 17px/90% 2px no-repeat;gap:3px}
+#track button{background:none;border:0;padding:0;font-size:11px;flex:1;color:#64748b}#track span{display:grid;place-items:center;background:white;border:1px solid #cbd5e1;border-radius:10px;width:35px;height:35px;margin:0 auto 7px;font-size:18px}
+#track .done span,.good{background:#dcfce7;color:#166534;border-color:#bbf7d0}#track .on span{background:#2563eb;color:white;box-shadow:0 0 0 4px #dbeafe}#track .on{color:#1d4ed8}
+.tag,.selected,.info{background:#eff6ff;color:#1e40af;border-color:#bfdbfe}.tag{display:inline-block;border-radius:5px;padding:3px 8px;margin-bottom:10px}.info,.bad,.warn,.good,.item{padding:12px 15px;border-radius:8px;margin:10px 0}.bad{color:#991b1b;background:#fef2f2}.warn{color:#92400e;background:#fffbeb}.item{background:#f8fafc;border:1px solid #e2e8f0}.item p{margin:4px 0}summary{cursor:pointer;font-weight:600}details{margin:10px 0}article>.row{margin-top:16px}progress{width:100%;accent-color:#2563eb}
+aside{width:318px;position:sticky;top:0;height:100dvh;background:#17243b;color:white;padding:14px 16px;display:flex;flex-direction:column;gap:9px;font-size:13px}aside p,aside small{color:#cbd5e1;margin:0}aside h2{margin:0;font-size:16px}aside textarea{background:#101c30;color:white;border-color:#445570;margin-bottom:0}aside .row{justify-content:space-between}#map{overflow:auto;flex:1;border-block:1px solid #394962;padding:6px 0}#map button{display:block;text-align:left;width:100%;border:none;background:none;padding:4px 9px;color:#d5dfef}#map button:hover,#map .here{background:#314769;color:white}#map .here{box-shadow:inset 3px 0 #60a5fa}#map small{margin:8px;color:#93c5fd;letter-spacing:1px}aside strong{color:#93c5fd}[hidden]{display:none!important}
+@media(max-width:1120px){#queue{display:none}main{padding:16px}}
+@media(max-width:880px){aside{position:fixed;inset:auto 0 0;width:100%;height:88dvh;border-radius:18px 18px 0 0;box-shadow:0 -30vh 0 #0f172a77}header{gap:5px;padding:10px}header strong{font-size:14px}header button{padding:7px}footer{gap:4px;padding:5px 8px;font-size:11px}article,section{padding:14px}#track{display:grid;grid-template-columns:repeat(5,1fr);background:none;row-gap:11px}h1{font-size:21px}}
+</style>
+<div id="layout"><div id="product">
+<footer>Prototype. Nothing here is real and nothing is saved.<button id="toggle">Guide</button></footer>
+<header><strong><i>⬡</i> Agentic SDLC</strong><div id="top"></div><b>AL</b></header>
+<div id="desk"><div id="queue"></div><main id="main"></main></div></div>
+<aside id="guide" aria-label="Flow guide"></aside></div>
+<script>
+const $=id=>document.getElementById(id), mobile=matchMedia('(max-width:880px)')
+const screens=[
+['New iteration',0,'You','','Describe the outcome. Create the iteration to check the request before starting.'],
+['Intake',0,'You','','Start sends the request to the architect. Placement waits here until the needs are clear.'],
+['Requirements · G1',1,'You','1 A10','Agree on what counts as broken. Approval lets the architect check placement again.'],
+['Placement',2,'You','','Decide who owns the change. Today this question is skipped when no backend is needed, as in this example. It is shown here so you can judge it.'],
+['Specification question',3,'You','','Settle one detail before the agent finishes the specification. Answer to review it.'],
+['Specification · G2',3,'You','','Check the behavior before choosing a design. Approve or send it back.'],
+['Architecture question',4,'You','1 A14','This answer changes the design. Answer once to see the recommendation.'],
+['Recommendation',4,'You','1 A14','Compare the benefit with the drawback. Accept or explain a different choice.'],
+['Architecture · G3',4,'You','','Review the chosen design. Approval lets the agent split up the work.'],
+['Plan · G4',5,'You','','Check the tasks and files. Approval sets the scope for the build.'],
+['Where to run checks',6,'You','0 A2','Choose once per repository on this computer. Confirm before implementation starts.'],
+['Build and checks',6,'Agent','','Agents write the code and tests. The engine checks them and sends results to G5 or stops for help.'],
+['Final review · G5',8,'You','1 A12','Compare evidence with G1. Try the page, ask for a fix or approve the merge. Open question: today work with a failed check never gets this far. Should it?'],
+['Preview',8,'You','2 A15','Try saving and deleting a bookmark. Return to G5 to decide.'],
+['Merge',9,'Engine','','Approval starts the merge. Open Releases once it finishes.'],
+['Release',9,'You','R4','Choose a version and authorize publication. Passing jobs publish it automatically.'],
+['Run record',9,'You','0 A6','Compare effort with value. Fill in the four lines after using the result.'],
+['Going in circles',7,'You','0 A4','A repeated failure stops spending. Give new instructions or cancel.'],
+['Fix by hand',7,'You','0 A4','Automatic passes ran out. Bring in a fix or allow another pass.'],
+['Docker stopped',6,'You','','The container is unavailable. Restart Docker before retrying.'],
+['Short road · G1',1,'You','2 A16','Agree to skip specification and architecture for a visual change. A short plan follows.'],
+['Short plan · G4',5,'You','2 A16','Limit edits to appearance. Approve to build and check the actual changes.'],
+['Scope check',7,'Engine','2 A16','Check the files after implementation and before G5. A permission change sends work to specification.'],
+['Back to specification',3,'Agent','2 A16','A permission change needs full review. Remove it or review a wider specification.'],
+['Request a fix',3,'You','','Explain what must change. Send the note to the responsible stage.'],
+['Returned for changes',3,'Agent','','The agent receives your note. Reopen the review when the revision is ready.'],
+['Background notice',8,'Engine','1 A13','The tab counts waiting iterations. Open the notice to return to the decision.'],
+['Different architecture',4,'You','','Explain why another design fits better. Confirm to review the design.'],
+['Canceled',7,'You','','Work has stopped. Return to intake to start again.'],
+['Short review · G5',8,'You','2 A16','The shorter route keeps final approval. Approve to merge.'],
+['Published',9,'Engine','','All jobs passed. Open the record to reflect on the run.']
+]
+const state={request:'A page for my bookmarks. Save a title and address, show newest first and let me delete links. Keep them in this browser after reload. No server or sign-in.',place:'Browser only',duplicate:'Keep both',size:'Hundreds',where:'In a container',version:'1.0.0'},notes={},books=[['Weather','https://weather.example']]
+let at=0,details=false,origin=5,notice=12,short=false,opened=!mobile.matches,historyList=[],box,feedback
+const requirements=[
+['Save a title and address, newest first','The newest title appears last.','The order test found Weather above the newer link.','firstTitle === newestTitle'],
+['Keep bookmarks after reload','A saved link disappears on reload.','The reload test produced no report.','afterReload.includes(savedTitle)'],
+['Open each title at its address','A title points to another address.','The link matched. A changed target failed the test.','link.href === address'],
+['Delete by title and show “No bookmarks yet” when empty','The last deleted title stays visible.','Deletion passed. Leaving the row in place failed the test.','emptyText === "No bookmarks yet"'],
+['Refuse addresses without http:// or https://','An invalid address is saved.','The form refused a bad address. Removing the check failed the test.','countAfterInvalid === countBefore']]
+function el(parent,type,text='',cls=''){const n=document.createElement(type);n.textContent=text;n.className=cls;parent.append(n);return n}
+function btn(parent,label,fn,cls=''){const b=el(parent,'button',label,cls);b.onclick=typeof fn==='number'?()=>go(fn):fn;return b}
+function field(parent,label,key,rows=0,obj=state,options=null){
+ const l=el(parent,'label',label),n=el(l,options?'select':rows?'textarea':'input')
+ if(options)options.forEach(v=>el(n,'option',v))
+ if(rows)n.rows=rows
+ n.value=obj[key]||'';if(options&&n.selectedIndex<0)n.selectedIndex=0;n.oninput=()=>obj[key]=n.value;return n
+}
+function fold(parent,name,body){const d=el(parent,'details');el(d,'summary',name);el(d,'p',body);return d}
+function go(i,back=false){
+ if(!back&&i!==at)historyList.push(at)
+ if(i===24&&[2,5,8,9,12,29].includes(at))origin=at
+ if(i===26&&screens[at][2]==='You'&&at!==0&&at!==16)notice=at
+ if([20,21,22,23,29].includes(i))short=true
+ else if(i<=13&&!([11,12].includes(i)&&short&&at===23))short=false
+ at=i;details=false;if(mobile.matches)opened=false;render();window.scrollTo(0,0)
+}
+function previous(){go(historyList.pop()??Math.max(0,at-1),true)}
+function next(){go(({13:14,15:30,16:0,17:11,18:11,19:11,22:29,23:5,24:25,25:origin,26:notice,27:8,28:0,29:14,30:16})[at]??at+1)}
+function guideView(){
+ const g=$('guide'),s=screens[at];g.hidden=!opened;$('toggle').textContent=opened?'Hide guide':'Guide'
+ $('product').inert=mobile.matches&&opened
+ if(!opened)return
+ g.replaceChildren()
+ let r=el(g,'div','','row');el(r,'h2','Flow guide');btn(r,'Close ×',toggle)
+ r=el(g,'div','','row');btn(r,'← Back',previous);el(r,'strong','Who acts: '+s[2]);btn(r,'Next →',next,'primary')
+ el(g,'b',s[0]);const added={2:'what “broken” means, for each requirement',7:'one recommendation with its drawback',12:'a result for each requirement',15:'the sentence at the button',18:'the old failure is named'}[at],when=s[3]==='R4'?'R4, any time':'stage '+s[3].replace(' ',', ');el(g,'small',!s[3]?'Exists today':added?'Exists today. New: '+added+' ('+when+')':'Planned, '+when)
+ el(g,'p',s[4])
+ const m=el(g,'div');m.id='map'
+ ;[...Array(16).keys(),30,16,17,18,19,20,21,22,23,29,24,25,26,27,28].forEach((i,j)=>{
+ if(j===0||j===18)el(m,'small',j?'SIDE ROADS':'MAIN LINE')
+ const b=btn(m,(i===at?'●  ':j<18?String(j+1).padStart(2,'0')+'   ':'↳  ')+screens[i][0],i,i===at?'here':'')
+ if(i===at)b.setAttribute('aria-current','step')
+ })
+ field(g,'Your note on this step',at,2,notes)
+ btn(g,'Copy all notes',e=>{
+ const t=el(g,'textarea');t.setAttribute('aria-label','Notes to copy');t.rows=4
+ t.value=screens.map((s,i)=>notes[i]?.trim()?s[0]+'\n'+notes[i]:null).filter(Boolean).join('\n\n')||'No notes yet.'
+ t.select();try{if(document.execCommand('copy')){t.remove();e.target.textContent='Copied ✓';return}}catch{}
+ e.target.textContent='Copy the selected text';t.focus();t.select()
+ })
+ const current=m.querySelector('.here');m.scrollTop=current.offsetTop-m.offsetTop-m.clientHeight/2
+}
+function toggle(){opened=!opened;guideView();(opened?$('guide').querySelector('button'):$('toggle')).focus()}
+$('toggle').onclick=toggle;mobile.onchange=()=>{opened=!mobile.matches;guideView()}
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&opened)return toggle()
+ if(e.target.matches('input,textarea,select')||e.altKey||e.ctrlKey||e.metaKey)return
+ if(e.key==='ArrowLeft')previous();if(e.key==='ArrowRight')next()
+})
+function render(){
+ const s=screens[at],waiting=at===26||s[2]==='You'&&![0,16,28].includes(at),title=short?'Bookmark list · Update spacing':'Bookmark list'
+ document.title=(waiting?'(1) ':'')+title+' · Agentic SDLC'
+ const q=$('queue'),t=$('top'),m=$('main');[q,t,m].forEach(n=>n.replaceChildren())
+ btn(t,'Work queue · 1',()=>{const d=$('list');d.hidden=!d.hidden});btn(t,'Releases',15)
+ el(q,'h2','Work queue');btn(q,'＋ New iteration',0,'primary');el(q,'small',waiting?'Waiting for you · 1':'Workspace · 1');btn(q,'I-0014   '+title,()=>{details=!details;render()},'selected')
+ const list=el(m,'section');list.id='list';list.hidden=true;btn(list,title,()=>list.hidden=true);btn(list,'＋ New iteration',0)
+ el(m,'small','Workspace  /  Personal tools  /  I-0014');el(m,'h1',title)
+ const nav=el(m,'nav');['Visual Flow','Details'].forEach((v,i)=>btn(nav,v,()=>{details=!!i;render()},details===!!i?'on':''))
+ const stage=at===25?({2:1,5:3,8:4,9:5,12:6,29:6})[origin]:at===24?screens[origin][1]:s[1]
+ const design=state.design||(state.size==='Hundreds'?'Local storage':'IndexedDB')
+ const summary=state.place+' · '+design+' · '+state.where
+ if(details){
+ const d=el(m,'section');el(d,'h2','Iteration details');el(d,'p',state.request);el(d,'h3','Decisions')
+ el(d,'p',[stage>=3?state.place:'',state.placeReason,stage>=4?state.duplicate:'',stage>=5?design:'',state.archReason,stage>=7?state.where:'',state.fix].filter(Boolean).join(' · ')||'No decisions yet.')
+ fold(d,'File versions',stage>=5?'requirements.md v1 · specification.md v1 · architecture.md v1':'Request v1')
+ fold(d,'Time and cost',stage>=8?'Working 18 min · Waiting 42 min · $2.48':'In progress')
+ }else{
+ const d=el(m,'section');el(d,'small','Visual Flow   /   '+s[0]);const track=el(d,'div');track.id='track'
+ ;['Intake','Reqs','Placement','Spec','Arch','Plan','Build','Checks','Sign off','Release'].forEach((v,i)=>{
+ if(short&&[2,3,4].includes(i)&&at!==23)return
+ const b=btn(track,'',short?([20,20,3,5,8,21,22,22,29,15][i]):[1,2,3,4,6,9,11,11,12,15][i],i<stage?'done':i===stage?'on':'')
+ el(b,'span',i<stage?'✓':['⇩','☷','⑂','✎','◇','▤','⌘','◎','✓','↗'][i]);el(b,'div',v)
+ })
+ }
+ box=el(m,'article');el(box,'div',waiting&&at!==26?'You are needed':s[2]==='Agent'?'Agent working':at===16?'Finished':at===28?'Stopped':'I-0014','tag')
+ const heading=el(box,'h2',s[0]);heading.tabIndex=-1
+ const p=(v,c)=>el(box,'p',v,c),f=(l,k,r)=>field(box,l,k,r),select=(l,k,a)=>field(box,l,k,0,state,a)
+ const actions=(...pairs)=>{const row=el(box,'div','','row');pairs.forEach(([l,fn],i)=>btn(row,l,fn,i?'':'primary'));return row}
+ const requireText=(n,fn)=>()=>{if(!n.value.trim()){feedback.textContent='Please fill in this field.';n.focus()}else fn()}
+ const review=i=>{if(state.fix&&origin===at)p('Revision requested · '+state.fix,'info');actions(['Approve',i],['Request a fix',24])}
+ const tasks=()=>{p('01   Frontend · Form, list and delete controls in Bookmarks.tsx.','item');p('02   Storage · '+design+' in bookmarks.ts.','item');p('03   Tests · Order, links, reload, deletion and invalid addresses in bookmarks.spec.ts.','item')}
+ switch(at){
+ case 0:{const n=f('What would you like to build?','request',5);actions(['Create iteration',requireText(n,()=>go(1))],['Try a small style change',20]);break}
+ case 1:p(state.request,'item');p('The architect will check whether this needs a service after G1.');actions(['Start',2],['Edit request',0]);break
+ case 2:p(state.request);requirements.forEach(([a,b],i)=>{const d=el(box,'div','','item');el(d,'b','0'+(i+1)+'   '+a);el(d,'p','Broken if: '+b)});review(3);btn(box,'Explore a harmless change',20);break
+ case 3:{p('Architect’s advice · Keep it in the browser. The request rules out a server.','info')
+ const n=select('Where should this live?','place',['Browser only','Extend Reading List service','New Bookmarks service'])
+ const reason=f('Why change the no-server request?','placeReason',2);const update=()=>reason.parentNode.hidden=n.value==='Browser only';n.onchange=update;update()
+ actions(['Confirm this choice',()=>{if(reason.parentNode.hidden){state.placeReason='';go(4)}else requireText(reason,()=>go(4))()}]);break}
+ case 4:p('What should happen if you save the same address twice?');select('Duplicate addresses','duplicate',['Keep both','Replace the earlier title']);actions(['Answer and review',5]);break
+ case 5:p(state.place+' · '+state.duplicate,'info');p('Title and Address are required. Save bookmark puts a link first. Delete followed by its title removes it. Reload restores the list.');p('Empty list · No bookmarks yet');p('Invalid address · Enter an address that starts with http:// or https://');if(state.placeReason)p('Change to scope · '+state.placeReason);if(state.scope)p(state.scope,'warn');review(6);break
+ case 6:p('How many bookmarks should this handle?');select('Expected list size','size',['Hundreds','Tens of thousands']);actions(['Show recommendation',()=>{state.design=state.archReason='';go(7)}]);break
+ case 7:el(box,'h3',design);p(state.size==='Hundreds'?'A small list fits in one browser entry. The whole list is rewritten on every save.':'An index keeps large lists quick to search. Database upgrades need extra code.');actions(['Use this architecture',8],['Choose differently',27]);break
+ case 27:{const n=select('Browser storage','alternative',['Local storage','IndexedDB','SQLite in the browser'].filter(x=>x!==(state.size==='Hundreds'?'Local storage':'IndexedDB')));const reason=f('Why is this a better fit?','archReason',2);actions(['Confirm architecture',requireText(reason,()=>{state.design=n.value;go(8)})],['Back',7]);break}
+ case 8:p(state.place+' · '+design,'info');p('The form writes to '+design+'. The list reads entries by date, newest first. '+(state.place==='Browser only'?'No sign-in or server.':'Sync changes through the chosen service.'));if(state.archReason)p(state.archReason);review(9);break
+ case 9:p(state.place+' · '+design);tasks();if(state.place!=='Browser only')p('04   Backend · Sync saved links in BookmarksService.','item');review(state.confirmed?11:10);break
+ case 10:{heading.textContent='Where should the checks run?';p('Personal tools / frontend · Asked once for this repository. The checks run code that agents wrote.');p('In a container (recommended): the code cannot see your files or use your network. Needs Docker or Podman.')
+ const n=select('Run checks','where',['In a container','On this computer']);const w=el(box,'div','','warn');el(w,'p','The code runs as you and can read and change your files. Choose this only for a repository you trust.')
+ const l=el(w,'label'),c=el(l,'input');c.type='checkbox';l.append('I trust this repository and allow checks on this computer.')
+ const update=()=>w.hidden=n.selectedIndex===0;update();n.onchange=update
+ actions(['Confirm and build',()=>{if(!w.hidden&&!c.checked){feedback.textContent='Confirm that you trust this repository.';return}state.confirmed=true;go(11)}],['See Docker stopped',19]);break}
+ case 11:p(summary,'info');if(state.direction)p('Next attempt · '+state.direction);if(state.fix&&origin===12)p(state.fix)
+ ;['Frontend · Complete','Tests · Complete','Final check · Pass '+(state.pass||1),'Security checks · Running'].forEach((v,i)=>{el(box,'b',v);const bar=el(box,'progress');bar.value=[1,1,.8,.5][i]})
+ actions(['View results',12],['Repeated failure',17],['Passes used up',18],...(state.where==='In a container'?[['Docker stopped',19]]:[]));break
+ case 12:p(summary);requirements.forEach(([a,b,why,test],i)=>{const d=el(box,'div','',['bad','warn'][i]||'good');el(d,'b',(['Failed','Unknown'][i]||'Shown')+' · '+a);el(d,'div',why);fold(d,'Test and code','bookmarks.spec.ts · '+test)})
+ fold(box,'Documents and changes',state.request+' '+design+' · Added Bookmarks.tsx, bookmarks.ts and five tests.')
+ btn(box,'Try it',13);p('Approving opens and merges the merge requests. 1 requirement failed and 1 is unknown.','warn');review(14);break
+ case 13:{heading.textContent='Preview with sample data';p('Changes last until you reload this prototype. Links stay inside the preview.')
+ const title=f('Title','bookTitle'),url=f('Address','address')
+ actions(['Save bookmark',requireText(title,()=>{const u=url.value.trim();if(!/^https?:\/\/.+/i.test(u)){feedback.textContent='Enter an address that starts with http:// or https://';return}
+ if(state.duplicate!=='Keep both'){const i=books.findIndex(x=>x[1]===u);if(i>=0)books.splice(i,1)}
+ books.unshift([title.value.trim(),u]);state.bookTitle=state.address='';render()})],['Back to G5',12])
+ if(!books.length)p('No bookmarks yet','item')
+ books.forEach(([name,url],i)=>{const r=el(box,'div','','item row');btn(r,name,()=>feedback.textContent='Would open '+url,'selected');el(r,'small',url);btn(r,'Delete '+name,()=>{books.splice(i,1);render()})});break}
+ case 14:p('✓ Merge request opened and merged into main.','good');p(title+' is ready for the next release.');actions(['Open Releases',15]);break
+ case 15:{p('Next release · '+title+' · main');const v=f('Version','version');p('Required jobs · Build, tests and security checks');const line=p('This publishes without asking again once every job has passed.','info');line.id='publish';actions(['Authorize release',requireText(v,()=>go(30))]).firstChild.setAttribute('aria-describedby','publish');break}
+ case 30:p('✓ Build, tests and security checks passed. Version '+state.version+' published.','good');actions(['View run record',16]);break
+ case 16:p(title+' · '+state.version);p('$2.48 total   ·   18 min working   ·   42 min waiting   ·   '+(state.pass||1)+(state.pass>1?' passes':' pass'),'info');p(short?'Style change · All checks passed':summary+' · G5 had one failed and one unknown result.');['My minutes','Was the change wanted?','What I changed by hand','What I would do differently'].forEach((v,i)=>f(v,'record'+i));actions(['Finish',()=>feedback.textContent='Run reviewed. Your answers remain here until reload.'],['New iteration',0]);break
+ case 17:{p('Pass 2 failed in the same way as pass 1, so no more money is spent on it.','warn');p('Both put the oldest bookmark first.');const n=f('What should be done differently?','direction',2);actions(['Continue with instructions',requireText(n,()=>{state.pass=3;go(11)})],['Cancel iteration',28]);break}
+ case 18:p('3 of 3 passes used. Pass 3 failed in the same way as pass 2: the newest bookmark still appears last.','bad');p('Fix the sort order in Bookmarks.tsx and push to branch iteration/I-0014.');actions(['I pushed a fix, verify it',()=>{state.pass=3;go(11)}],['Allow one more pass',()=>{state.pass=4;go(11)}]);break
+ case 19:p('Blocked · Docker is not running. Nothing was run on this computer instead.','bad');p('Start Docker, then continue in a container.');actions(['Docker is running, retry',()=>{state.where='In a container';state.confirmed=true;go(11)}]);break
+ case 20:p('Give the existing bookmark rows more space. Keep every action the same.');p('The agent suggests skipping specification and architecture. The engine will check that only appearance changed.','info');actions(['Agree to short road',21],['Back to Bookmark list',2]);break
+ case 21:p('Increase row padding in bookmarks.css. Run all checks, including delete and reload.');actions(['Approve and build',22]);break
+ case 22:p('Build complete · Only row padding changed. All checks passed. The second file check found no change in behavior.','good');actions(['Continue to G5',29],['What if permissions changed?',23]);break
+ case 23:p('Approval stopped. Bookmarks.tsx also changed who can delete links. The work returns to specification before G5.','warn');actions(['Review wider specification',()=>{state.scope='Also restrict deletion to the bookmark owner. Review access rules before design.';go(5)}],['Remove permission change',21]);break
+ case 24:{p('Return to '+(({2:'requirements',5:'specification',8:'architecture',9:'planning',12:'implementation',29:'implementation'})[origin])+'.');const n=f('What needs to change?','fix',3);actions(['Send back',requireText(n,()=>go(25))],['Keep reviewing',origin]);break}
+ case 25:p('Sent back from '+screens[origin][0]+' to '+({2:'requirements',5:'specification',8:'architecture',9:'planning',12:'implementation',29:'implementation'})[origin]+'.');p(state.fix||'Spell out how duplicate addresses are handled.','info');actions(['Review again',origin]);break
+ case 26:p('Tab title · '+document.title);p('Agentic SDLC · '+title+'\n — '+screens[notice][0]+' is waiting for your decision.','item');p('One notice while the page is in the background. If notices are off, the tab still shows the count.');actions(['Open notice',notice]);break
+ case 28:p('The iteration was canceled. No further passes will run.');actions(['Return to intake',1]);break
+ case 29:p('Shown · Rows have more space. Actions and permissions are unchanged. All checks passed.','good');p('Approving opens and merges the merge requests.');review(14);break
+ }
+ feedback=el(box,'p');feedback.setAttribute('role','status')
+ if(waiting&&at!==26)btn(m,'See background notice',26)
+ guideView()
+}
+render()
+</script></html>

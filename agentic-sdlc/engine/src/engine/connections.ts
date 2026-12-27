@@ -25,6 +25,8 @@ export const SharedOracle = OracleServer.refine((o) => !o.url || service(o.url) 
 export const ConnectionsPatch = z.strictObject({ gitlab: SharedGitLab.optional(), oracle: SharedOracle.optional() });
 export const WorkspaceDatabase = z.strictObject({
   schema_ref: text,
+  /** The user that signs in, when it is not the schema itself. Best one that may only read. */
+  login_user: text.optional(),
   /** Left out to keep the one that is stored. It is never sent to the page. */
   credential_ref: OracleProfileRef.shape.credential_ref.optional(),
 });

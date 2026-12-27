@@ -117,3 +117,59 @@ Decisions 105 to 108. New: `engine/src/catalogue/`, `engine/src/live/delivered.t
 ### Same day: two looks at where work belongs
 
 Decisions 109 and 110, agreed with the owner. New stage `service_check` after G1, `unsure` with questions in the first look, a baseline that can come after G1, and services named at creation. The creation dialog no longer has a Brownfield card; the API and the terminal still accept that flow. Start at `compare` in `engine/src/live/runner.ts`, and at `studyExisting`, `moveToService` and `no_service_check` in `engine/src/engine/engine.ts`. In the page: `opening` and `serviceStage` in `ui/src/flow.ts`, and `ServiceDecisionPanel.tsx`. All checks were local with scripted agents.
+
+## 24 December: a plan, on hold
+
+The product review of 23 December is in `docs/meetings/2026-12-23-product-review/`, and `docs/plans/2026-12-24-product-roadmap.md` says how each item would be built. The owner has not approved the start. Do none of it until they do. No code changed.
+
+## 27 December: the agreed setup flow, first part
+
+The hold is lifted. The meeting of 25 December agreed a setup flow (`docs/meetings/2026-12-25-setup-flow/`), and it is built before the roadmap. The page keeps its present look: the prototypes show the flow, not the design.
+
+**Built, not committed:** the Prepare stage. After G4 a live iteration waits until the projects, addresses, checks, container program and database are in place, and a person starts the build. Decisions 111 to 114.
+
+- Engine: `live/build-setup.ts` (what is looked at), `live/checks.ts` (answers from the page), `live/config.ts` (moved out of `service.ts`), `runPrepare` in `live/verification.ts`, and `checkSetup` in `engine/engine.ts`.
+- Page: `PreparePanel`, `ChecksForm`, `ChecksPanel`, and the stage in `flow.ts`. Decisions now stand directly under the drawing. Fonts are no longer embedded, because the service's policy blocked 14 of them.
+- Drawing: the branches stay dotted until G1 is approved. After that only what is built is drawn, with one sentence below it.
+- Terminal: `setup` and `start-build`.
+
+**Tested:** the local suites with scripted agents, and the install step with a real Alpine container on Windows. Not tested: the five container tests that need the Node image (not on this computer), and Prepare against a real GitLab or Oracle.
+
+**Second part, also not committed:** where the work belongs is decided once, inside G1 (decision 115). `scope` now says whether data is kept, and Oracle is asked for only when it exists already (decision 116).
+
+- Engine: `gateAfter` in `engine/types.ts` opens G1 after `service_check`. `settleAtG1`, `setNeeds` and `correction` are in `engine/engine.ts`, and `dataOf` in `engine/scope.ts`.
+- Page: `NeedsReview` and `ServiceReview` in the G1 dialog. The stage Placement is gone from `flow.ts`.
+- Terminal: `gate … G1 approve --extend|--new-service|--no-service`, and `fix --builds --data`.
+- Kept for older iterations: the command `decide_service`, its panel, and the demand for Oracle when `scope.data` is absent.
+
+**Third part, also not committed:** existing tables are read and approved before the design (decision 117), and work begins with describing it (decision 118). With this the agreed flow is built, except for what is listed below.
+
+- Engine: `oracle/structure.ts` (comparison, and what a script changes), `readTables`, `approve_tables`, `setupRows` and `tablesToApprove` in `engine/engine.ts`, the rule in `live/verification.ts`.
+- Oracle: `oracleTables` in `api/src/oracle.ts`. Only tested with a stand-in.
+- Page: `ExistingTables.tsx`, the new product in `NewIterationWizard.tsx`, and the first screen in `WorkspacesView.tsx`.
+- Terminal: `tables`, and `gate … approve --tables`.
+
+**Not built from the agreed flow:** publishing local code to a new GitLab project (decided: later), and checking before the start whether Claude Code is signed in.
+
+**Fourth part, the roadmap, also not committed.** Decisions 119 to 122.
+
+| Item | State |
+|---|---|
+| A4, stop when the work goes in circles | Built: `live/progress.ts`. On the recorded failures of I-0013 it stops at the third failed check |
+| A5, the two exercises | Written: `docs/live-runs/exercises.md`, with the checks in `ui/live-checks/`. They are there and not under `docs/`, because they need the browser tests' library. **The owner has not agreed to them yet** |
+| A6, a record for every run | Built: `engine/run-record.ts`, `dc record`, `GET …/record` |
+| A8, tests for the target systems | Only the list of what is needed: `docs/live-runs/target-systems.md`. The tests wait for the systems |
+| R1 to R7, small repairs | Built. Reasons from `policy.yaml` still say "gate" |
+| A13, notices | Built: `useNotices.ts`, **Settings > About you** |
+| A14, one recommendation | Built: `architecture_questions`, and the new page in `ArchitectureSelection.tsx` |
+
+**Tested on 27 December:** engine 1578 passed and 5 skipped (container tests without their image), API 119, terminal 22, page 177, browser 24, and the type, lint and schema checks. All with scripted agents and stand-ins. The memory of the computer ran out with two browser runs side by side, so run the browser tests with one worker and nothing beside them. The full engine run found three outdated tests. They were corrected and their files run again, not the whole suite.
+
+**Next, and each needs the owner:**
+
+1. A1, the container proof: downloading `node:22-bookworm-slim`, and the Playwright image for the starter project.
+2. A5: agreeing to the two exercises.
+3. A7, the two live runs: permission and a ceiling for each, and a new GitLab token.
+4. A9: a GitLab 16.8 and an Oracle 19c.
+
+A10 to A12 (a result for every requirement) begin after the live runs, with what they taught. Browser tests overwrite older evidence pictures: restore them.

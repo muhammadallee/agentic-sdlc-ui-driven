@@ -1257,3 +1257,135 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Always writing the requirements again (a second approval mostly for nothing). Leaving the decision to repeat to the person (easy to miss).
 - Impact: A late choice can reopen G1. The approval of G1 otherwise stands, although the stage then also counts the guidelines for existing systems.
 - Revisit when: Baselines are kept and used again between iterations.
+
+## AUTO-ADR-111: A live build waits until everything it needs is there
+
+- Status: Accepted (agreed with the owner)
+- Date: 2026-12-27 · Milestone: after M7
+- Question: When are the projects, the commands and the database asked for?
+- Context: They were set by hand, and a missing one was found only after agents had been paid to write code.
+- Decision: After G4 the engine looks at the projects, the token, the addresses, the branch, the checks, the container program and the database. If anything is missing the iteration waits at Prepare. Only a person starts the build, and everything is looked at again first. Every later implementation pass is looked at too.
+- Alternatives considered: Asking for everything when the workspace is created (nobody knows then what is needed). Starting as soon as the last item is settled (spends money without a click).
+- Impact: One new reason to wait, `build_setup`, and one new command, `start_build`. Simulated work is unchanged. Oracle is still asked for with every backend, because verification still demands it.
+- Revisit when: The database is asked for only when data is needed.
+
+## AUTO-ADR-112: How code is checked is set on the page, and belongs to one repository address
+
+- Status: Accepted (no question asked)
+- Date: 2026-12-27 · Milestone: after M7
+- Question: Where are the check commands and the place they run kept?
+- Context: They were in a JSON file that a person wrote by hand. A file without a container ran agent code on the computer without anyone having chosen that.
+- Decision: The page stores the answer in `config/checks`, with who gave it. It wins over the file. A file with a container counts as an answer, and one without is only a suggestion. An answer does not apply to another address. Only an owner may choose this computer.
+- Alternatives considered: Keeping only the file (easy to get wrong). Always a container (tests that start Oracle need a container program themselves).
+- Impact: Products that ran their checks without a container are asked once. The file is still read for time limits, quick checks and the migration folder.
+- Revisit when: Those settings are on the page too.
+
+## AUTO-ADR-113: Only the installation in a container may use the network
+
+- Status: Accepted (recommended in the plan, D6)
+- Date: 2026-12-27 · Milestone: after M7
+- Question: How can checks run without the network if libraries have to be downloaded?
+- Context: The example in the guide opened the network for every check, because `npm ci` needs it.
+- Decision: A container has `prepare` commands that run first with the network. The checks follow in the same folder without it. If an installation fails, no check runs. Install scripts are off in the suggestion, and agents may not write files that steer an installation.
+- Alternatives considered: The network for everything (agent code could send files out). An image with all libraries (has to be rebuilt for every new library).
+- Impact: Tried with a real container on Windows. Libraries the checks need outside the checked-out folder, as Maven does, are not kept between the steps.
+- Revisit when: A build tool needs a shared cache.
+
+## AUTO-ADR-114: Addresses come from the GitLab projects, and must agree
+
+- Status: Accepted (no question asked)
+- Date: 2026-12-27 · Milestone: after M7
+- Question: Which address is right if several are known?
+- Context: Projects were created by the tool, but their addresses still had to be copied into a file. Work could be done in one project and merged in another.
+- Decision: The GitLab project gives the address if nothing else does. If the project, the existing source and the file name different projects, the build does not start and all of them are shown.
+- Alternatives considered: Letting the page always win (changes silently where an existing product works). Letting the file win without a word (the old behaviour).
+- Impact: Two spellings of one address count as the same.
+- Revisit when: The file is no longer read.
+
+## AUTO-ADR-115: Where the work belongs is decided once, with the requirements
+
+- Status: Accepted (agreed with the owner)
+- Date: 2026-12-27 · Milestone: after M7
+- Question: When does a person decide which service the work belongs in?
+- Context: It was asked at the start or after G1, and sometimes twice. It had a stage of its own.
+- Decision: The architect still looks twice. The first look only asks questions, and starts the reading of code in the same workspace. The second runs before G1 opens, and its advice is part of that review. Approving G1, or skipping it, follows the advice. Another choice needs a reason. A second service in a workspace shares the backend project, in `services/<name>`, and the design is refused if it uses another folder. This changes AUTO-ADR-107, 109 and 110.
+- Alternatives considered: A separate confirmation at G1 (a click without a reason). Reading the code of another workspace before the decision (costs money for work that may not go there).
+- Impact: The stage Placement is gone. Iterations that were already waiting for the old question can still answer it.
+- Revisit when: A service needs a GitLab project of its own within one product.
+
+## AUTO-ADR-116: The requirements say whether data is kept, and Oracle follows from that
+
+- Status: Accepted (agreed with the owner)
+- Date: 2026-12-27 · Milestone: after M7
+- Question: When does the work need Oracle?
+- Context: Every backend needed a tested Oracle schema before it could be checked, also one that stores nothing.
+- Decision: The requirements record `none`, `new` or `existing`, with the requirement that causes it. A person can change it at G1, and the requirements are then written again. Only existing data needs a linked schema. New data is tested in an Oracle that the tests start themselves. With no data, agents are told so, and a database script fails the check. A design that needs data after all blocks G3 and leads back to the requirements. If the baseline found Oracle, new data counts as existing.
+- Alternatives considered: Changing the answer without writing the requirements again (the approved text would say something else). Asking for a schema for new data (nobody has one yet).
+- Impact: Iterations from before this was asked are treated as before. That the tests really start their own Oracle is up to the project's checks and is not proven by the engine.
+- Revisit when: The checks can report which database they used.
+
+## AUTO-ADR-117: Existing tables are read before the design, and each change to one is approved by name
+
+- Status: Accepted (agreed with the owner)
+- Date: 2026-12-27 · Milestone: after M7
+- Question: How does work begin on data that other people and systems may rely on?
+- Context: Only the name of the schema was known. The design guessed the tables, and a change to one was hidden in a long document.
+- Decision: After G1 the engine reads tables, columns and keys from the data dictionary, in a read-only transaction and never a row. A person says who else uses the schema and approves the list. The architect names every table that changes. For those that were there before, G3 needs an approval of each name. The final check refuses a script that changes another one. Before a build the tables are compared again.
+- Alternatives considered: Reading at G0, as the agreed flow has it (whether data is needed, and whether it exists, is known only from the requirements). Trusting the text of the design alone (an agent can write a script that the design does not mention).
+- Impact: A schema with a user of its own for reading is supported. A script is judged by its text, so SQL that is put together in program code is not seen. Nothing here ever says that a change is safe to run.
+- Revisit when: It has run against a real Oracle, or a product uses more than one schema.
+
+## AUTO-ADR-118: Work begins with describing it, and the button says what it costs
+
+- Status: Accepted (agreed with the owner)
+- Date: 2026-12-27 · Milestone: after M7
+- Question: What does a person have to do before the first iteration?
+- Context: The first screen asked for GitLab and Oracle, then for a workspace, and only then for the idea.
+- Decision: The dialog for a new iteration accepts a new product name and makes the workspace with it. The first screen begins there. GitLab and Oracle are asked for before a build. The button says **Start paid analysis** or **Start practice run**, and a live iteration shows the amount at which it stops.
+- Alternatives considered: A separate limit for the analysis (the limit of the iteration covers it, and two amounts are harder to understand).
+- Impact: If the iteration cannot be created after its workspace was, the workspace stays and is used for the next try. Whether Claude Code is signed in is not checked before the start: a missing sign-in stops the first stage.
+- Revisit when: A sign-in can be checked without a paid call.
+
+## AUTO-ADR-119: Work stops when an old failure comes back
+
+- Status: Accepted (from the agreed roadmap)
+- Date: 2026-12-27 · Milestone: after M7
+- Question: When is another pass not worth its money?
+- Context: A run of about $13 repaired the same gap again and again and did not finish. Only the number of passes limited it.
+- Decision: What failed is reduced to what stays the same between two runs. If everything an earlier pass failed on is back, the iteration stops, also when passes are left. Missing work is compared by the approved sentence that asks for it, because agents describe the gap differently each time.
+- Alternatives considered: Comparing only with the pass before (misses A, B, A). Letting an agent judge the progress (costs money and can be wrong).
+- Impact: Applied to the recorded failures of that run, the rule stops at the third failed check. A failure whose text changes every time is not recognised, so the number of passes stays as a second limit.
+- Revisit when: The live exercises show stops that were wrong.
+
+## AUTO-ADR-120: The page counts and names stages once, and says once that a person is needed
+
+- Status: Accepted (from the agreed roadmap)
+- Date: 2026-12-27 · Milestone: after M7
+- Question: How does the page stay easy to read?
+- Context: Visual Flow and Details counted different stages. The same news stood in the chip, the stage card and the message. Engine words such as gate, converge and telemetry were on the page.
+- Decision: Both pages use one list, in which the build is one stage. The message with the button is the only place that says a person is needed. The page says review, final check, and time and cost. The API, the code and the terminal commands keep their names. A practice run carries a label.
+- Alternatives considered: Renaming in the API too (breaks clients for nothing).
+- Impact: Reasons in policy.yaml still say gate and appear on the page. That file changes only through its own review.
+- Revisit when: policy.yaml is reviewed the next time.
+
+## AUTO-ADR-121: Facts that would change the architecture are asked first, once
+
+- Status: Accepted (from the agreed roadmap)
+- Date: 2026-12-27 · Milestone: after M7
+- Question: What does a person see when the architecture is chosen?
+- Context: The page showed every option at once, and a warning about missing facts without saying whether they matter.
+- Decision: The architect asks at most three questions, and only if an answer would change the recommendation. The answers go into one more assessment, which cannot ask again. The page then shows one recommendation with a reason and a drawback. The other options are behind **Choose differently**, and need a reason as before.
+- Alternatives considered: Asking together with the questions about the specification (the architect has not looked by then). Asking until nothing is open (no end).
+- Impact: A run with such questions pays for a second assessment. Without them nothing changes.
+- Revisit when: People answer the questions without being able to know the answer.
+
+## AUTO-ADR-122: Notices come from the open page and say only the number
+
+- Status: Accepted (from the agreed roadmap)
+- Date: 2026-12-27 · Milestone: after M7
+- Question: How does a person learn that work waits?
+- Context: The work waits for hours when nobody looks at the page.
+- Decision: The title of the tab counts what waits. If the person asked for it, the browser shows one notice for each request, only while they look elsewhere. It says "I-0003 needs you" and nothing about the work.
+- Alternatives considered: Email or chat (another service would get to know the work). Notices with the page closed (needs a service outside this computer).
+- Impact: The page has to be open in a tab. Each browser asks for permission once for localhost and once for 127.0.0.1.
+- Revisit when: People keep missing requests.

@@ -21,6 +21,8 @@ export async function describe(page: Page, title: string, requirements: string):
   await page.getByLabel('Requirements', { exact: true }).fill(requirements);
 }
 
+export const start = (page: Page) => button(page, /^Start (paid analysis|practice run)$/).click();
+
 /** The visual flow folds the work queue away. */
 export async function newIteration(page: Page): Promise<void> {
   await button(page, 'Show the work queue').click();
@@ -58,7 +60,7 @@ export const question = (page: Page, id: string) => opened(page, page.getByRole(
 
 export async function approve(page: Page, gate: string): Promise<void> {
   const dialog = await review(page, gate);
-  await dialog.getByRole('button', { name: 'Approve', exact: true }).click();
+  await dialog.getByRole('button', { name: /^(check)?Approve( plan.*)?$/ }).click();
   await expect(dialog).toBeHidden();
 }
 export async function answer(page: Page, id: string): Promise<void> {
@@ -72,10 +74,4 @@ export async function putAway(page: Page, gate: string): Promise<void> {
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(button(page, `Review ${gate}`)).toBeVisible();
-}
-/** Once there is a service, the architect first advises where new work belongs. This follows the advice. */
-export async function confirmService(page: Page): Promise<void> {
-  const panel = page.getByRole('region', { name: 'Where this belongs', exact: true });
-  await panel.getByRole('button').first().click({ timeout: 30_000 });
-  await expect(panel).toBeHidden();
 }

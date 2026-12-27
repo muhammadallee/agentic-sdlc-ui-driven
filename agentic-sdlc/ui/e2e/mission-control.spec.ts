@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { approve, button, describe, details, firstIteration, more, newIteration, putAway, question, review, manage } from './helpers.ts';
+import { approve, button, describe, details, firstIteration, more, newIteration, putAway, question, review, manage, start as begin } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m1/evidence/screens', import.meta.url));
@@ -46,7 +46,7 @@ async function createAndStart(page: Page) {
   await firstIteration(page, 'Payments');
   await describe(page, 'Saved bookmarks', 'People can save, list and delete bookmarks with tags.');
   await button(page, 'Create iteration').click();
-  await button(page, 'Start').click();
+  await begin(page);
 }
 async function noAxeViolations(page: Page, where: string) {
   // Let entry animations settle so contrast is measured on final colours.
@@ -57,7 +57,7 @@ async function noAxeViolations(page: Page, where: string) {
 
 test('a feature goes from intake to completed, surviving a killed service while paused', async ({ page }) => {
   await page.goto(await start());
-  await expect(page.getByText('No product workspaces yet')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Start your first product' })).toBeVisible();
   expect(page.url()).not.toContain('token');
   await noAxeViolations(page, 'empty home');
 
@@ -81,6 +81,7 @@ test('a feature goes from intake to completed, surviving a killed service while 
   await expect(page.getByRole('heading', { name: 'Choose the architecture' })).toBeVisible();
   await noAxeViolations(page, 'architecture selection');
   await page.screenshot({ path: join(screens, '03-architecture-selection.png') });
+  await button(page, 'Choose differently').click();
   await page.getByRole('radio', { name: 'Feature-Sliced Design' }).check();
   await button(page, 'Confirm architecture').click();
   await expect(page.getByText('Explain why this differs')).toBeVisible();
@@ -181,7 +182,7 @@ test('an approval goes to the iteration the person was looking at, even if a new
   await page.getByLabel('Title').fill('Something else entirely');
   await page.getByLabel('Requirements', { exact: true }).fill('Unrelated work.');
   await button(page, 'Create iteration').click();
-  await button(page, 'Start').click();
+  await begin(page);
   await review(page, 'G1');
   // The reviewer's page knows about the newer one by now. The queue behind the dialog is folded away on the visual flow.
   await expect(reviewer.getByText('Work queue, 2 items')).toBeAttached();
@@ -206,7 +207,7 @@ test('without a session there is no access, and a launch link works once', async
   const first = await browser.newContext();
   const firstPage = await first.newPage();
   await firstPage.goto(url);
-  await expect(firstPage.getByText('No product workspaces yet')).toBeVisible();
+  await expect(firstPage.getByRole('heading', { name: 'Start your first product' })).toBeVisible();
   const second = await browser.newContext();
   const secondPage = await second.newPage();
   await secondPage.goto(url);

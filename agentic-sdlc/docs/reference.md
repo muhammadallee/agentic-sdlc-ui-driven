@@ -10,6 +10,8 @@ Look things up here. For step-by-step help, use the [how-to guide](how-to-guide.
 - [Shared connections](#shared-connections)
 - [Exported package](#exported-package)
 - [Workspace file](#workspace-file)
+- [Checks and the place they run](#checks-and-the-place-they-run)
+- [Before a build](#before-a-build)
 - [Existing source](#existing-source)
 - [Service catalogue](#service-catalogue)
 - [Scope](#scope)
@@ -38,10 +40,10 @@ Look things up here. For step-by-step help, use the [how-to guide](how-to-guide.
 | Existing source | The folder of a clone from GitLab that a brownfield iteration starts from |
 | Scope | Which parts an iteration builds: the backend, the frontend or both |
 | Phase | A step the tool performs, such as planning |
-| Gate | A point where a person must decide (G0 to G5) |
+| Review, G0 to G5 | A point where a person must decide. The API and the terminal commands say `gate` |
 | Work package | A part of the plan given to one agent, with the files it may change |
 | Pass | One round of implementation followed by verification |
-| Convergence | The last check, which asks whether approved work is still missing |
+| Final check | The last check, which asks whether approved work is still missing |
 | Lease | The lock that lets one computer at a time change a workspace |
 | Package | A zip of an iteration: artifacts, code and state. It can be imported again |
 | Handoff | Passing an iteration on to another computer. This one stops working on it, and you get its package |
@@ -80,7 +82,7 @@ The owner changes the defaults on the **Settings** page or with `dc settings`. A
 | Spending per agent run | $0.10 to $50 |
 | Time per agent run | 1 to 120 minutes |
 | Wait for the pipeline after a merge | 0 to 30 minutes |
-| Read every artifact of a gate before approving | on or off |
+| Read every artifact of a review before approving | on or off |
 
 Reported spending can go slightly over a limit, because Claude reports the cost after a run.
 
@@ -110,7 +112,7 @@ Changing the Oracle server drops the last Oracle check of every workspace that u
 | `code/<repository>/` | The code on the iteration's branch. For a simulated iteration, the example code |
 | `iteration.json` | The state: stage, approvals, answers, attempts and what was spent. Leave it as it is |
 | `git/` | The commits of the iteration's branch, as git bundles. Live iterations only |
-| `manifest.json` | A SHA-256 fingerprint of each file |
+| `manifest.json` | The SHA-256 of each file, to notice a change |
 
 Links and submodules are left out, and so is a repository that the agents only read because the iteration does not build that part. Code larger than 200 MB is refused. Exporting changes nothing.
 
@@ -126,14 +128,14 @@ Links and submodules are left out, and so is a repository that the agents only r
 
 ## Workspace file
 
-`<data folder>/config/workspaces/<workspace id>.json`. A person writes it, and agents cannot change it. Unknown fields are refused.
+Optional. The page can set everything most products need. `<data folder>/config/workspaces/<workspace id>.json` is written by a person, and agents cannot change it. Unknown fields are refused. What was saved under **Checks** on the page wins over `checks` and `container` here.
 
 | Field | Required | Meaning |
 |---|---|---|
 | `repositories.frontend`, `repositories.backend` | at least one | One block for each repository |
-| `remote` | yes, unless existing source was chosen on the page | Address of the repository, without a token. It wins over the choice on the page |
+| `remote` | no, if the workspace has a GitLab project or existing source for it | Address of the repository, without a token. It has to be the same project as on the page, or the build does not start |
 | `base` | no, `main` | Branch that work starts from and merges into. With existing source, the branch chosen there |
-| `checks` | yes, for work to pass | Commands that must succeed. Each is a list: the program, then its arguments. No shell is used |
+| `checks` | no, if they are set on the page | Commands that must succeed. Each is a list: the program, then its arguments. No shell is used |
 | `quick_checks` | no | Cheap commands run on each agent's work before it is committed. Each must work on its own, so install dependencies first |
 | `repair_attempts` | no, `2` | How often an agent may repair a failed quick check (0 to 5). Each repair counts towards spending |
 | `timeout_minutes` | no, `15` | Time limit for each check (up to 120). Allow about 40 for tests that start Oracle |
@@ -145,9 +147,38 @@ Links and submodules are left out, and so is a repository that the agents only r
 |---|---|---|
 | `runtime` | `docker` | `docker` or `podman` |
 | `image` | none | For example `node:22` |
-| `network` | `none` | Use `bridge` if a check downloads dependencies |
+| `network` | `none` | For the checks. Use `bridge` only if a check itself needs the network |
+| `prepare` | none | Up to 5 commands that install what the checks need. They run first and may use the network. If one fails, no check runs |
 
 Only the checked-out code is visible in the container, at `/work`. If the container cannot start, the work stops. It never falls back to your PC. Podman on Linux has been tested; Docker Desktop on Windows has not.
+
+## Checks and the place they run
+
+Set on the page and kept in `<data folder>/config/checks/<workspace id>.json`. It is about this computer, so it is not part of an exported package.
+
+| Rule | Detail |
+|---|---|
+| Commands | One per line: a program and its arguments. Quotation marks work. There is no shell, so `&&` and `|` do not |
+| In a container | The install commands may use the network, the checks may not |
+| Directly on this computer | Only an owner can choose it. The install commands run first, and then the checks |
+| Another address | The answer belongs to one repository. For another address the tool asks again |
+| Files that steer an installation | Agents may not write `.npmrc`, `.yarnrc`, `.yarnrc.yml` or `.pnpmfile.cjs` |
+
+## Before a build
+
+A live iteration looks at these things after G4 and before every implementation pass. If something is missing, it waits at **Prepare** and spends nothing. An iteration without live agents skips this.
+
+| Looked at | In place when |
+|---|---|
+| GitLab projects | The setup is complete, and there is a project for each part the plan changes |
+| GitLab token | One is stored for that server on this computer |
+| Address | The GitLab project, the existing source and the workspace file name the same project |
+| Code | The repository can be read and has the branch the work starts from |
+| Checks | The commands and the place are set |
+| Docker or Podman | It answers, if the checks run in a container |
+| Oracle database | The connection test says Ready, if the work uses data that exists already |
+| Oracle for the tests | Docker or Podman answers, if the work has new data and the checks run directly on this computer |
+| Existing tables | They are as you approved them |
 
 ## Existing source
 
@@ -195,9 +226,8 @@ The architect writes the entry and the contract as part of the design you approv
 
 | When | What happens |
 |---|---|
-| At the start | The architect compares the request with the catalogue and the work in progress. If the answer is clear, you decide now |
-| The request is not clear enough | You are not asked to decide. You see what came close, and answer up to three questions about the business. The answers go into the requirements |
-| After you approve the requirements (G1) | The architect compares each requirement. If nothing was decided yet, you decide now. If you decided earlier and it still fits, you hear nothing. If the requirements point elsewhere, you are asked again and can keep your choice with a reason |
+| At the start | The architect compares the request with the catalogue and the work in progress. If the request is not clear enough, you answer up to three questions about the business. The answers go into the requirements |
+| When the requirements are written | The architect compares each requirement and gives its advice. You see it in the review of the requirements (G1). Approving them follows the advice. To differ, press **Choose differently** and say why |
 
 The advice is one of these:
 
@@ -213,9 +243,11 @@ Some cases need no decision:
 
 - The catalogue is empty. The work becomes the first service.
 - You report a defect and name the service that has it. The fix goes there.
-- The approved requirements need no backend.
+- The requirements need no backend.
 
-If you extend a service whose code existed before this tool, that code is read first and you approve the baseline (G0). When you decide only after G1, the baseline comes after it. The requirements are then written and approved again only if the baseline changes them. A fix goes without a baseline.
+If you extend a service whose code existed before this tool, that code is read and you approve the baseline (G0). Code of the same workspace is read before the requirements are written. Code of another workspace is read after you confirm at G1 that the work belongs there. The requirements are then written and approved again only if the baseline changes them. A fix goes without a baseline.
+
+A new service in a workspace that has one already shares its backend project, in a folder of its own such as `services/returns`. The review shows the folder. If it needs a project of its own, start the work in another workspace.
 
 An iteration changes one service. If others have to change too, the page lists them as separate work.
 
@@ -231,6 +263,38 @@ Services from practice runs are marked, and live iterations never see them. A pr
 | Anything else | Both |
 
 In a live run an agent decides, with a reason you can read at G1. In a simulated run a set of word rules does it, so say it plainly. A part that is not built has no architecture question, no tasks and no code. Iterations created before this existed build both.
+
+The requirements also say whether data is kept:
+
+| Data | What it means for the build |
+|---|---|
+| Nothing is stored | Oracle is not asked for or mentioned. A database script in the code fails the check |
+| New data | The tests start an Oracle of their own and throw it away, so Docker or Podman has to run on this computer. No schema is needed for the build. A database administrator creates the real one before this runs for real |
+| Data that exists already | The workspace needs its schema, tested, before the build starts |
+
+You see each part at G1 with the requirement that causes it. **Change what it needs** sends the requirements back with your answer, and they are written again for it. If the design later finds that data is needed after all, G3 cannot be approved. It takes you back to the requirements with the correction filled in.
+
+Iterations from before this was asked need a tested schema for every backend, as they did.
+
+## Existing tables
+
+For a live iteration whose data exists already, the structure of the schema is read and approved after G1, before the specification.
+
+| | |
+|---|---|
+| What is read | From the data dictionary: tables, columns with type and whether they may be empty, primary, unique and foreign keys. In a read-only transaction. No rows, views, triggers, check rules or defaults |
+| Which user | The schema itself, or **User that signs in** if you entered one. Only tables that this user may see are found. Keys to tables it may not see are marked as such |
+| How the tables are created and changed | Taken from the files of existing code, if a baseline was made. Otherwise the page says unknown |
+| Where it is kept | `artifacts/<iteration>/existing-tables.<fingerprint>.json`. It travels with an exported package |
+| Who may read and approve | Owner, approver and operator may read. Owner and approver may approve |
+
+A change to one of these tables needs an approval by name, at G3. A fix without an architecture stage asks for it at G4, which then cannot be skipped. New tables are part of the design and need no approval of their own.
+
+The final check compares the database scripts in the code with what was approved. A script that alters, drops, renames, indexes or fills another existing table fails it. It reads `.sql` files and Liquibase files, and leaves test folders out. It does not see SQL that is put together in program code.
+
+Before every build the tables are read again and compared. A difference stops the build at **Prepare**.
+
+Practice runs skip all of this.
 
 ## Pipeline templates
 
@@ -269,32 +333,35 @@ The role is chosen with `--role` when the service starts. It is a guard against 
 | Action | Owner | Approver | Operator | Viewer |
 |---|---|---|---|---|
 | Look at everything | yes | yes | yes | yes |
-| Approve gates, raise a spending limit | yes | yes | no | no |
+| Approve reviews, raise a spending limit | yes | yes | no | no |
 | Authorize, resume or cancel a release | yes | yes | no | no |
 | Set a workspace's schema, test the Oracle connection, choose existing source, hand off | yes | no | yes | no |
 | Change default settings and shared connections, import a package | yes | no | no | no |
 
 ## Stages and approvals
 
-| Gate | Comes after | Can be skipped | Used in |
+| Review | Comes after | Can be skipped | Used in |
 |---|---|---|---|
-| (no gate) Service advice | The start, or G1 if the request was not clear enough | no, but you can differ from it with a reason | Iterations with a backend, once there are services |
-| G0 Existing system baseline | Discovery | no | Changes to existing code. Comes after G1 if the service was chosen there |
-| G1 Requirements | Requirements | yes | All |
+| G0 Existing system baseline | Discovery | no | Changes to existing code. Comes after G1 if the work moved to another workspace there |
+| G1 Requirements | Requirements, and the advice about the service | yes. The advice is then followed | All |
 | G2 Specification | Specification and questions | yes | All |
 | G3 Architecture | Architecture design | **no** | All, unless a fix is confirmed not to need it |
 | G4 Planning | Planning | yes | All |
 | G5 Final implementation | Verification | **no** | All |
 
-To skip a gate you give a reason, the risk and what you will do instead. The rules are in `policy.yaml`. The service refuses a policy that makes G3 or G5 skippable.
+To skip a review you give a reason, the risk and what you will do instead. The rules are in `policy.yaml`. The service refuses a policy that makes G3 or G5 skippable.
 
 Verification runs in this order, and stops at the first group that fails:
 
 1. Fixed rules: secrets, databases other than Oracle, Oracle 19c compatibility, coding rules.
 2. Your `checks`.
-3. Convergence. An agent looks for missing work. Each item must quote the approved specification, plan or tasks. Items it cannot support with a quote appear as **Suggestions outside the approved scope** in the report and do not fail the work.
+3. Final check. An agent looks for missing work. Each item must quote the approved specification, plan or tasks. Items it cannot support with a quote appear as **Suggestions outside the approved scope** in the report and do not fail the work.
 
-The same code cannot pass convergence after failing it. Something in the code has to change first.
+The same code cannot pass the final check after failing it. Something in the code has to change first.
+
+What failed is compared with the passes before, without times, line numbers and other things that differ from run to run. If everything an earlier pass failed on has come back, the iteration is `BLOCKED` although passes are left. Continuing after that, or a fix by hand, starts the comparison afresh. Practice runs are not compared.
+
+The time in a run record is counted from the start. **Working** contains the time the service was stopped in the middle of a stage, because nobody noted when it stopped.
 
 ## Iteration states
 
@@ -302,7 +369,7 @@ The same code cannot pass convergence after failing it. Something in the code ha
 |---|---|
 | `DRAFT`, `PROVISIONING`, `READY` | Being created, or ready to start |
 | `RUNNING`, `VERIFYING` | The tool is working |
-| `WAITING_CLARIFICATION` | Waiting for answers or an architecture choice |
+| `WAITING_CLARIFICATION` | Waiting for answers, an architecture choice, the existing tables, or the preparation of the build |
 | `WAITING_GATE` | Waiting for approval |
 | `FIX_REQUESTED` | A person asked for changes |
 | `REAPPROVAL_REQUIRED` | Something approved has changed |
@@ -338,13 +405,17 @@ The service must be running. Start each command with `node cli/src/dc.ts`.
 | `new-workspace <name>` | Create a workspace and print its ID |
 | `new-iteration --workspace <id> --title <t> --requirements <text>` | Create a simulated iteration. Use `--requirements-file <path>` for longer text and `--flow feature\|defect_fix\|brownfield` for the type. `defect_fix` is what the page calls Fix. Live work is chosen on the page |
 | `start`, `pause`, `resume`, `cancel`, `reapprove <iteration>` | Control an iteration |
+| `record <iteration>` | What a run cost, how long it worked, how long it waited for a person, and how often an old failure came back. Markdown, or data with `--json` |
+| `setup <iteration>` | Show what the build of a live iteration still needs. Exit code 10 if something is missing |
+| `start-build <iteration>` | Start the build once nothing is missing |
 | `unblock <iteration> --note <answer>` | Continue, with an optional answer for the agents |
 | `answer <iteration> <question> --text <answer>` | Answer a question |
 | `defer <iteration> <question> --reason <text>` | Stop until the question can be answered |
 | `select <iteration> --file <selection.json>` | Choose the architecture |
-| `read <iteration>` | Print the artifacts at the current gate |
-| `gate <iteration> <gate> approve` | Approve |
-| `gate <iteration> <gate> fix --comment <text> --target <phase>` | Ask for changes |
+| `read <iteration>` | Print the artifacts at the current review |
+| `gate <iteration> <gate> approve` | Approve. At G1 also `--extend <service>`, `--new-service <name>` or `--no-service` with `--reason <text>`, to differ from the advice that `read` shows. With `--tables ORDERS,CUSTOMERS` you approve changes to existing tables |
+| `tables <iteration>` | Show the existing tables that were read. `read --shared yes\|no\|unknown` reads them again, `approve [--redesign]` approves what was read last |
+| `gate <iteration> <gate> fix --comment <text> --target <phase>` | Ask for changes. With `--target requirements` also `--builds backend\|frontend\|both` and `--data none\|new\|existing` |
 | `gate <iteration> <gate> skip --rationale <text> --risk <text> --control <text>` | Skip, where allowed |
 | `settings` | Show defaults, or change them (owner) |
 
@@ -384,10 +455,14 @@ Requests that change an iteration need an `idempotency-key` header and the `expe
 | `GET, PUT /connections`, `POST /connections/gitlab/check` | Shared GitLab and Oracle settings, and a check of GitLab |
 | `GET /connections/gitlab/groups` | The groups the stored token can create projects in |
 | `GET, PUT /workspaces/:id/sources` | Existing source of a workspace |
+| `GET /workspaces/:id/checks`, `PUT …/checks/:role` | How each repository is checked: `install`, `checks` and `place` |
+| `GET /iterations/:id/record` | What a run cost and how long it waited, as `record` and as `markdown` |
+| `GET /iterations/:id/setup`, `POST …/start-build` | What the build still needs, looked up now, and starting it |
 | `GET /services`, `/services/:id` | The service catalogue, and one service with its contract |
 | `PUT /services/:id` | Correct a service. Needs the `expected_revision` you last saw |
 | `GET /services/:id/openapi?version=n` | The OpenAPI document as a file. Without a version, the latest |
-| `POST /iterations/:id/service/decision` | Decide where the work belongs: `action` (`enhance`, `new`, `none`), `service_id`, `name`, `reason` |
+| `GET /iterations/:id/tables`, `POST …/tables/read`, `POST …/tables/approval` | The existing tables: what was read last, reading them again with `shared` (`yes`, `no`, `unknown`), and approving with `fingerprint` and optionally `redesign` |
+| `POST /iterations/:id/service/decision` | Only for iterations that were asked about their service before it became part of G1. Otherwise send `service` with the approval of G1: `action` (`enhance`, `new`, `none`), `service_id`, `name`, `reason` |
 | `GET, POST /workspaces` | List or create workspaces |
 | `PUT /workspaces/:id/database` | Set the schema and credential pointer on the shared server |
 | `GET /workspaces/:id/database/readiness`, `PUT …/profile`, `POST …/check` | Oracle status, describe the database, or test the connection |
@@ -410,7 +485,7 @@ The routes are defined in `api/src/server.ts`.
 | `api/`, `cli/`, `ui/`, `engine/` | Service, terminal client, web page and the core logic |
 | `guidelines/` | Rules the agents follow. A change can reopen approvals |
 | `templates/frontend-react/`, `templates/gitlab-ci/` | Starter project for a new frontend, and first pipelines |
-| `policy.yaml` | Gate rules and upper limits |
+| `policy.yaml` | Rules of the reviews, and upper limits |
 | `toolchain.lock.json` | Tested versions of every tool |
 | `runtime/mission-control/` | Your data: journal, artifacts, configuration and local copies of code. Not in git |
 | `docs/decisions/` | Decisions. Open `auto-adrs.html` in a browser |

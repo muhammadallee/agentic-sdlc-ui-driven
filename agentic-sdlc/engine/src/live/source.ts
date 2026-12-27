@@ -102,6 +102,11 @@ export async function inspectSource(input: z.output<typeof SourceInput>): Promis
 /** The last part of a repository's address, which is what people call it. */
 export const repositoryName = (remote: string): string => remote.replace(/[/\\]+$/, '').split(/[/\\:]/).at(-1)?.replace(/\.git$/, '') ?? '';
 
+/** The package.json of a clone at a commit, or null. */
+export async function readManifest(folder: string, commit: string): Promise<string | null> {
+  return git(['-C', folder, 'show', `${commit}:package.json`], { env: { GIT_OPTIONAL_LOCKS: '0' } }).catch(() => null);
+}
+
 /** The API contract a clone holds at a commit: the one nearest to the top. Null when there is none that can be read. */
 export async function readContract(folder: string, commit: string): Promise<{ path: string; document: OpenApi } | null> {
   const run = (...args: string[]) => git(['-C', folder, ...args], { env: { GIT_OPTIONAL_LOCKS: '0' } });

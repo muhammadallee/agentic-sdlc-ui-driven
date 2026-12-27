@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { onlyFor, simulatedRecommendation } from '../src/architecture/catalogue.ts';
 import { draftProblems, parseDrafts, renderDrafts, type ServiceDraft } from '../src/catalogue/drafts.ts';
@@ -45,7 +46,9 @@ async function until(id: string, done: (doc: IterationDoc) => boolean): Promise<
   throw new Error('the iteration did not get there');
 }
 const finish = (id: string) => until(id, () => false);
-const asked = (id: string) => until(id, (d) => d.waiting_for === 'service_decision');
+/** The review of the requirements, where it is also decided which service the work belongs in. */
+const asked = (id: string) => until(id, (d) => d.gate?.id === 'G1');
+const approveG1 = (id: string, service?: unknown, actor = owner) => send(id, { type: 'decide_gate', gate_id: 'G1', decision: { action: 'APPROVE', ...(service ? { service } : {}) } } as Command, actor);
 const extendOrders = { action: 'enhance' as const, service_id: 'orders' as string | null, new_name: null, rationale: 'It owns orders.', considered: [], existing_endpoints: [], new_endpoints: [], coverage: [], follow_ups: [], questions: [] };
 const INVOICES = 'Expose a REST API for invoices. Customers can download an invoice as a PDF.';
 
@@ -90,6 +93,8 @@ describe('contracts', () => {
     expect(draftProblems([draft()], 'orders')).toEqual([expect.stringContaining('do not include orders')]);
     expect(draftProblems([draft({ service_id: 'other' })], null)).toEqual([expect.stringContaining('does not extend')]);
     expect(draftProblems([draft(), draft({ name: 'B' })], null)).toEqual([expect.stringContaining('contract_path')]);
+    expect(draftProblems([draft()], null, 'services/orders')).toEqual([expect.stringContaining('services/orders')]);
+    expect(draftProblems([draft({ directory: 'services/orders' })], null, 'services/orders')).toEqual([]);
   });
   it.each(['../x.json', '/x.json', 'C:/x.json', 'a/../../x.json', 'x.txt'])('refuses the contract path %s', (path) => {
     expect(() => parseDrafts(renderDrafts([draft({ contract_path: path })]))).toThrow();
@@ -118,8 +123,10 @@ describe('practice runs', () => {
     const id = create(workspace('Portal'), 'Invoice reminders', 'An API that reminds customers of an unpaid invoice and attaches the PDF.');
     const doc = await asked(id);
     expect(doc.service?.recommendation).toMatchObject({ action: 'enhance', service_id: 'invoices' });
+    expect(doc.service).toMatchObject({ decision: null, recommendation: { coverage: [{ fit: 'adds' }] } });
     expect(engine.readArtifact(id, 'service_fit', 1)).toContain('existing service `invoices`');
-    send(id, { type: 'decide_service', decision: { action: 'enhance', service_id: 'invoices' } });
+    // Approving the requirements follows the advice that is shown with them.
+    approveG1(id);
     expect(engine.getIteration(id)).toMatchObject({ workspace_id: billing, service: { decision: { followed_advice: true, actor_id: 'ali', service: { name: 'Invoices' } } } });
     // Where it goes is settled, so the architecture stage does not ask again.
     const choosing = await until(id, (d) => d.waiting_for === 'architecture_selection');
@@ -138,15 +145,17 @@ describe('practice runs', () => {
     await finish(create(ws, 'Invoices', INVOICES));
     const id = create(ws, 'Invoice archive', 'An API to archive an invoice as PDF for customers.');
     await asked(id);
-    const decide = (decision: unknown, actor = owner) => send(id, { type: 'decide_service', decision }, actor);
+    const decide = (decision: unknown, actor = owner) => approveG1(id, decision, actor);
     expect(() => decide({ action: 'new', name: 'Archive' })).toThrow(/Say why/);
     expect(() => decide({ action: 'new', name: 'invoices', reason: 'x' })).toThrow(/already has a service called Invoices/);
     expect(() => decide({ action: 'enhance', service_id: 'nope', reason: 'x' })).toThrow(/one of the services/);
     expect(() => decide({ action: 'enhance', service_id: 'invoices' }, { id: 'v', role: 'viewer' })).toThrow(/may not/);
+    expect(engine.getIteration(id)).toMatchObject({ gate: { id: 'G1' }, service: { decision: null } });
     decide({ action: 'new', name: 'Archive', reason: 'Another team releases it.' });
-    expect(engine.getIteration(id).service?.decision).toMatchObject({ action: 'new', name: 'Archive', reason: 'Another team releases it.', followed_advice: false });
+    // A second service of a product shares its repository, in a folder of its own.
+    expect(engine.getIteration(id).service?.decision).toMatchObject({ action: 'new', name: 'Archive', directory: 'services/archive', reason: 'Another team releases it.', followed_advice: false });
     await finish(id);
-    expect(engine.services().map((s) => s.name)).toEqual(['Invoices', 'Archive']);
+    expect(engine.services().map((s) => [s.name, s.directory])).toEqual([['Invoices', ''], ['Archive', 'services/archive']]);
   });
 
   it('work on pages only changes nothing in the catalogue', async () => {
@@ -154,8 +163,10 @@ describe('practice runs', () => {
     await finish(create(ws, 'Invoices', INVOICES));
     expect('service_fit' in engine.getIteration(create(ws, 'Theme', 'A dark theme.', { builds: 'frontend' })).phases).toBe(false);
     const id = create(ws, 'Opening hours', 'A static page that lists the opening hours.');
-    expect((await asked(id)).service?.recommendation.action).toBe('none');
-    send(id, { type: 'decide_service', decision: { action: 'none' } });
+    const doc = await asked(id);
+    expect(doc).toMatchObject({ phases: { service_check: { status: 'SKIPPED' } }, service: { decision: { action: 'none', actor_id: 'engine' } } });
+    expect(() => approveG1(id, { action: 'new', name: 'Hours', reason: 'x' })).toThrow(/no service to decide/);
+    approveG1(id);
     await finish(id);
     expect(engine.service('invoices').history).toHaveLength(1);
   });
@@ -167,14 +178,49 @@ describe('practice runs', () => {
     await asked(id);
     engine.close();
     engine = open();
-    expect(engine.getIteration(id).waiting_for).toBe('service_decision');
+    expect(engine.getIteration(id)).toMatchObject({ gate: { id: 'G1' }, service: { decision: null, recommendation: { service_id: 'invoices' } } });
+    approveG1(id);
+    engine.close();
+    engine = open();
+    expect(engine.getIteration(id).service?.decision?.service?.id).toBe('invoices');
     expect(engine.services()).toHaveLength(1);
+  });
+
+  it('skipping the review follows the advice too', async () => {
+    const ws = workspace('Billing');
+    await finish(create(ws, 'Invoices', INVOICES));
+    const id = create(ws, 'Invoice PDF', 'An API to send an invoice PDF.');
+    await asked(id);
+    send(id, { type: 'decide_gate', gate_id: 'G1', decision: { action: 'SKIP', rationale: 'x', risk: 'x', compensating_control: 'x' } });
+    expect(engine.getIteration(id).service?.decision).toMatchObject({ followed_advice: true, service: { id: 'invoices' } });
+  });
+
+  it('an iteration that was already asked before the requirements still gets its answer', async () => {
+    const ws = workspace('Billing');
+    await finish(create(ws, 'Invoices', INVOICES));
+    const id = create(ws, 'Invoice PDF', 'An API to send an invoice PDF.');
+    await asked(id);
+    engine.close();
+    const db = new DatabaseSync(join(dir, 'data', 'journal.db'));
+    const doc = JSON.parse((db.prepare('SELECT doc FROM iterations WHERE id = ?').get(id) as { doc: string }).doc) as IterationDoc;
+    for (const phase of ['requirements', 'service_check'] as const) doc.phases[phase] = { status: 'PENDING', generation: 1, error: null, error_class: null };
+    Object.assign(doc, { state: 'WAITING_CLARIFICATION', waiting_for: 'service_decision', gate: null });
+    delete doc.artifacts.requirements;
+    delete doc.artifacts.service_check;
+    db.prepare('UPDATE iterations SET doc = ? WHERE id = ?').run(JSON.stringify(doc), id);
+    db.close();
+    engine = open();
+    send(id, { type: 'decide_service', decision: { action: 'enhance', service_id: 'invoices' } });
+    const g1 = await asked(id);
+    expect(g1.service?.decision?.service?.id).toBe('invoices');
+    approveG1(id);
+    expect((await until(id, (d) => d.gate?.id === 'G2')).service?.decision?.service?.id).toBe('invoices');
   });
 });
 
-describe('two chances to say where work belongs', () => {
+describe('two looks, one decision', () => {
   const VAGUE = 'An API that sends a message to customers.';
-  it('asks what it needs to know, decides after the requirements, and only then', async () => {
+  it('asks what it needs to know first, and is decided with the requirements', async () => {
     const ws = workspace('Billing');
     await finish(create(ws, 'Invoices', INVOICES));
     const id = create(ws, 'Messages', VAGUE);
@@ -184,15 +230,11 @@ describe('two chances to say where work belongs', () => {
     engine.close();
     engine = open();
     send(id, { type: 'answer', question_id: 'S1', answer: 'Something no service keeps yet' });
-    const g1 = await until(id, (d) => d.gate?.id === 'G1');
-    expect(g1.service?.decision).toBeNull();
+    const g1 = await asked(id);
     expect(engine.readArtifact(id, 'requirements', 1)).toContain('Something no service keeps yet');
-    send(id, { type: 'decide_gate', gate_id: 'G1', decision: { action: 'APPROVE' } });
-    const late = await asked(id);
-    expect(late.gates.G1?.status).toBe('APPROVED');
-    expect(late.service?.recommendation).toMatchObject({ action: 'new', coverage: [{ fit: 'adds' }] });
-    expect(late.phases.specify.status).toBe('PENDING');
-    send(id, { type: 'decide_service', decision: { action: 'new', name: 'Messages' } });
+    expect(g1.service).toMatchObject({ decision: null, recommendation: { action: 'new', coverage: [{ fit: 'adds' }] } });
+    approveG1(id, { action: 'new', name: 'Messages' });
+    expect(engine.getIteration(id)).toMatchObject({ gates: { G1: { status: 'APPROVED' } }, service: { decision: { name: 'Messages' } } });
     await finish(id);
     expect(engine.services().map((s) => s.name)).toEqual(['Invoices', 'Messages']);
   });
@@ -220,7 +262,7 @@ describe('two chances to say where work belongs', () => {
     expect(() => create(other, 'x', 'y', { service_id: 'invoices', builds: 'frontend' })).toThrow(/changes no service/);
   });
 
-  it('approved requirements without a backend settle it without asking', async () => {
+  it('requirements without a backend settle it without asking', async () => {
     const ws = workspace('Billing');
     await finish(create(ws, 'Invoices', INVOICES, { mode: 'simulated' }));
     script = (ctx) => ({ content: `# ${ctx.phase}\n`, ...(ctx.phase === 'service_fit' ? { service_fit: { ...extendOrders, action: 'unsure', service_id: null } } : {}), ...(ctx.phase === 'requirements' ? { scope: { builds: 'frontend', reason: 'A page.' } } : {}), ...(ctx.phase === 'specify' ? { questions: [] } : {}) });
@@ -252,34 +294,28 @@ describe('the check after the requirements', () => {
       ...(ctx.phase === 'architecture_assess' ? { recommendation: { ...onlyFor(simulatedRecommendation('r'), ['backend']), simulated: false } } : {}),
     } as PhaseOutput);
   }
-  const decide = (id: string, decision: unknown) => send(id, { type: 'decide_service', decision });
   const approve = (id: string, gate: 'G0' | 'G1') => send(id, { type: 'decide_gate', gate_id: gate, decision: { action: 'APPROVE' } });
   const gate = (id: string, g: string) => until(id, (d) => d.gate?.id === g);
 
-  it('says nothing when it agrees, and existing code was read before the requirements', async () => {
+  it('reads the code of its own product before the requirements when the first look points there', async () => {
     const { orders } = await shop();
     plays(extendOrders, extendOrders);
     const id = create(orders, 'Export', 'Export orders.', { mode: 'live' });
-    await asked(id);
-    decide(id, { action: 'enhance', service_id: 'orders' });
-    expect(engine.getIteration(id)).toMatchObject({ flow: 'brownfield', service: { adds_baseline: true } });
-    await gate(id, 'G0');
+    expect(await gate(id, 'G0')).toMatchObject({ flow: 'brownfield', service: { decision: null, adds_baseline: true } });
     approve(id, 'G0');
     await gate(id, 'G1');
     approve(id, 'G1');
-    const doc = await gate(id, 'G2');
-    expect(doc.service).toMatchObject({ decision: { service: { id: 'orders' } } });
+    expect((await gate(id, 'G2')).service).toMatchObject({ decision: { service: { id: 'orders' }, followed_advice: true } });
     expect(seen.map((c) => c.phase)).toEqual(['service_fit', 'discovery', 'requirements', 'service_check', 'specify', 'clarify_apply']);
   });
 
-  it.each([[false, ['service_fit', 'requirements', 'service_check', 'discovery']], [true, ['service_fit', 'requirements', 'service_check', 'discovery', 'requirements', 'service_check']]])('a late extension reads the code, and the requirements are approved again only if it changes them (%s)', async (affected, order) => {
+  it.each([[false, ['service_fit', 'requirements', 'service_check', 'discovery']], [true, ['service_fit', 'requirements', 'service_check', 'discovery', 'requirements', 'service_check']]])('the code of another product is read once it is confirmed, and the requirements are approved again only if it changes them (%s)', async (affected, order) => {
     const { orders, billing } = await shop();
     plays(unsure, extendBilling, affected);
     const id = create(orders, 'Export', 'Export something.', { mode: 'live' });
     await gate(id, 'G1');
+    expect(engine.getIteration(id).workspace_id).toBe(orders);
     approve(id, 'G1');
-    await asked(id);
-    decide(id, { action: 'enhance', service_id: 'billing' });
     expect(engine.getIteration(id)).toMatchObject({ workspace_id: billing, flow: 'brownfield', gates: { G1: { status: 'APPROVED' } } });
     await gate(id, 'G0');
     approve(id, 'G0');
@@ -293,34 +329,29 @@ describe('the check after the requirements', () => {
     expect(seen.map((c) => c.phase)).toEqual([...order, 'specify', 'clarify_apply']);
   });
 
-  it('asks again when the requirements point elsewhere, and reads the other code', async () => {
+  it('reads the other code when the requirements point elsewhere', async () => {
     const { orders, billing } = await shop();
     plays(extendOrders, extendBilling);
     const id = create(orders, 'Export', 'Export orders.', { mode: 'live' });
-    await asked(id);
-    decide(id, { action: 'enhance', service_id: 'orders' });
     await gate(id, 'G0');
     approve(id, 'G0');
-    await gate(id, 'G1');
+    expect((await gate(id, 'G1')).service).toMatchObject({ decision: null, first: { service_id: 'orders' }, recommendation: { service_id: 'billing' } });
+    expect(() => approveG1(id, { action: 'enhance', service_id: 'orders' })).toThrow(/Say why/);
     approve(id, 'G1');
-    const again = await asked(id);
-    expect(again.service).toMatchObject({ decision: null, earlier: { service: { id: 'orders' } }, recommendation: { service_id: 'billing' } });
-    expect(() => decide(id, { action: 'enhance', service_id: 'orders' })).toThrow(/Say why/);
-    decide(id, { action: 'enhance', service_id: 'billing' });
-    const doc = await gate(id, 'G0');
-    expect(doc).toMatchObject({ workspace_id: billing, phases: { discovery: { generation: 2 } } });
-    expect(doc.service?.earlier).toBeUndefined();
+    expect(await gate(id, 'G0')).toMatchObject({ workspace_id: billing, phases: { discovery: { generation: 2 } } });
   });
 
-  it('does not repeat advice that was turned down with a reason', async () => {
+  it('looks again after a fix of the requirements, and keeps what was decided while it holds', async () => {
     const { orders } = await shop();
-    plays(extendBilling, extendBilling);
+    plays(unsure, extendBilling, true);
     const id = create(orders, 'Export', 'Export orders.', { mode: 'live' });
-    await asked(id);
-    decide(id, { action: 'new', name: 'Exports', reason: 'Another team releases it.' });
     await gate(id, 'G1');
-    approve(id, 'G1');
-    expect((await gate(id, 'G2')).service?.decision).toMatchObject({ action: 'new', reason: 'Another team releases it.' });
+    send(id, { type: 'decide_gate', gate_id: 'G1', decision: { action: 'FIX', target_phase: 'requirements', comment: 'Also returns.' } });
+    expect((await gate(id, 'G1')).phases.service_check).toMatchObject({ status: 'SUCCEEDED', generation: 2 });
+    approveG1(id, { action: 'new', name: 'Exports', reason: 'Another team releases it.' });
+    const doc = await gate(id, 'G2');
+    expect(doc.service?.decision).toMatchObject({ action: 'new', reason: 'Another team releases it.' });
+    expect(doc.workspace_id).toBe(orders);
   });
 });
 
@@ -363,7 +394,6 @@ describe('live runs', () => {
       : ctx.phase === 'architecture_design' ? { content: renderDrafts([draft({ service_id: 'orders', description: 'Keeps and exports orders.' })]) } : plain(ctx));
     await asked(id);
     expect(seen[0]?.catalogue).toMatchObject({ services: [{ id: 'orders' }], in_progress: [{ iteration_id: other, title: 'Returns' }] });
-    send(id, { type: 'decide_service', decision: { action: 'enhance', service_id: 'orders' } });
     await finish(id);
     expect(seen.find((c) => c.phase === 'planning')?.catalogue).toBeUndefined();
     expect(seen.find((c) => c.phase === 'architecture_design')?.catalogue?.contract?.info.title).toBe('Orders');
@@ -396,7 +426,6 @@ describe('existing source', () => {
     const id = create(ws, 'Discounts', 'Add discounts.', { flow: 'brownfield' });
     expect((await asked(id)).service?.recommendation).toMatchObject({ action: 'enhance', service_id: 'shop-api' });
     // A practice run says nothing about the real service.
-    send(id, { type: 'decide_service', decision: { action: 'enhance', service_id: 'shop-api' } });
     await finish(id);
     expect(engine.service('shop-api').history).toHaveLength(1);
   });

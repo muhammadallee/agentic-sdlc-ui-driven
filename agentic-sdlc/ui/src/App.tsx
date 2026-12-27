@@ -16,7 +16,8 @@ import { WorkQueueSidebar } from './components/WorkQueueSidebar.tsx';
 import { WorkspacesView } from './components/WorkspacesView.tsx';
 import { card } from './components/ui.ts';
 import { save } from './download.ts';
-import { askedQuestions, needsPerson } from './flow.ts';
+import { askedQuestions, needsPerson, decisionKey } from './flow.ts';
+import { useNotices } from './useNotices.ts';
 import { useLiveData, type LiveData } from './useLiveData.ts';
 import type { Actor, GateId, Iteration } from './types.ts';
 
@@ -91,10 +92,10 @@ type DialogState =
 function request(iteration: Iteration | null): { key: string; dialog: NonNullable<DialogState> } | null {
   if (!iteration || iteration.handed_off_at) return null;
   if (iteration.state === 'WAITING_GATE' && iteration.gate) {
-    return { key: `${iteration.id} ${iteration.gate.id} ${iteration.gate.opened_at}`, dialog: { kind: 'gate', iterationId: iteration.id, gateId: iteration.gate.id, start: 'review' } };
+    return { key: decisionKey(iteration) ?? '', dialog: { kind: 'gate', iterationId: iteration.id, gateId: iteration.gate.id, start: 'review' } };
   }
   const question = askedQuestions(iteration).find((q) => !q.answer);
-  return question ? { key: `${iteration.id} ${question.id} ${iteration.phases.specify.generation}`, dialog: { kind: 'question', iterationId: iteration.id, id: question.id } } : null;
+  return question ? { key: decisionKey(iteration) ?? '', dialog: { kind: 'question', iterationId: iteration.id, id: question.id } } : null;
 }
 
 function Session({ actor, splashDone, onSessionLost }: { actor: Actor; splashDone: boolean; onSessionLost: () => void }) {
@@ -151,6 +152,16 @@ function Console({ actor, data, events, failure, refresh, onSessionLost }: Conso
     setDialog(null);
     if (!isIterationTab(view)) setView('live-flow');
   };
+  useNotices(data.iterations, actor.role, (id) => {
+    const wanted = data.iterations.find((i) => i.id === id);
+    const key = wanted && decisionKey(wanted);
+    // Its dialog opens again, also if it was closed before.
+    if (key) offered.current.delete(key);
+    setDialog(null);
+    setNotice(null);
+    setSelectedId(id);
+    setView('live-flow');
+  });
   const dialogIteration = dialog && 'iterationId' in dialog ? data.iterations.find((i) => i.id === dialog.iterationId) : undefined;
   const question = dialog?.kind === 'question' ? dialogIteration && askedQuestions(dialogIteration).find((q) => q.id === dialog.id) : undefined;
   const importFile = (file: File) => act(async () => {
@@ -197,7 +208,7 @@ function Console({ actor, data, events, failure, refresh, onSessionLost }: Conso
               {view !== 'live-flow' && <PhaseTimeline iteration={iteration} />}
               <IterationView key={iteration.id} view={view} onView={changeView} onCancel={() => setDialog({ kind: 'cancel', iterationId: iteration.id })} iteration={iteration} iterations={data.iterations} workspaceName={data.workspaces.find((w) => w.id === iteration.workspace_id)?.name} policy={data.policy} events={events} role={actor.role} act={act}
                 onReviewGate={(start = 'review') => { if (iteration.gate) setDialog({ kind: 'gate', iterationId: iteration.id, gateId: iteration.gate.id, start }); }}
-                onAnswerQuestion={(id) => setDialog({ kind: 'question', iterationId: iteration.id, id })} />
+                onAnswerQuestion={(id) => setDialog({ kind: 'question', iterationId: iteration.id, id })} onOpenSettings={openSettings} />
             </>
           ) : view === 'releases' ? (
             <ReleaseCenter workspaces={data.workspaces} role={actor.role} />
@@ -229,7 +240,7 @@ function Console({ actor, data, events, failure, refresh, onSessionLost }: Conso
           onCreated={(id) => { void refresh().then(() => { setSelectedId(id); setView('live-flow'); setDialog(null); }); }} />
       )}
       {dialog?.kind === 'gate' && dialogIteration && (
-        <GateDialog key={`${dialog.iterationId} ${dialog.gateId}`} iteration={dialogIteration} policy={data.policy} role={actor.role} start={dialog.start} onClose={() => setDialog(null)}
+        <GateDialog key={`${dialog.iterationId} ${dialog.gateId}`} iteration={dialogIteration} policy={data.policy} role={actor.role} iterations={data.iterations} start={dialog.start} onClose={() => setDialog(null)}
           onDecide={(decision, revision) => act(() => api.decide(dialog.iterationId, dialog.gateId, decision, revision))} />
       )}
       {question && dialogIteration && (

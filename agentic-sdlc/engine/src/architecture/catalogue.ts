@@ -63,7 +63,7 @@ export function simulatedRecommendation(requirementsRevision: string): FullRecom
     missing_information: ['Expected peak load has not been stated.'],
     backend: {
       recommended: 'feature_based',
-      rationale: 'Independent business features with straightforward Oracle transactions.',
+      rationale: 'Independent business features with straightforward transactions.',
       evidence: ['REQ-001'],
       dependency_rules: ['controller -> application service -> domain -> repository', 'features do not import each other\'s internals'],
       options: [

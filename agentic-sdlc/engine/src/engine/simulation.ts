@@ -10,18 +10,13 @@ import { OpenApi } from '../catalogue/openapi.ts';
 import type { ServiceView } from '../catalogue/store.ts';
 import type { RepositoryChange } from '../live/changes.ts';
 import type { RepositoryRole } from '../live/repositories.ts';
-import { rolesOf } from './scope.ts';
+import { dataOf, rolesOf, statements } from './scope.ts';
+export { statements } from './scope.ts';
 import type { IterationDoc, PhaseName } from './types.ts';
 
 const BRANCH_BASE = 'main';
 export const PRACTICE_NOTE = '> This is a practice run. The text is an example made from your request, and no agent was called.';
 
-/** The request as short statements: its lines, or the sentences of a single paragraph. */
-export function statements(text: string): string[] {
-  const lines = text.split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6})\s+/, '').trim()).filter(Boolean);
-  const parts = lines.length > 1 ? lines : (lines[0] ?? '').split(/(?<=[.!?])\s+/);
-  return parts.map((p) => p.trim()).filter(Boolean).slice(0, 8);
-}
 /** Text from a request, in a place where only plain words belong. */
 const plain = (text: string) => text.replace(/[\r\n]+/g, ' ').trim();
 const slugOf = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') || 'feature';
@@ -44,7 +39,7 @@ function adviceOf(doc: IterationDoc, title: string): string[] {
   const fit = doc.service?.recommendation;
   return [
     title,
-    !fit ? 'There was nothing to compare.' : fit.action === 'unsure' ? 'It cannot be told from the request alone. It is decided once the requirements are approved.' : fit.action === 'enhance' ? `The work belongs in the existing service \`${fit.service_id ?? ''}\`.` : fit.action === 'new' ? `The work needs a new service: ${plain(fit.new_name ?? '')}.` : 'No service has to change.',
+    !fit ? 'There was nothing to compare.' : fit.action === 'unsure' ? 'It cannot be told from the request alone. The architect looks again once the requirements are written.' : fit.action === 'enhance' ? `The work belongs in the existing service \`${fit.service_id ?? ''}\`.` : fit.action === 'new' ? `The work needs a new service: ${plain(fit.new_name ?? '')}.` : 'No service has to change.',
     '## Why', fit?.rationale ?? 'The catalogue is empty.',
     ...(fit && fit.coverage.length > 0 ? ['## Requirement by requirement', `| Requirement | Where it fits |\n|---|---|\n${fit.coverage.map((c) => `| ${cell(c.requirement)} | ${cell(c.note)} |`).join('\n')}`] : []),
     ...(fit && fit.considered.length > 0 ? ['## Compared with', `| Service | Result |\n|---|---|\n${fit.considered.map((c) => `| ${c.service_id} | ${cell(c.reason)} |`).join('\n')}`] : []),
@@ -83,9 +78,9 @@ const WRITERS: Record<PhaseName, (doc: IterationDoc) => string[]> = {
       ...(doc.defect ? ['## The problem', `**${plain(doc.defect.id)}.** ${plain(doc.defect.reproduction)}`, `Expected instead: ${plain(doc.defect.expected)}`] : []),
       '## Requirements',
       `| ID | Requirement | Accepted when |\n|---|---|---|\n${wanted.map((w, i) => `| REQ-${String(i + 1).padStart(3, '0')} | ${cell(w)} | A person can do this and sees the result. A mistake gives a clear message. |`).join('\n')}`,
-      '## What is built', BUILDS[doc.scope?.builds ?? 'both'],
+      '## What is built', [BUILDS[doc.scope?.builds ?? 'both'], ...(rolesOf(doc).includes('backend') ? [{ none: 'Nothing is stored.', new: 'It keeps data of its own.', existing: 'It works with data that exists already.', unknown: '' }[dataOf(doc)]] : [])].filter(Boolean).join(' '),
       ...((doc.service?.questions ?? []).length > 0 ? ['## Answered beforehand', (doc.service?.questions ?? []).map((q) => `- **${plain(q.question)}** ${plain(q.answer?.text ?? '')}`).join('\n')] : []),
-      '## Assumptions', '- People have already signed in\n- ' + (rolesOf(doc).includes('backend') ? 'Records stay until someone deletes them' : 'The page keeps what is typed until it is reloaded'),
+      '## Assumptions', '- People have already signed in\n- ' + (rolesOf(doc).includes('backend') ? (dataOf(doc) === 'none' ? 'Every request brings everything that is needed to answer it' : 'Records stay until someone deletes them') : 'The page keeps what is typed until it is reloaded'),
       '## Not included', '- Anything the request does not mention',
     ];
   },
@@ -120,7 +115,7 @@ const WRITERS: Record<PhaseName, (doc: IterationDoc) => string[]> = {
           : 'A single page application with code grouped by feature fits this request.',
       ...(rolesOf(doc).includes('backend') ? [
         '## Compared', '| Option | For | Against |\n|---|---|---|\n| Keep it together | One release, simple transactions | Parts scale together |\n| New microservice | Released on its own | More to run and monitor |',
-        '## Fixed by policy', 'Data is kept in Oracle Database.',
+        ...(dataOf(doc) === 'none' ? ['## Data', 'Nothing is stored, so no database is needed.'] : ['## Fixed by policy', 'Data is kept in Oracle Database.']),
       ] : []),
     ];
   },
@@ -433,7 +428,7 @@ export function simulatedServices(doc: IterationDoc, extend: ServiceView | null,
     return [{ service_id: extend.id, name: extend.name, description: extend.description, capabilities: [...new Set([...extend.capabilities, ...wanted])].slice(0, 20), directory: extend.directory, contract_path: extend.contract_path, security: extend.security || security, openapi }];
   }
   const name = chosen?.name ?? (plain(doc.title).replace(/[`"<>]+/g, ' ').trim().slice(0, 80) || 'Example service');
-  const beside = doc.flow === 'brownfield' ? `services/${slugOf(name)}` : '';
+  const beside = chosen?.directory ?? (doc.flow === 'brownfield' ? `services/${slugOf(name)}` : '');
   return [{ service_id: null, name, description: wanted[0] ?? name, capabilities: wanted.slice(1), directory: beside, contract_path: `${beside ? `${beside}/` : ''}openapi.json`, security, openapi: exampleContract(name, '/items') }];
 }
 

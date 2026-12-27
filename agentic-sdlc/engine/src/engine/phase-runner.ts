@@ -27,6 +27,8 @@ export interface PhaseContext {
   agents?: AgentRuns;
   /** The services that exist, for the stages in which the architect decides about them. */
   catalogue?: CatalogueContext;
+  /** The tables of the existing schema, as a person approved them. */
+  tables?: string;
 }
 
 const text = z.string().trim().min(1);
@@ -54,16 +56,28 @@ export const PhaseOutputSchema = z.strictObject({
   /** Merge: whether the backend changed, and the API contracts its merged code holds. Absent when that was not looked at. */
   delivered: z.strictObject({ backend: z.boolean(), contracts: z.array(z.strictObject({ path: text, text: z.string() })) }).optional(),
   /** Discovery of a brownfield iteration: the facts the engine itself acts on. */
-  baseline: z.strictObject({ database: z.enum(['oracle', 'none', 'other', 'unknown']), requirements: Assessed.optional() }).optional(),
-  /** Requirements: which parts have to be built. */
-  scope: z.strictObject({ builds: z.enum(['both', 'backend', 'frontend']), reason: text }).optional(),
+  baseline: z.strictObject({ database: z.enum(['oracle', 'none', 'other', 'unknown']), requirements: Assessed.optional(), migrations: text.nullable().optional() }).optional(),
+  /** Requirements: which parts have to be built, whether data is kept, and the requirement that causes each. */
+  scope: z.strictObject({
+    builds: z.enum(['both', 'backend', 'frontend']), reason: text,
+    because: z.strictObject({ backend: text.optional(), frontend: text.optional() }).optional(),
+    data: z.strictObject({ need: z.enum(['none', 'new', 'existing']), because: z.string() }).optional(),
+  }).optional(),
+  /** A later stage found that something approved earlier cannot be right. The gate after it can then only go back. */
+  correction: z.strictObject({ target_phase: z.literal('requirements'), comment: text }).optional(),
+  /** What the design, or the plan of work without one, changes in the database. New tables may be named too. */
+  table_changes: z.array(z.strictObject({ table: text, change: text, why: text })).optional(),
   /** Requirements of a defect fix: which later stages the defect touches. */
   impact: ImpactSchema.optional(),
   /** The document a person will read and approve. Kept exactly as produced, so it is not trimmed. */
   content: z.string().refine((value) => value.trim().length > 0, 'the document is empty'),
   questions: z.array(z.strictObject({ id: text, question: text, context: z.string(), options: z.array(text), recommended: text })).optional(),
   recommendation: RecommendationSchema.optional(),
-  verification: z.strictObject({ passed: z.boolean(), findings: z.string() }).optional(),
+  verification: z.strictObject({
+    passed: z.boolean(), findings: z.string(),
+    /** What failed, without what differs from run to run. Compared with earlier passes. */
+    failed: z.array(z.string()).optional(),
+  }).optional(),
 });
 export type PhaseOutput = z.input<typeof PhaseOutputSchema>;
 

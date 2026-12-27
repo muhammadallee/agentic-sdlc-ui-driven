@@ -20,6 +20,44 @@
               "architecture"
             ]
           }
+        },
+        "service": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "enhance",
+                "new",
+                "none"
+              ]
+            },
+            "service_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "pattern": "^[^\\r\\n`\"<>]+$"
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       },
       "required": [
@@ -41,6 +79,32 @@
         "target_phase": {
           "type": "string",
           "minLength": 1
+        },
+        "needs": {
+          "type": "object",
+          "properties": {
+            "builds": {
+              "type": "string",
+              "enum": [
+                "both",
+                "backend",
+                "frontend"
+              ]
+            },
+            "data": {
+              "type": "string",
+              "enum": [
+                "none",
+                "new",
+                "existing"
+              ]
+            }
+          },
+          "required": [
+            "builds",
+            "data"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

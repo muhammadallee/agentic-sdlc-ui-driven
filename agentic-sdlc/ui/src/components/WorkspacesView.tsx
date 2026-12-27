@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useConnections } from '../useConnections.ts';
 import type { Iteration, Role, Sources, Workspace } from '../types.ts';
+import { ChecksPanel } from './ChecksPanel.tsx';
 import { GitLabPanel } from './GitLabPanel.tsx';
 import { OracleReadinessPanel } from './OracleReadinessPanel.tsx';
 import type { SettingsSection } from './SettingsView.tsx';
@@ -23,27 +24,32 @@ interface Props {
   onImport: () => void;
 }
 
-const steps: { title: string; text: string; section?: SettingsSection; action?: string }[] = [
-  { title: 'Connect GitLab and Oracle', text: 'Every workspace shares them, so you enter them once. A simulated run needs neither, so you can do this later.', section: 'gitlab', action: 'Open settings' },
-  { title: 'Create a workspace', text: 'One for each product. It holds the iterations, the GitLab projects and the database schema.' },
-  { title: 'Start an iteration', text: 'Describe a feature or a fix. The agents write, and you decide at each gate.' },
+const steps = [
+  { title: 'Describe what you want', text: 'Name the product and say what to build or change. It gets a workspace of its own. A practice run needs nothing else and costs nothing.' },
+  { title: 'Decide at each review', text: 'The requirements, the design and the plan are written for you. You read each of them, and approve it or ask for changes.' },
+  { title: 'Connect what it needs', text: 'GitLab and Oracle are asked for before the build, and only if the work needs them. Every workspace shares them, so you can also enter them now.' },
 ];
 
-function FirstRun({ canCreate, role, onNewWorkspace, onOpenSettings, onImport }: Pick<Props, 'canCreate' | 'role' | 'onNewWorkspace' | 'onOpenSettings' | 'onImport'>) {
+function FirstRun({ canCreate, role, onNewWorkspace, onNewIteration, onOpenSettings, onImport }: Pick<Props, 'canCreate' | 'role' | 'onNewWorkspace' | 'onNewIteration' | 'onOpenSettings' | 'onImport'>) {
   return (
     <div className={page}>
       <header className="flex flex-col gap-sm">
-        <h1 className="font-display text-display text-foreground">Set up your first product</h1>
-        <p className="font-body text-body text-foreground-muted">No product workspaces yet. These are the three steps from here to a running iteration.</p>
+        <h1 className="font-display text-display text-foreground">Start your first product</h1>
+        <p className="font-body text-body text-foreground-muted">There is nothing here yet. This is how it goes, and you begin with the first step.</p>
       </header>
       <ol className="grid grid-cols-1 md:grid-cols-3 gap-lg">
         {steps.map((s, i) => (
           <li key={s.title} className={`${card} flex flex-col gap-sm items-start`}>
-            <span className={`inline-flex items-center justify-center w-7 h-7 rounded-full font-label text-label ${i === 1 ? 'bg-primary text-on-primary' : 'bg-surface-sunken text-foreground border border-border-strong'}`} aria-hidden="true">{i + 1}</span>
+            <span className={`inline-flex items-center justify-center w-7 h-7 rounded-full font-label text-label ${i === 0 ? 'bg-primary text-on-primary' : 'bg-surface-sunken text-foreground border border-border-strong'}`} aria-hidden="true">{i + 1}</span>
             <h2 className="font-h2 text-h2 text-foreground">{s.title}</h2>
             <p className="font-body text-body text-foreground-muted flex-1">{s.text}</p>
-            {s.section && <button type="button" className={button.secondary} onClick={() => onOpenSettings(s.section ?? 'gitlab')}>{s.action}</button>}
-            {i === 1 && <button type="button" className={button.primary} disabled={!canCreate} onClick={onNewWorkspace}>New workspace</button>}
+            {i === 0 && (
+              <div className="flex flex-wrap gap-sm">
+                <button type="button" className={button.primary} disabled={!canCreate} onClick={() => onNewIteration('')}>Describe it</button>
+                <button type="button" className={button.secondary} disabled={!canCreate} onClick={onNewWorkspace}>New workspace</button>
+              </div>
+            )}
+            {i === 2 && <button type="button" className={button.secondary} onClick={() => onOpenSettings('gitlab')}>Open settings</button>}
           </li>
         ))}
       </ol>
@@ -103,7 +109,7 @@ export function WorkspacesView(props: Props) {
           {error && <p role="alert" className="font-body text-body-sm text-on-danger-muted">The shared settings could not be loaded: {error}</p>}
           <section aria-labelledby="iterations-heading" className={`${card} flex flex-col gap-md`}>
             <h3 id="iterations-heading" className="font-h3 text-h3 text-foreground">Iterations</h3>
-            {mine.length === 0 ? <p className={note}>None yet. Start one to see how the work moves through the gates. A simulated run costs nothing.</p> : (
+            {mine.length === 0 ? <p className={note}>None yet. Start one to see how the work moves through the reviews. A simulated run costs nothing.</p> : (
               <ul className="divide-y divide-border border-y border-border">
                 {mine.map((i) => (
                   <li key={i.id} className="flex flex-wrap items-center justify-between gap-sm py-sm">
@@ -124,6 +130,7 @@ export function WorkspacesView(props: Props) {
             </div>
             <SourcePanel key={workspace.id} folded workspaceId={workspace.id} role={role} onSources={(sources) => setKnown({ id: workspace.id, sources })} />
           </section>
+          <ChecksPanel key={`checks-${workspace.id}`} workspaceId={workspace.id} role={role} />
           {connections && (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-lg items-start">
               <GitLabPanel key={`gitlab-${workspace.id}`} workspace={workspace} role={role} shared={connections.gitlab} iterations={mine} sources={known?.id === workspace.id ? known.sources : {}} onOpenSettings={() => props.onOpenSettings('gitlab')} />

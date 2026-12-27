@@ -17,7 +17,7 @@ export function ImportDialog({ onClose, onImport }: { onClose: () => void; onImp
     )}>
       <p className="font-body text-body text-foreground">Choose the zip that Export package saved. It brings the workspace, the artifacts, the code and the state, and the iteration goes on from there. You do not need to create anything first.</p>
       <FilePicker label="Package file" hint="A .zip file, or drop it here." accept=".zip,application/zip,.json,application/json" disabled={busy} onFile={setFile} />
-      <p className={note}>The package says which gates were approved, and importing it accepts those approvals. Only import one you exported yourself or got from someone you trust.</p>
+      <p className={note}>The package says which reviews were approved, and importing it accepts those approvals. Only import one you exported yourself or got from someone you trust.</p>
     </Modal>
   );
 }

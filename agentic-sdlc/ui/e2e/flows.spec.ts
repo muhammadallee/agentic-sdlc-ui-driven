@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { answer, approve, button, confirmService, describe, details, firstIteration, newIteration, putAway, question, review, manage } from './helpers.ts';
+import { answer, approve, button, describe, details, firstIteration, newIteration, putAway, question, review, manage, start } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m6/evidence/screens', import.meta.url));
@@ -48,13 +48,13 @@ async function deliverAFeature(page: Page, title = 'Saved links', requirements =
   await firstIteration(page, 'Links');
   await describe(page, title, requirements);
   await button(page, 'Create iteration').click();
-  await button(page, 'Start').click();
+  await start(page);
   await approve(page, 'G1');
   for (const q of ['Q1', 'Q2']) {
     await answer(page, q);
   }
   await approve(page, 'G2');
-  await button(page, 'Confirm architecture').click();
+  await button(page, 'Use this architecture').click();
   await approve(page, 'G3');
   await approve(page, 'G4');
   await approve(page, 'G5');
@@ -78,8 +78,7 @@ test('a fix leaves out what the assessment allows and keeps the delivered archit
   await noAxeViolations(page, 'defect intake');
   await page.screenshot({ path: join(screens, '01-defect-intake.png') });
   await button(page, 'Create iteration').click();
-  await button(page, 'Start').click();
-  await confirmService(page);
+  await start(page);
 
   const dialog = await review(page, 'G1');
   await expect(dialog).toContainText('the fix stays inside one component');
@@ -126,8 +125,7 @@ test('a brownfield iteration asks for the baseline to be approved before anythin
   await page.getByLabel('Title').fill('Add CSV export');
   await page.getByLabel('Requirements', { exact: true }).fill('Orders can be exported as CSV.');
   await button(page, 'Create iteration').click();
-  await button(page, 'Start').click();
-  await confirmService(page);
+  await start(page);
 
   await putAway(page, 'G0');
   await expect(page.getByRole('region', { name: 'Visual Flow' })).toContainText('Baseline');
@@ -143,9 +141,11 @@ test('a brownfield iteration asks for the baseline to be approved before anythin
   await answer(page, 'Q1');
   await answer(page, 'Q2');
   await approve(page, 'G2');
-  await expect(page.getByRole('heading', { name: 'Where the change goes' })).toBeVisible();
+  await expect(page.getByRole('term').filter({ hasText: 'Where the change goes' })).toBeVisible();
   // Decided at the start, so it is stated and not asked again.
   await expect(page.getByText('In the existing service')).toBeVisible();
+  await button(page, 'Choose differently').click();
+  await expect(page.getByRole('heading', { name: 'Where the change goes' })).toBeVisible();
   await expect(page.getByRole('radio', { name: /^In the existing service/ })).toHaveCount(0);
   await noAxeViolations(page, 'where the change goes');
 });
@@ -155,14 +155,14 @@ test('an API without a user interface has no frontend to choose, build or see', 
   await firstIteration(page, 'Rates');
   await describe(page, 'Exchange rates', 'A REST API returns the exchange rate of a day. There is no user interface.');
   await button(page, 'Create iteration').click();
-  await button(page, 'Start').click();
+  await start(page);
   await approve(page, 'G1');
   await answer(page, 'Q1');
   await answer(page, 'Q2');
   await approve(page, 'G2');
-  await expect(page.getByRole('heading', { level: 3, name: 'Backend' })).toBeVisible();
-  await expect(page.getByRole('heading', { level: 3, name: 'Frontend' })).toBeHidden();
-  await button(page, 'Confirm architecture').click();
+  await expect(page.getByRole('term').filter({ hasText: 'Backend' })).toBeVisible();
+  await expect(page.getByRole('term').filter({ hasText: 'Frontend' })).toBeHidden();
+  await button(page, 'Use this architecture').click();
   await approve(page, 'G3');
   await approve(page, 'G4');
   await approve(page, 'G5');
@@ -191,7 +191,7 @@ test('the longest question an agent may ask is answered without scrolling', asyn
   await firstIteration(page, 'Links');
   await describe(page, 'Saved links', 'People can save links.');
   await button(page, 'Create iteration').click();
-  await button(page, 'Start').click();
+  await start(page);
   await approve(page, 'G1');
   const dialog = page.getByRole('dialog').filter({ hasText: 'Q1' });
   await dialog.getByRole('radio', { name: 'Something else' }).check();
@@ -227,30 +227,34 @@ test('a delivered service is in the catalogue, and the next request is compared 
   await newIteration(page);
   await describe(page, 'Share saved links', 'People can share their saved links.');
   await button(page, 'Create iteration').click();
-  await button(page, 'Start').click();
-  await expect(button(page, 'Extend Saved links')).toBeVisible({ timeout: 30_000 });
+  await start(page);
+  const g1 = await review(page, 'G1');
+  await expect(g1.getByRole('region', { name: 'Where this belongs' })).toContainText('Extend Saved links');
   await noAxeViolations(page, 'service decision');
-  await page.screenshot({ path: join(screens, '13-service-decision.png'), fullPage: true });
-  await button(page, 'Choose differently').click();
-  await page.getByRole('radio', { name: 'Build a new service' }).check();
+  await page.screenshot({ path: join(screens, '13-service-decision.png') });
+  await g1.getByRole('button', { name: 'Choose differently' }).click();
+  await g1.getByRole('radio', { name: 'Build a new service' }).check();
+  await g1.getByLabel('Name of the new service').fill('Sharing');
+  await expect(g1.getByText('services/sharing')).toBeVisible();
   await noAxeViolations(page, 'another choice');
-  await page.getByLabel('Name of the new service').fill('Sharing');
-  await button(page, 'Confirm this choice').click();
-  await expect(page.getByRole('alert')).toContainText('Say why');
-  await page.getByLabel(/Why this differs/).fill('Another team releases it.');
-  await button(page, 'Confirm this choice').click();
-  await putAway(page, 'G1');
+  await g1.getByRole('button', { name: /Approve/ }).click();
+  await expect(g1.getByRole('alert')).toContainText('Say why');
+  await g1.getByLabel(/Why this differs/).fill('Another team releases it.');
+  await g1.getByRole('button', { name: /Approve/ }).click();
+  await expect(g1).toBeHidden();
+  await question(page, 'Q1');
+  await page.keyboard.press('Escape');
   await details(page, 'Overview');
   await expect(page.getByRole('main')).toContainText('Builds a new service, Sharing.');
 });
 
-test('an unclear request is asked about, and placed once the requirements are approved', async ({ page }) => {
+test('an unclear request is asked about, and placed together with the requirements', async ({ page }) => {
   await page.goto(url);
   await deliverAFeature(page, 'Reading list', 'People can save links to articles.');
   await newIteration(page);
   await describe(page, 'Weekly digest', 'People get a digest of new articles by mail.');
   await button(page, 'Create iteration').click();
-  await button(page, 'Start').click();
+  await start(page);
   await question(page, 'S1');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('heading', { name: 'Where this belongs is not clear yet' })).toBeVisible();
@@ -258,10 +262,12 @@ test('an unclear request is asked about, and placed once the requirements are ap
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.screenshot({ path: join(screens, '14-service-unclear.png'), fullPage: true });
   await answer(page, 'S1');
-  await approve(page, 'G1');
-  await expect(page.getByRole('region', { name: 'Where this belongs', exact: true })).toContainText('1 of 1 fit here.', { timeout: 30_000 });
-  await expect(page.getByRole('region', { name: 'Visual Flow' })).toContainText('Placement');
-  await page.screenshot({ path: join(screens, '15-service-check.png'), fullPage: true });
+  const g1 = await review(page, 'G1');
+  await g1.getByText('What this rests on').click();
+  await expect(g1.getByRole('region', { name: 'Where this belongs' })).toContainText('1 of 1 fit here.');
+  await page.screenshot({ path: join(screens, '15-service-check.png') });
+  await putAway(page, 'G1');
+  await expect(page.getByRole('region', { name: 'Visual Flow' })).not.toContainText('Placement');
   // With the work queue open the tabs start where the content does. Folded away, they stay beside the name.
   const left = async (what: Locator) => (await what.boundingBox())?.x ?? NaN;
   const title = page.getByRole('heading', { level: 1 });
@@ -279,6 +285,52 @@ test('an unclear request is asked about, and placed once the requirements are ap
   await expect(page.getByRole('menuitem', { name: 'Workspaces' })).toBeFocused();
   await page.screenshot({ path: test.info().outputPath('menu.png') });
   await page.keyboard.press('Escape');
-  await confirmService(page);
+  await approve(page, 'G1');
   await answer(page, 'Q1');
+});
+
+test('what the work needs is part of the requirements, and changing it writes them again', async ({ page }) => {
+  await page.goto(url);
+  await firstIteration(page, 'Tools');
+  await describe(page, 'Temperatures', 'An API that converts a temperature. Nothing is stored.');
+  await button(page, 'Create iteration').click();
+  await start(page);
+  const g1 = await review(page, 'G1');
+  const needs = g1.getByRole('region', { name: 'What it needs' });
+  await expect(needs).toContainText('Backend: yes');
+  await expect(needs).toContainText('Frontend: no');
+  await expect(needs).toContainText('Data: nothing is stored');
+  await needs.getByRole('button', { name: 'Change what it needs' }).click();
+  await g1.getByRole('checkbox', { name: 'A frontend' }).check();
+  await g1.getByLabel('What needs to change').fill('People should see it on a page too.');
+  await noAxeViolations(page, 'change what it needs');
+  await page.screenshot({ path: test.info().outputPath('needs-change.png') });
+  await g1.getByRole('button', { name: 'Send fix request' }).click();
+  await expect(g1).toBeHidden();
+  const again = await review(page, 'G1');
+  await expect(again.getByRole('region', { name: 'What it needs' })).toContainText('Frontend: yes');
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await noAxeViolations(page, `G1 at ${width}px`);
+    await page.screenshot({ path: test.info().outputPath(`needs-${width}.png`) });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  }
+  await again.getByRole('button', { name: /Approve/ }).click();
+  await expect(page.getByTestId('flow-summary')).toHaveText('Builds a backend and a frontend. Nothing is stored.');
+});
+
+test('a first product is named where the work is described, and gets its workspace with it', async ({ page }) => {
+  await page.goto(url);
+  await noAxeViolations(page, 'nothing yet');
+  await page.screenshot({ path: test.info().outputPath('first.png') });
+  await button(page, 'Describe it').click();
+  await page.getByLabel(/^Name of the new product/).fill('Expense claims');
+  await noAxeViolations(page, 'a new product');
+  await page.screenshot({ path: test.info().outputPath('new-product.png') });
+  await describe(page, 'Claims', 'People can claim an expense.');
+  await button(page, 'Create iteration').click();
+  await expect(page.getByTestId('workspace-name')).toContainText('Expense claims');
+  await page.screenshot({ path: test.info().outputPath('start.png') });
+  await button(page, 'Start practice run').click();
+  await review(page, 'G1');
 });

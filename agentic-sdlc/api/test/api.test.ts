@@ -578,7 +578,7 @@ describe('service catalogue', () => {
     const next = (await post('/api/v1/iterations', { workspace_id: engine.getIteration(id).workspace_id, title: 'Share bookmarks', flow: 'feature', requirements: 'Share bookmarks.' })).json<{ iteration_id: string }>().iteration_id;
     await post(`/api/v1/iterations/${next}/start`, { expected_revision: revision(next) });
     await engine.runUntilIdle();
-    const decide = (body: object) => post(`/api/v1/iterations/${next}/service/decision`, { expected_revision: revision(next), ...body });
+    const decide = (body: object) => post(`/api/v1/iterations/${next}/gates/G1/decision`, { expected_revision: revision(next), action: 'APPROVE', service: body });
     expect((await decide({ action: 'none' })).statusCode).toBe(422);
     expect((await decide({ action: 'enhance', service_id: 'bookmarks' })).statusCode).toBe(202);
     expect(engine.getIteration(next).service?.decision).toMatchObject({ action: 'enhance', followed_advice: true });

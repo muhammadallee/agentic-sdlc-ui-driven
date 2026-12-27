@@ -11,7 +11,7 @@ import { renderContextFiles } from '../portable/context-files.ts';
 import { hideAgentFiles } from './agent-files.ts';
 import { PhaseBlockedError, type PhaseContext, type PhaseRunner } from '../engine/phase-runner.ts';
 import { ensureRepository, git, iterationBranch, type CheckContainer, type RepositoryConfig, type RepositoryRole, type WorkspaceLiveConfig } from './repositories.ts';
-import { runCheck } from './verification.ts';
+import { runCheck, runPrepare } from './verification.ts';
 import { data, preamble } from './prompt.ts';
 import { agentFor, type Agent } from './runner.ts';
 import { applyDependencies, describeTrailer, LOCKFILE, REQUEST_FILE, takeRequests, trailerFor, TRAILER, type DependencyRequest } from './dependency-requests.ts';
@@ -98,8 +98,11 @@ export function implementationRunner(options: ImplementationOptions): PhaseRunne
       await git(['checkout-index', '--all', '--force'], at);
       const container = repository.container;
       const contained = container && { container, runtime: options.containerProgram?.(container.runtime) ?? [container.runtime] };
+      const timeoutMs = (repository.timeout_minutes ?? 15) * 60_000;
+      const unprepared = contained ? await runPrepare(contained.container, contained.runtime, dir, timeoutMs, ctx.signal) : null;
+      if (unprepared) return unprepared;
       for (const command of repository.quick_checks ?? []) {
-        const failure = await runCheck(command, dir, (repository.timeout_minutes ?? 15) * 60_000, ctx.signal, contained);
+        const failure = await runCheck(command, dir, timeoutMs, ctx.signal, contained);
         ctx.signal.throwIfAborted();
         if (failure) return failure;
       }

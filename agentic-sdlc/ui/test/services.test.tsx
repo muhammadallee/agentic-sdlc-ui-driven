@@ -1,11 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../src/api.ts';
+import { GateDialog } from '../src/components/GateDialog.tsx';
 import { ServiceDecisionPanel } from '../src/components/ServiceDecisionPanel.tsx';
 import { ServicesView } from '../src/components/ServicesView.tsx';
 import { operationsOf } from '../src/openapi.ts';
 import { NewIterationWizard } from '../src/components/NewIterationWizard.tsx';
-import type { Iteration, Role, ServiceDecision, ServiceDetail, ServiceFit, Workspace } from '../src/types.ts';
+import type { Iteration, Policy, Role, ServiceDecision, ServiceDetail, ServiceFit, Workspace } from '../src/types.ts';
 
 const contract = {
   openapi: '3.1.0', info: { title: 'Orders', version: '1' }, security: [{ login: ['read'] }],
@@ -101,6 +102,48 @@ it('says so when the requirements speak against an earlier decision, which can b
   fireEvent.change(screen.getByLabelText(/Why this differs/), { target: { value: 'Still right.' } });
   fireEvent.click(screen.getByRole('button', { name: 'Confirm this choice' }));
   expect(decide).toHaveBeenCalledWith({ action: 'new', name: 'Returns', reason: 'Still right.' }, 7);
+});
+describe('with the requirements at G1', () => {
+  const policy = { gates: { G1: { title: 'Requirements', skippable: true, skip_forbidden_reason: null, fix_targets: ['requirements'] } } } as unknown as Policy;
+  function g1(service: Partial<NonNullable<Iteration['service']>>, over: Partial<Iteration> = {}) {
+    catalogue();
+    vi.spyOn(api, 'gateViews').mockResolvedValue({ gate: 'G1', required: false, documents: [] });
+    const decide = vi.fn();
+    const iteration = { ...at, state: 'WAITING_GATE', gate: { id: 'G1', opened_at: '', artifact_hashes: {} }, gates: {}, phases: { service_check: { status: 'SUCCEEDED' } }, service: { recommendation: advice, decision: null, ...service }, ...over } as unknown as Iteration;
+    render(<GateDialog iteration={iteration} policy={policy} role="owner" onDecide={decide} onClose={() => undefined} />);
+    return decide;
+  }
+  const approve = async () => { const b = await screen.findByRole('button', { name: /Approve/ }); await waitFor(() => expect((b as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(b); };
+  it('approving follows the advice that is shown', async () => {
+    const decide = g1({});
+    expect(await screen.findByText('Extend Orders')).toBeTruthy();
+    await approve();
+    expect(decide).toHaveBeenCalledWith({ action: 'APPROVE' }, 7);
+  });
+  it('another place needs a reason, and a second service says in which folder it goes', async () => {
+    const decide = g1({});
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose differently' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Build a new service' }));
+    fireEvent.change(screen.getByLabelText('Name of the new service'), { target: { value: 'Order Returns' } });
+    expect(await screen.findByText('services/order-returns')).toBeTruthy();
+    await approve();
+    expect(screen.getAllByRole('alert').map((a) => a.textContent).join()).toContain('Say why');
+    expect(decide).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/Why this differs/), { target: { value: 'Another team.' } });
+    await approve();
+    expect(decide).toHaveBeenCalledWith({ action: 'APPROVE', service: { action: 'new', name: 'Order Returns', reason: 'Another team.' } }, 7);
+  });
+  it('keeps what was decided before, and following the advice again is possible', async () => {
+    const decide = g1({ decision: { action: 'new', name: 'Returns', reason: 'Another team.', followed_advice: false, actor_id: 'ali', timestamp: '' } });
+    expect(await screen.findByText('Build a new service, Returns')).toBeTruthy();
+    await approve();
+    expect(decide).toHaveBeenCalledWith({ action: 'APPROVE' }, 7);
+  });
+  it('says nothing about services when the requirements need none', async () => {
+    g1({}, { phases: { service_check: { status: 'SKIPPED' } } as unknown as Iteration['phases'] });
+    await screen.findByRole('button', { name: /Approve/ });
+    expect(screen.queryByText('Where this belongs')).toBeNull();
+  });
 });
 it('a role that may not decide can only read', () => {
   panel({ ...advice, action: 'none', service_id: null }, { role: 'operator' });

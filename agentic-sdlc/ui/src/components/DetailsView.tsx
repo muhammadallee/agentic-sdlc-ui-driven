@@ -6,6 +6,7 @@ import { mustApproveAgain, standing } from '../standing.ts';
 import type { ArtifactVersion, GateId, Iteration, IterationWork, Role } from '../types.ts';
 import { summaryOf, useArtifact } from '../useArtifact.ts';
 import { ArtifactDialog } from './ArtifactDialog.tsx';
+import { TimeAndCost } from './TimeAndCost.tsx';
 import { button, card, field, note, phaseLabels, sunken } from './ui.ts';
 
 const usd = (value: number) => `$${value.toFixed(2)}`;
@@ -44,7 +45,7 @@ function Spending({ iteration, work, role, act }: { iteration: Iteration; work: 
   );
 }
 
-function AgentActivity({ work }: { work: IterationWork }) {
+function AgentActivity({ work, practice }: { work: IterationWork; practice: boolean }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const running = work.runs.filter((r) => r.status === 'running').length;
   return (
@@ -53,7 +54,7 @@ function AgentActivity({ work }: { work: IterationWork }) {
         <h2 id="runs-heading" className="font-h2 text-h2 text-foreground">Agent activity</h2>
         <span className="font-label text-label text-foreground-muted tabular-nums">{running > 0 ? `${running} working now` : `${work.runs.length} ${work.runs.length === 1 ? 'run' : 'runs'}`}</span>
       </div>
-      {work.runs.length === 0 ? <div className={card}><p className={note}>No agent has run for this iteration.</p></div> : (
+      {work.runs.length === 0 ? <div className={card}><p className={note}>{practice ? 'This is a practice run, so no agent was called.' : 'No agent has run for this iteration.'}</p></div> : (
         <ul aria-label="Agent runs" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 min-[1700px]:grid-cols-4 gap-lg items-start">
           {[...work.runs].reverse().map((run) => {
             const time = between(run.started_at, run.status === 'running' ? new Date().toISOString() : run.ended_at);
@@ -183,13 +184,19 @@ function Decisions({ iteration }: { iteration: Iteration }) {
   const gates = Object.entries(iteration.gates);
   return (
     <section aria-labelledby="decisions-heading" className={`${card} flex flex-col gap-md`}>
-      <h2 id="decisions-heading" className="font-h3 text-h3 text-foreground">Gate decisions</h2>
-      {gates.length === 0 ? <p className={note}>No gates have been decided yet.</p> : (
+      <h2 id="decisions-heading" className="font-h3 text-h3 text-foreground">Decisions</h2>
+      {gates.length === 0 ? <p className={note}>Nothing has been decided yet.</p> : (
         <ul className="flex flex-col divide-y divide-border">
           {gates.map(([gate, g]) => (
             <li key={gate} className="py-sm font-body text-body-sm text-foreground">
               <span className="font-mono">{gate}</span> {gateStatus[g.status]}, {g.status === 'NOT_APPLICABLE' ? 'confirmed by' : 'by'} {g.actor_id} on {new Date(g.timestamp).toLocaleString()}
               {mustApproveAgain(iteration, gate) && <span className="block text-on-accent-muted">What it covers has changed since, so it needs approval again.</span>}
+              {g.status === 'APPROVED' && (g.artifact_hashes ? (
+                <details className="mt-xs">
+                  <summary className="font-label text-label text-foreground-muted cursor-pointer">Approved file versions</summary>
+                  <ul className="flex flex-col gap-xs mt-xs">{Object.entries(g.artifact_hashes).map(([path, hash]) => <li key={path} className="font-mono text-mono text-foreground break-all">{path} <span className="text-foreground-muted">{hash.slice(0, 12)}</span></li>)}</ul>
+                </details>
+              ) : <span className="block text-foreground-muted">Which file versions this covered was not kept at the time.</span>)}
               {(g.comment || g.rationale) && <span className="block text-foreground-muted break-words">{g.comment ?? g.rationale}</span>}
             </li>
           ))}
@@ -224,13 +231,14 @@ function Request({ iteration }: { iteration: Iteration }) {
 export function DetailsView({ iteration, work, role, act, onAllArtifacts }: { iteration: Iteration; work: IterationWork | null; role: Role; act: Act; onAllArtifacts: () => void }) {
   return (
     <>
-      {work ? <AgentActivity work={work} /> : <p className={note}>Loading what the agents did…</p>}
+      {work ? <AgentActivity work={work} practice={iteration.mode !== 'live'} /> : <p className={note}>Loading what the agents did…</p>}
       <div className="grid grid-cols-1 lg:grid-cols-2 min-[1700px]:grid-cols-3 gap-lg *:min-w-0">
         {/* Cards beside each other are as tall as each other, so the rows line up whatever is in them. */}
         <Request iteration={iteration} />
         <Decisions iteration={iteration} />
         <Artifacts iteration={iteration} onAll={onAllArtifacts} />
         <Attempts work={work} />
+        <TimeAndCost work={work} />
         <Spending iteration={iteration} work={work} role={role} act={act} />
         <Handoff iteration={iteration} role={role} act={act} />
       </div>

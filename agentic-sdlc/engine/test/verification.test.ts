@@ -298,6 +298,37 @@ describe('Oracle (AC-57)', () => {
     await expect(run()).rejects.toThrow(PhaseBlockedError);
     await expect(run()).rejects.toThrow(/No Oracle profile is linked/);
   });
+  it('needs no schema for new data or none, and a script for a database is then a mistake', async () => {
+    implemented('backend', { 'src/App.java': 'class App {}\n', 'db/V1__links.sql': 'CREATE TABLE links (id NUMBER PRIMARY KEY);\n' });
+    configure([node('process.exit(0)')], 'backend');
+    oracle = { ready: false, reason: 'No Oracle profile is linked to this workspace.' };
+    const keeping = (need: 'none' | 'new' | 'existing') => { const c = ctx(); c.doc.scope = { builds: 'backend', decided_by: 'requirements', reason: '', data: { need, because: '', decided_by: 'requirements' } }; return c; };
+    expect((await run(keeping('new'))).verification?.passed).toBe(true);
+    expect((await run(keeping('none'))).verification).toMatchObject({ passed: false, findings: expect.stringContaining('db/V1__links.sql is a database script') });
+    await expect(run(keeping('existing'))).rejects.toThrow(/No Oracle profile is linked/);
+  });
+  it('a change to a table that was there before needs an approval by name', async () => {
+    implemented('backend', {
+      'src/App.java': 'class App {}\n',
+      'db/V2__returns.sql': 'CREATE TABLE returns (id NUMBER);\nALTER TABLE orders ADD state VARCHAR2(20);\nDELETE FROM customers;\n',
+      'db/changelog/returns.xml': '<addColumn tableName="LOGS"/>\n',
+      'src/test/resources/tables.sql': 'INSERT INTO logs VALUES (1);\n',
+    });
+    configure([node('process.exit(0)')], 'backend');
+    const about = (approved: string[]) => {
+      const c = ctx();
+      c.doc.scope = { builds: 'backend', decided_by: 'requirements', reason: '', data: { need: 'existing', because: '', decided_by: 'requirements' } };
+      c.doc.tables = { shared: 'no', found: null, approved: { schema: 'SHOP', path: 'p', sha256: 's', fingerprint: 'f', names: ['ORDERS', 'CUSTOMERS', 'LOGS'], read_at: '', actor_id: 'a', timestamp: '' } };
+      c.doc.table_changes = { phase: 'architecture_design', changes: approved.map((table) => ({ table, change: 'c', why: 'w' })) };
+      return c;
+    };
+    const { verification } = await run(about(['ORDERS']));
+    expect(verification?.passed).toBe(false);
+    expect(verification?.findings).toContain('db/V2__returns.sql changes the table CUSTOMERS');
+    expect(verification?.findings).toContain('db/changelog/returns.xml changes the table LOGS');
+    expect(verification?.findings).not.toMatch(/ORDERS|RETURNS|resources/);
+    expect((await run(about(['ORDERS', 'CUSTOMERS', 'LOGS']))).verification?.passed).toBe(true);
+  });
   it('blocks a missing planned repository before running checks', async () => {
     implemented('frontend', {});
     configure([node('process.exit(0)')]);

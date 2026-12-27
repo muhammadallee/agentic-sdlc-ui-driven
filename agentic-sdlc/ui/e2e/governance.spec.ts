@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { answer, approve, button, createWorkspace, describe, details, firstIteration, question, review, manage } from './helpers.ts';
+import { answer, approve, button, createWorkspace, describe, details, firstIteration, question, review, manage, start } from './helpers.ts';
 
 const script = fileURLToPath(new URL('../../api/test/fixtures/e2e-service.ts', import.meta.url));
 const shipped = fileURLToPath(new URL('../../guidelines', import.meta.url));
@@ -45,7 +45,7 @@ async function atG1(page: Page) {
   await firstIteration(page, 'Bookmarks');
   await describe(page, 'Saved bookmarks', 'People can save bookmarks.');
   await button(page, 'Create iteration').click();
-  await button(page, 'Start').click();
+  await start(page);
   await review(page, 'G1');
 }
 /** Once for the whole service, in Settings. */

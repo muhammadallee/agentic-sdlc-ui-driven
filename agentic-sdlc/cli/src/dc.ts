@@ -22,13 +22,22 @@ const USAGE = `usage: dc <command> [options]
   settings [--budget <usd>] [--passes <n>] [--attempts <n>] [--require-read yes|no]
            [--model <name>] [--call-budget <usd>] [--call-timeout <min>] [--pipeline-wait <min>]   show the defaults, or change them (owner)
   start|pause|resume|cancel|reapprove <iteration>
+  record <iteration>                         what it cost, how long it worked and how long it waited
+  setup <iteration>                          what the build of a live iteration still needs
+  tables <iteration>                         the existing tables that were read for it
+  tables <iteration> read --shared yes|no|unknown
+                                             read them again: structure only, never rows
+  tables <iteration> approve [--redesign]    approve what was read last
+  start-build <iteration>                    begin it, once nothing is missing
   unblock <iteration> [--note <answer for the agents>]
   answer <iteration> <question> --text <answer>
   defer <iteration> <question> --reason <text>
   select <iteration> --file <selection.json>
   read <iteration>                           print the documents of the open gate (a service may ask for this before approving)
   gate <iteration> <G1..G5> approve [--comment <text>]
+       at G1 also: [--extend <service> | --new-service <name> | --no-service] [--reason <text>]   (instead of the architect's advice)
   gate <iteration> <G1..G5> fix --comment <text> --target <phase>
+       with --target requirements also: [--builds backend|frontend|both --data none|new|existing]   what the work needs
   gate <iteration> <G1..G5> skip --rationale <text> --risk <text> --control <text>
 
 options: --help  --json  --revision <n>  --data-dir <path>`;
@@ -56,7 +65,7 @@ function parse() {
         'defect-id': { type: 'string' }, reproduction: { type: 'string' }, expected: { type: 'string' },
         requirements: { type: 'string' }, 'requirements-file': { type: 'string' },
         text: { type: 'string' }, note: { type: 'string' }, reason: { type: 'string' }, file: { type: 'string' },
-        comment: { type: 'string' }, target: { type: 'string' },
+        comment: { type: 'string' }, extend: { type: 'string' }, 'new-service': { type: 'string' }, 'no-service': { type: 'boolean' }, target: { type: 'string' }, builds: { type: 'string' }, data: { type: 'string' }, shared: { type: 'string' }, redesign: { type: 'boolean' }, tables: { type: 'string' },
         rationale: { type: 'string' }, risk: { type: 'string' }, control: { type: 'string' },
         budget: { type: 'string' }, passes: { type: 'string' }, attempts: { type: 'string' }, 'require-read': { type: 'string' }, model: { type: 'string' }, 'call-budget': { type: 'string' }, 'call-timeout': { type: 'string' }, 'pipeline-wait': { type: 'string' },
       },
@@ -189,6 +198,44 @@ async function main(): Promise<number> {
     }
     case 'start': case 'pause': case 'resume': case 'cancel': case 'reapprove':
       return send(need(args[0]), command, {});
+    case 'start-build':
+      return send(need(args[0]), command, {});
+    case 'record': {
+      const id = need(args[0]);
+      connect();
+      const { record, markdown } = await api<{ record: unknown; markdown: string }>(`${iterationPath(id)}/record`);
+      print(record, markdown.trimEnd());
+      return EXIT.ok;
+    }
+    case 'setup': {
+      const id = need(args[0]);
+      connect();
+      const rows = await api<{ ok: boolean; label: string; detail: string }[]>(`${iterationPath(id)}/setup`);
+      print(rows, rows.length ? rows.map((r) => `${r.ok ? 'ok      ' : 'missing '}  ${r.label}${r.detail ? `: ${r.detail}` : ''}`).join('\n') : 'nothing to prepare');
+      return rows.every((r) => r.ok) ? EXIT.ok : EXIT.awaiting;
+    }
+    case 'tables': {
+      const id = need(args[0]);
+      const path = `${iterationPath(id)}/tables`;
+      type Tables = { fingerprint: string; approved: boolean; differences: string[]; migrations: string | null; structure: { schema: string; tables: { name: string; columns: { name: string; type: string }[] }[] } };
+      if (args[1] === 'approve') {
+        connect();
+        const { tables } = await api<{ tables: Tables | null }>(path);
+        if (!tables) throw new Exit(EXIT.blocked, `The tables of ${id} have not been read yet. Read them first with: dc tables ${id} read --shared yes|no|unknown`);
+        return send(id, 'tables/approval', { fingerprint: tables.fingerprint, ...(values.redesign ? { redesign: true } : {}) });
+      }
+      if (args[1] !== undefined && args[1] !== 'read') throw usage();
+      const shared = args[1] === 'read' ? need(values.shared) : null;
+      connect();
+      const { tables } = shared ? await api<{ tables: Tables | null }>(`${path}/read`, { shared }) : await api<{ tables: Tables | null }>(path);
+      print(tables, !tables ? 'the tables have not been read yet' : [
+        `${tables.structure.schema}: ${tables.structure.tables.length} tables, ${tables.approved ? 'approved' : 'not approved yet'}`,
+        ...tables.structure.tables.map((t) => `${t.name}: ${t.columns.map((c) => `${c.name} ${c.type}`).join(', ')}`),
+        `how they are created and changed: ${tables.migrations ?? 'unknown'}`,
+        ...(tables.differences.length > 0 ? ['changed since you approved them:', ...tables.differences.map((d) => `  ${d}`)] : []),
+      ].join('\n'));
+      return tables?.approved ? EXIT.ok : EXIT.awaiting;
+    }
     case 'unblock':
       return send(need(args[0]), command, values.note === undefined ? {} : { note: values.note });
     case 'answer':
@@ -213,6 +260,9 @@ async function main(): Promise<number> {
         shown.push({ path, content });
         await api(`${iterationPath(id)}/gate-views`, { path });
       }
+      // Approving G1 also decides where the work belongs, so the advice is shown with it.
+      const advice = views.gate === 'G1' ? versions.filter((v) => v.phase === 'service_check').sort((a, b) => b.generation - a.generation)[0] : undefined;
+      if (advice) shown.push({ path: advice.path, content: (await api<{ content: string }>(`${iterationPath(id)}/artifacts/service_check/${advice.generation}`)).content });
       print(shown, shown.map((d) => `===== ${d.path}\n${d.content}`).join('\n'));
       return EXIT.ok;
     }
@@ -220,8 +270,16 @@ async function main(): Promise<number> {
       const [id, gate, action] = [need(args[0]), need(args[1]), need(args[2])];
       const path = `gates/${encodeURIComponent(gate)}/decision`;
       switch (action) {
-        case 'approve': return send(id, path, { action: 'APPROVE', ...(values.comment ? { comment: values.comment } : {}) });
-        case 'fix': return send(id, path, { action: 'FIX', comment: need(values.comment), target_phase: need(values.target) });
+        case 'approve': {
+          const chosen = [
+            ...(values.extend === undefined ? [] : [{ action: 'enhance', service_id: need(values.extend) }]),
+            ...(values['new-service'] === undefined ? [] : [{ action: 'new', name: need(values['new-service']) }]),
+            ...(values['no-service'] ? [{ action: 'none' }] : []),
+          ];
+          if (chosen.length > 1) throw usage('Choose one of --extend, --new-service and --no-service.');
+          return send(id, path, { action: 'APPROVE', ...(values.comment ? { comment: values.comment } : {}), ...(chosen[0] ? { service: { ...chosen[0], ...(values.reason ? { reason: values.reason } : {}) } } : {}), ...(values.tables ? { tables: values.tables.split(',').map((t) => t.trim()).filter(Boolean) } : {}) });
+        }
+        case 'fix': return send(id, path, { action: 'FIX', comment: need(values.comment), target_phase: need(values.target), ...(values.builds || values.data ? { needs: { builds: need(values.builds), data: values.data ?? (values.builds === 'frontend' ? 'none' : need(values.data)) } } : {}) });
         case 'skip': return send(id, path, { action: 'SKIP', rationale: need(values.rationale), risk: need(values.risk), compensating_control: need(values.control) });
         default: throw usage();
       }

@@ -64,7 +64,7 @@ export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<I
 
   return (
     <div className="flex flex-col gap-sm">
-      <div role="tablist" aria-label="Artifacts in this gate" className="flex flex-wrap gap-xs border-b border-border">
+      <div role="tablist" aria-label="Artifacts in this review" className="flex flex-wrap gap-xs border-b border-border">
         {covered.map((v) => (
           <button key={v.path} type="button" role="tab" aria-selected={v.path === open?.path} className={`font-label text-label px-md py-sm -mb-px border-b-2 cursor-pointer ${v.path === open?.path ? 'border-primary text-foreground' : 'border-transparent text-foreground-muted hover:text-foreground'}`}
             onClick={() => { setSelected(v.path); setShowChanges(false); }}>

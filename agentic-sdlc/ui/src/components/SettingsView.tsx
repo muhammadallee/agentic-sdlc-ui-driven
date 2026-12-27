@@ -5,6 +5,7 @@ import type { Actor, Policy, Preferences, Settings } from '../types.ts';
 import { useConnections } from '../useConnections.ts';
 import { GitLabSettings, OracleSettings } from './ConnectionSettings.tsx';
 import { LimitsFields, differences, parseDraft, toDraft, type Draft } from './LimitsFields.tsx';
+import { Notices } from './Notices.tsx';
 import { button, note, page } from './ui.ts';
 
 export type SettingsSection = 'gitlab' | 'oracle' | 'defaults' | 'gates' | 'guidelines' | 'tools' | 'you';
@@ -12,7 +13,7 @@ const sections: { id: SettingsSection; label: string; icon: string }[] = [
   { id: 'gitlab', label: 'GitLab', icon: 'merge' },
   { id: 'oracle', label: 'Oracle database', icon: 'database' },
   { id: 'defaults', label: 'Iteration defaults', icon: 'tune' },
-  { id: 'gates', label: 'Gates', icon: 'verified_user' },
+  { id: 'gates', label: 'Reviews', icon: 'verified_user' },
   { id: 'guidelines', label: 'Guidelines', icon: 'menu_book' },
   { id: 'tools', label: 'Pinned tools', icon: 'construction' },
   { id: 'you', label: 'About you', icon: 'person' },
@@ -128,6 +129,7 @@ export function SettingsView({ actor, policy, section, onSection }: { actor: Act
             <>
               <p className="font-body text-body text-foreground">Signed in as <span className="font-mono">{actor.id}</span> with the role <strong>{actor.role}</strong>. The role is set when the service starts (<span className="font-mono">--role</span>).</p>
               {settings && <p className={note}>{settings.live ? 'Live iterations are on: they call Claude and cost money.' : 'Live iterations are off. Start the service with --live to allow them.'}</p>}
+              <Notices />
             </>
           )}
         </section>

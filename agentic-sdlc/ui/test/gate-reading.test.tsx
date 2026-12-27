@@ -187,6 +187,34 @@ describe('the limits chosen when an iteration starts', () => {
     fireEvent.change(screen.getByLabelText('Requirements'), { target: { value: 'People can save links.' } });
     return { create, created };
   }
+  it('a new product is named here, and its workspace is made with the iteration, once', async () => {
+    vi.spyOn(api, 'capabilities').mockResolvedValue({ live: false });
+    vi.spyOn(api, 'settings').mockResolvedValue(settings);
+    vi.spyOn(api, 'preferences').mockResolvedValue(defaults);
+    const workspace = vi.spyOn(api, 'createWorkspace').mockResolvedValue({ id: 'w9', name: 'Expense claims' } as Workspace);
+    const create = vi.spyOn(api, 'createIteration').mockRejectedValueOnce(new Error('try again')).mockResolvedValue({ job_id: 'j', iteration_id: 'I-0001', revision: 1 });
+    const created = vi.fn();
+    render(<NewIterationWizard role="owner" workspaces={workspaces} onCreated={created} onClose={() => undefined} />);
+    fireEvent.click(screen.getByLabelText('Product'));
+    fireEvent.click(screen.getByRole('option', { name: 'A new product' }));
+    const name = screen.getByLabelText(/^Name of the new product/);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/a name/);
+    fireEvent.change(name, { target: { value: 'payments' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByRole('alert').textContent).toMatch(/called Payments already/);
+    fireEvent.change(name, { target: { value: 'Expense claims' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Claims' } });
+    fireEvent.change(screen.getByLabelText('Requirements'), { target: { value: 'People claim expenses.' } });
+    expect(workspace).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Create iteration' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/try again/);
+    fireEvent.click(screen.getByRole('button', { name: 'Create iteration' }));
+    await waitFor(() => expect(created).toHaveBeenCalledWith('I-0001'));
+    expect(workspace).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls.map(([input]) => (input as { workspace_id: string }).workspace_id)).toEqual(['w9', 'w9']);
+  });
   it('a click outside closes an untouched form, and not one with a changed limit or a described defect', async () => {
     vi.spyOn(api, 'capabilities').mockResolvedValue({ live: false });
     vi.spyOn(api, 'preferences').mockResolvedValue(defaults);

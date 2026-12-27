@@ -16,5 +16,5 @@ export function standing(iteration: Iteration, version: ArtifactVersion, gate: G
   if (gate && mustApproveAgain(iteration, gate)) return { text: `Needs approval again at ${gate}`, icon: 'pending_actions', tone: 'text-on-accent-muted' };
   const decision = gate && iteration.gates[gate];
   if (decision) return { text: `${DECIDED[decision.status]} at ${gate}`, icon: 'verified', tone: 'text-on-success-muted' };
-  return { text: gate ? `Awaiting review at ${gate}` : 'Not reviewed at a gate', icon: 'draft', tone: 'text-foreground-muted' };
+  return { text: gate ? `Awaiting review at ${gate}` : 'Not part of a review', icon: 'draft', tone: 'text-foreground-muted' };
 }

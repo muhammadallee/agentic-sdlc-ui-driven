@@ -110,7 +110,7 @@ describe('with the preference on', () => {
     const path = gatePath();
     engine.recordGateView(approver, id, path);
     decide(approver);
-    expect(() => engine.recordGateView(approver, id, path)).toThrow(/no gate waiting/i);
+    expect(() => engine.recordGateView(approver, id, path)).toThrow(/no review waiting/i);
   });
   it('reading is recorded once per person and document, with the content that was read', () => {
     engine.recordGateView(approver, id, gatePath());

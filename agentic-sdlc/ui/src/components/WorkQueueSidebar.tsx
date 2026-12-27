@@ -26,8 +26,8 @@ function groupOf(i: Iteration): GroupId {
 function next(i: Iteration): string {
   if (i.handed_off_at) return 'Continues on another computer.';
   switch (i.state) {
-    case 'WAITING_GATE': return `Gate ${i.gate?.id ?? ''} is waiting for a decision.`;
-    case 'WAITING_CLARIFICATION': return i.waiting_for === 'service_decision' ? 'Which service the work belongs in is waiting to be decided.' : i.waiting_for === 'architecture_selection' ? 'The architecture is waiting to be chosen.' : `${askedQuestions(i).filter((q) => !q.answer).length} questions are waiting for an answer.`;
+    case 'WAITING_GATE': return `Review ${i.gate?.id ?? ''} needs a decision.`;
+    case 'WAITING_CLARIFICATION': return i.waiting_for === 'build_setup' ? 'The build waits to be prepared and started.' : i.waiting_for === 'existing_tables' ? 'The existing tables wait to be read and approved.' : i.waiting_for === 'service_decision' ? 'Which service the work belongs in is waiting to be decided.' : i.waiting_for === 'architecture_selection' ? 'The architecture is waiting to be chosen.' : `${askedQuestions(i).filter((q) => !q.answer).length} questions are waiting for an answer.`;
     case 'BLOCKED': return `Stopped: ${i.blocker ?? 'it needs a person.'}`;
     case 'MANUAL_FIX_REQUIRED': return 'Verification still fails, and the code needs a person.';
     case 'REAPPROVAL_REQUIRED': return 'Something that was approved has changed.';
@@ -45,7 +45,7 @@ function About({ iteration: i, left, top, workspace }: Looked & { workspace: str
   const rows: [string, string][] = [
     ['Workspace', workspace], ['Type', `${flowLabels[i.flow]}${i.mode === 'live' ? ', live' : ''}`], ['Stage', i.state === 'CANCELED' ? 'Canceled' : currentStep(i).name],
     ...(i.scope ? [['Builds', { both: 'Backend and frontend', backend: 'Backend only', frontend: 'Frontend only' }[i.scope.builds]] as [string, string]] : []),
-    ['Gates decided', Object.keys(i.gates).join(', ') || 'None yet'], ['Last change', new Date(i.updated_at).toLocaleString()],
+    ['Reviews decided', Object.keys(i.gates).join(', ') || 'None yet'], ['Last change', new Date(i.updated_at).toLocaleString()],
   ];
   return (
     <div data-testid="about-iteration" aria-hidden="true" style={{ left, top: Math.max(64, Math.min(top, window.innerHeight - 340)) }} className="hidden md:block fixed z-40 w-80 pointer-events-none bg-surface-raised border border-border-strong rounded-lg shadow-lg p-lg">

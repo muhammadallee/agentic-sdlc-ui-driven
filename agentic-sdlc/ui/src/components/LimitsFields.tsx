@@ -94,8 +94,8 @@ export function LimitsFields({ draft, bounds, onChange, disabled, id, wide = fal
       <label className="flex items-start gap-sm">
         <input type="checkbox" className="mt-xs" checked={draft.require_documents_viewed} disabled={disabled} onChange={(e) => onChange({ ...draft, require_documents_viewed: e.target.checked })} />
         <span className="flex flex-col">
-          <span className="font-label text-label text-foreground">Read every artifact of a gate before approving it</span>
-          <span className="font-body text-body-sm text-foreground-muted">Approve stays off until each artifact the gate covers has been shown. An artifact that changed has to be shown again. Requesting a fix is never held back.</span>
+          <span className="font-label text-label text-foreground">Read every artifact of a review before approving it</span>
+          <span className="font-body text-body-sm text-foreground-muted">Approve stays off until each artifact the review covers has been shown. An artifact that changed has to be shown again. Requesting a fix is never held back.</span>
         </span>
       </label>
       </div>

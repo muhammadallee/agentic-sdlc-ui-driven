@@ -60,11 +60,12 @@ export function parseDrafts(document: string): ServiceDraft[] {
   return z.array(ServiceDraft).parse(JSON.parse(body));
 }
 
-/** What is wrong with the drafts, given the service the work was decided to extend. */
-export function draftProblems(drafts: readonly ServiceDraft[], extend: string | null): string[] {
+/** What is wrong with the drafts, given the service the work was decided to extend, or the folder decided for a new one. */
+export function draftProblems(drafts: readonly ServiceDraft[], extend: string | null, folder?: string): string[] {
   const problems: string[] = [];
   if (extend !== null && !drafts.some((d) => d.service_id === extend)) problems.push(`the services do not include ${extend}, which this work extends`);
   for (const d of drafts) if (d.service_id !== null && d.service_id !== extend) problems.push(`${d.name} names the service ${d.service_id}, which this work does not extend`);
+  if (folder !== undefined && !drafts.some((d) => d.service_id === null && d.directory.replace(/\/$/, '') === folder)) problems.push(`no new service is in ${folder}, the directory a person approved for it`);
   if (new Set(drafts.map((d) => d.contract_path)).size < drafts.length) problems.push('two services have the same contract_path');
   if (new Set(drafts.map((d) => d.name.toLowerCase())).size < drafts.length) problems.push('two services have the same name');
   return problems;
