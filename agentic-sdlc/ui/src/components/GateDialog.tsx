@@ -126,7 +126,7 @@ export function GateDialog({ iteration, policy, role, iterations = [], start = '
     <Modal size="wide" error={error} dirty={typed} eyebrow={`${seen.gate.id} · ${iteration.id}`} title={`${rules.title} review`} onClose={onClose} footer={footer}>
       <div className="h-full overflow-y-auto lg:overflow-hidden lg:grid lg:grid-cols-[minmax(0,1fr)_360px] min-[1700px]:grid-cols-[minmax(0,1fr)_440px]">
         <div className="lg:overflow-y-auto px-lg sm:px-xl py-lg flex flex-col gap-lg min-w-0" tabIndex={0} role="group" aria-label="What you are deciding on">
-          <GateDocuments iteration={iteration} paths={Object.keys(seen.gate.artifact_hashes)} onViews={receive} />
+          <GateDocuments iteration={{ ...iteration, gate: seen.gate }} paths={Object.keys(seen.gate.artifact_hashes)} read={(views?.documents ?? []).filter((d) => d.viewed).map((d) => d.path)} onViews={receive} />
           {seen.gate.id === 'G5' && <GateChanges iteration={iteration} />}
         </div>
         <div className="lg:overflow-y-auto border-t lg:border-t-0 lg:border-l border-border bg-surface-sunken/40 px-lg sm:px-xl py-lg flex flex-col gap-md min-w-0">

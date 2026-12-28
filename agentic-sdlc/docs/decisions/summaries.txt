@@ -519,3 +519,11 @@
 122 | useful | medium | Ways of working | Notices come from the open page and say only the number
 = Your browser can tell you that an iteration needs you, and the title of the tab counts them.
 > The page has to be open in a tab. The notice never shows what the work is about.
+
+123 | useful | medium | Ways of working | The files of Spec Kit are listed, and approved artifacts carry a tick
+= The Artifacts page lists every file Spec Kit wrote in a live run. In a review, a green tick marks what you approved earlier.
+> Research, data model, quickstart and contracts can be read, but the approval of the plan does not cover them.
+
+124 | useful | medium | Ways of working | Paid work starts only when Claude Code is signed in
+= If nobody is signed in, nothing starts and the page says what to run.
+> The check costs nothing.

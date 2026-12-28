@@ -1389,3 +1389,25 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Email or chat (another service would get to know the work). Notices with the page closed (needs a service outside this computer).
 - Impact: The page has to be open in a tab. Each browser asks for permission once for localhost and once for 127.0.0.1.
 - Revisit when: People keep missing requests.
+
+## AUTO-ADR-123: The files of Spec Kit are listed, and approved artifacts carry a tick
+
+- Status: Accepted (asked for by the owner)
+- Date: 2026-12-28 · Milestone: after M7
+- Question: Where does a person see what Spec Kit wrote, and what is already approved?
+- Context: The page showed one document for each stage. Research, data model, quickstart and contracts were written but shown nowhere. A review also lists what earlier reviews approved, without a mark.
+- Decision: The Artifacts page lists every file Spec Kit wrote in a live run. A practice run says that it does not use Spec Kit. In a review, a green tick marks what an earlier review approved in exactly this version, and a grey tick what was opened.
+- Alternatives considered: Ticking everything once the review is approved (the dialog is closed by then, and the Artifacts page shows it). Adding the files to what G4 approves (changes what an approval means, so the owner decides).
+- Impact: The four kinds of files that were hidden can be read before G4, but the approval does not cover them.
+- Revisit when: The owner wants G4 to cover them.
+
+## AUTO-ADR-124: Paid work starts only when Claude Code is signed in
+
+- Status: Accepted (from the agreed flow)
+- Date: 2026-12-28 · Milestone: after M7
+- Question: When does a person learn that no agent can run?
+- Context: The first agent failed after the start, and the iteration was blocked.
+- Decision: Before a live iteration starts, the service asks `claude auth status`. If nobody is signed in, or the program is missing, nothing starts and the message says what to run. Only that one field of the answer is read. An answer that cannot be understood does not stop the start.
+- Alternatives considered: Checking when the service starts (a sign-in can end later). Making a small paid call (costs money).
+- Impact: The start of a live iteration takes a moment longer. Resuming is not checked.
+- Revisit when: The command changes its answer.

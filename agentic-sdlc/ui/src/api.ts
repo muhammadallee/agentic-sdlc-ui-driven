@@ -1,4 +1,4 @@
-import type { Actor, ArtifactVersion, Builds, ChecksInput, ChecksView, Connections, GateDecision, GitLabCheck, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Service, ServiceDecisionInput, ServiceDetail, ServiceEdit, Settings, SetupRow, SharedGitLab, SharedOracle, SourceReport, Sources, Workspace, SharedUse, TablesView } from './types.ts';
+import type { Actor, ArtifactVersion, SpecKitFile, Builds, ChecksInput, ChecksView, Connections, GateDecision, GitLabCheck, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Service, ServiceDecisionInput, ServiceDetail, ServiceEdit, Settings, SetupRow, SharedGitLab, SharedOracle, SourceReport, Sources, Workspace, SharedUse, TablesView } from './types.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -118,6 +118,8 @@ export const api = {
   publishManualFix: (id: string) => request<ManualFixRepository[]>('POST', `${iterationPath(id)}/manual-fix/publish`, {}),
   importManualFix: (id: string) => request<ManualFixImport[]>('POST', `${iterationPath(id)}/manual-fix/import`, {}),
   changes: (id: string) => request<RepositoryChange[]>('GET', `${iterationPath(id)}/changes`),
+  specKitFiles: (id: string) => request<SpecKitFile[]>('GET', `${iterationPath(id)}/spec-kit-files`),
+  specKitFile: (id: string, file: string) => request<{ content: string }>('GET', `${iterationPath(id)}/spec-kit-files/${encodeURIComponent(file)}`),
   artifacts: (id: string) => request<ArtifactVersion[]>('GET', `${iterationPath(id)}/artifacts`),
   artifact: (id: string, phase: string, generation: number) => request<{ content: string }>('GET', `${iterationPath(id)}/artifacts/${encodeURIComponent(phase)}/${generation}`),
   repositories: (workspaceId: string) => request<Repositories>('GET', `${workspacePath(workspaceId)}/repositories`),

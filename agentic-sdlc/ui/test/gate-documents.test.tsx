@@ -31,7 +31,7 @@ describe('Markdown', () => {
 
 const policy = { limits: { max_implementation_passes: 3, max_job_attempts: 3 }, gates: { G2: { title: 'Specification', skippable: true, fix_targets: ['specify'] } } } as unknown as Policy;
 const iteration = {
-  id: 'I-0001', mode: 'live', revision: 4, flow: 'feature',
+  id: 'I-0001', mode: 'live', revision: 4, flow: 'feature', gates: {}, phases: {},
   gate: { id: 'G2', opened_at: '2026-12-18T00:00:00Z', artifact_hashes: { 'artifacts/I-0001/specify.g2.md': 'a'.repeat(64) } },
 } as unknown as Iteration;
 const versions = [
@@ -68,6 +68,27 @@ describe('documents inside the gate', () => {
     await screen.findByText('new line');
     expect(await screen.findByRole('tab', { name: /specification.*viewed/i })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^approve/i })).toHaveProperty('disabled', false);
+  });
+  it('ticks what an earlier review approved, and remembers what was opened before', async () => {
+    const REQUIREMENTS = 'artifacts/I-0001/requirements.g1.md';
+    const SPEC = 'artifacts/I-0001/specify.g2.md';
+    const show = (approvedHash: string) => {
+      vi.spyOn(api, 'artifacts').mockResolvedValue([{ phase: 'requirements', generation: 1, path: REQUIREMENTS, current: true }, ...versions] as never);
+      vi.spyOn(api, 'artifact').mockReturnValue(new Promise(() => undefined));
+      vi.spyOn(api, 'gateViews').mockResolvedValue({ required: false, gate: 'G2', documents: [{ path: REQUIREMENTS, viewed: false }, { path: SPEC, viewed: true }] });
+      const covering = {
+        ...iteration, gate: { ...iteration.gate, artifact_hashes: { [REQUIREMENTS]: 'b'.repeat(64), [SPEC]: 'a'.repeat(64) } },
+        gates: { G1: { status: 'APPROVED', actor_id: 'ali', timestamp: '2026-12-18T00:00:00Z', comment: null, artifact_hashes: { [REQUIREMENTS]: approvedHash } } },
+      } as unknown as Iteration;
+      render(<GateDialog iteration={covering} policy={policy} role="owner" onDecide={() => undefined} onClose={() => undefined} />);
+    };
+    show('b'.repeat(64));
+    expect(await screen.findByRole('tab', { name: /Requirements.*\(approved at G1\)/ })).toBeTruthy();
+    expect(await screen.findByRole('tab', { name: /Specification.*\(viewed\)/ })).toBeTruthy();
+    cleanup();
+    // Another version than the approved one gets no tick.
+    show('c'.repeat(64));
+    expect(await screen.findByRole('tab', { name: 'Requirements' })).toBeTruthy();
   });
   it('says so when a document cannot be loaded, and the decision is still possible', async () => {
     vi.spyOn(api, 'artifacts').mockRejectedValue(new Error('offline'));

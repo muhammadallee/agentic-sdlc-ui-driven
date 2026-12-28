@@ -7,7 +7,7 @@ import { userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { assertSpecKitVersion, claudeAgent, createLiveService, EngineError, initSpecKit, openEngine, oracleCheckFor, releaseClaim, type Engine, type LiveService } from '@agentic-sdlc/engine';
+import { assertSpecKitVersion, claudeAgent, claudeProblem, createLiveService, EngineError, initSpecKit, openEngine, oracleCheckFor, releaseClaim, type Engine, type LiveService } from '@agentic-sdlc/engine';
 import { createAuth } from './auth.ts';
 import { gitlabTokens } from './credentials.ts';
 import { oracleConnection, oracleTables } from './oracle.ts';
@@ -93,7 +93,7 @@ try {
 const auth = createAuth();
 let port = Number(values.port);
 const lock = JSON.parse(readFileSync(join(root, 'toolchain.lock.json'), 'utf8')) as { verified_in_m0: Record<string, string> };
-const app = buildServer({ engine, auth, port: () => port, uiDir, toolchain: lock.verified_in_m0 });
+const app = buildServer({ engine, auth, port: () => port, uiDir, toolchain: lock.verified_in_m0, ...(live ? { agentProblem: () => claudeProblem() } : {}) });
 await app.listen({ host: '127.0.0.1', port });
 const address = app.server.address();
 if (typeof address === 'object' && address) port = address.port;

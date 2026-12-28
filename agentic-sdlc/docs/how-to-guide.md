@@ -59,7 +59,7 @@ Nothing is sent to Claude and nothing costs money. The artifacts are examples ma
 |---|---|
 | **Visual Flow** | Where the work is now, and what it needs from you |
 | **Details**, Overview | What each agent did, the cost, your decisions, and the artifacts of the current stage |
-| **Details**, Artifacts | The artifacts of every stage, each with a short summary |
+| **Details**, Artifacts | The artifacts of every stage, each with a short summary, and the files Spec Kit wrote in a live run. In a review, a green tick marks what an earlier review approved |
 | **Details**, Code | The changed files line by line, with links to edit them in GitLab |
 | **Workspaces** | Your products, their iterations, existing source, GitLab projects and database schema |
 | **Services** | Every service that exists, with its API contract |
@@ -174,7 +174,7 @@ If your passwords are in a vault, name your own command as `oracle_check` in the
 1. Open **Workspaces**, choose the product and press **Start a new iteration**. For a product that is not in the list yet, choose **A new product** under **Product** and give it a name. Its workspace is made with the iteration.
 2. Choose **Feature** and **Live**. If you know which service it is about, choose that too. Then press **Continue**.
 3. Describe what you want, or choose a text file. Say who uses it, what they can do and what is out of scope. Small and specific works best. Then press **Create iteration**.
-4. Press **Start paid analysis**. The page says at which amount the work stops. A practice run says **Start practice run** and costs nothing.
+4. Press **Start paid analysis**. The page says at which amount the work stops. If Claude Code is not signed in on this computer, nothing starts and the page says what to run. A practice run says **Start practice run** and costs nothing.
 
 You are asked to decide at these points:
 

@@ -37,6 +37,7 @@ import { parsePolicy, type Policy } from '../policy/policy.ts';
 import { portability, type CodeBundles, type HandoffBundle, type JournalRows, type Portability } from '../portable/handoff.ts';
 import { releaseService, type ReleaseService } from '../release/service.ts';
 import { parseReviewedHeads } from '../release/reviewed-heads.ts';
+import { readSpecKitFile, specKitFiles, type SpecKitFile } from '../speckit/files.ts';
 import { releaseConnector, releaseProfileReader } from '../release/workspace.ts';
 import type { RepositoryChange } from '../live/changes.ts';
 import type { ManualFixImport, ManualFixRepository } from '../live/manual-fix.ts';
@@ -196,6 +197,9 @@ export interface Engine {
   /** Whether this engine can run live iterations. */
   readonly live: boolean;
   artifacts(iterationId: string): ArtifactVersion[];
+  /** The files Spec Kit wrote for a live iteration. Empty for a simulated one. */
+  specKitFiles(iterationId: string): SpecKitFile[];
+  readSpecKitFile(iterationId: string, id: string): string;
   readArtifact(iterationId: string, phase: string, generation: number): string;
   createWorkspace(actor: Actor, input: unknown, meta: { idempotency_key: string }): Workspace;
   createIteration(actor: Actor, input: unknown, meta: { idempotency_key: string }): Accepted;
@@ -1885,6 +1889,14 @@ export function openEngine(options: EngineOptions): Engine {
         versions.push({ phase, generation: Number(match[2]), path, current: doc.artifacts[phase]?.path === path });
       }
       return versions.sort((a, b) => ALL_PHASES.indexOf(a.phase) - ALL_PHASES.indexOf(b.phase) || a.generation - b.generation);
+    },
+    specKitFiles(iterationId) {
+      const doc = load(iterationId);
+      return specKitFiles(options.dataDir, doc.workspace_id, doc.id);
+    },
+    readSpecKitFile(iterationId, id) {
+      const doc = load(iterationId);
+      return readSpecKitFile(options.dataDir, doc.workspace_id, doc.id, id);
     },
     readArtifact(iterationId, phase, generation) {
       // Only paths that the listing produced can be read, so the arguments never become a path.

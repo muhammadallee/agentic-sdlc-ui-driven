@@ -149,9 +149,9 @@ The hold is lifted. The meeting of 25 December agreed a setup flow (`docs/meetin
 - Page: `ExistingTables.tsx`, the new product in `NewIterationWizard.tsx`, and the first screen in `WorkspacesView.tsx`.
 - Terminal: `tables`, and `gate … approve --tables`.
 
-**Not built from the agreed flow:** publishing local code to a new GitLab project (decided: later), and checking before the start whether Claude Code is signed in.
+**Not built from the agreed flow:** publishing local code to a new GitLab project (decided: later).
 
-**Fourth part, the roadmap, also not committed.** Decisions 119 to 122.
+**Fourth part, the roadmap.** Decisions 119 to 122. All four parts are committed and pushed as `69a70d4`.
 
 | Item | State |
 |---|---|
@@ -164,6 +164,13 @@ The hold is lifted. The meeting of 25 December agreed a setup flow (`docs/meetin
 | A14, one recommendation | Built: `architecture_questions`, and the new page in `ArchitectureSelection.tsx` |
 
 **Tested on 27 December:** engine 1578 passed and 5 skipped (container tests without their image), API 119, terminal 22, page 177, browser 24, and the type, lint and schema checks. All with scripted agents and stand-ins. The memory of the computer ran out with two browser runs side by side, so run the browser tests with one worker and nothing beside them. The full engine run found three outdated tests. They were corrected and their files run again, not the whole suite.
+
+**Fifth part, 28 December, after `69a70d4`.** Decisions 123 and 124.
+
+- The owner asked where the Spec Kit files are. They are in `<data folder>/projects/<workspace>/artifacts/iterations/<iteration>/`, for live runs only. `speckit/files.ts` lists them on the Artifacts page. Research, data model, quickstart and contracts are not part of what G4 approves.
+- The owner asked why reviewed artifacts have no tick. In a review, a green tick now marks what an earlier review approved in the same version.
+- Paid work does not start while Claude Code is not signed in (`claude/signed-in.ts`).
+- Tested on 28 December, every suite in full: engine 1585 passed and 5 skipped, API 121, terminal 22, page 180, browser 24, and the type, lint and schema checks.
 
 **Next, and each needs the owner:**
 

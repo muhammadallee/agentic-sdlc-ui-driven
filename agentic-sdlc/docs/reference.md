@@ -456,6 +456,7 @@ Requests that change an iteration need an `idempotency-key` header and the `expe
 | `GET /connections/gitlab/groups` | The groups the stored token can create projects in |
 | `GET, PUT /workspaces/:id/sources` | Existing source of a workspace |
 | `GET /workspaces/:id/checks`, `PUT …/checks/:role` | How each repository is checked: `install`, `checks` and `place` |
+| `GET /iterations/:id/spec-kit-files` | The files Spec Kit wrote for a live run. `/spec-kit-files/:file` gives the content of one, by the `id` in the list |
 | `GET /iterations/:id/record` | What a run cost and how long it waited, as `record` and as `markdown` |
 | `GET /iterations/:id/setup`, `POST …/start-build` | What the build still needs, looked up now, and starting it |
 | `GET /services`, `/services/:id` | The service catalogue, and one service with its contract |

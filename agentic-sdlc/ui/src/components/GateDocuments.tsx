@@ -1,18 +1,23 @@
+import { Check } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
+import { progress } from '../flow.ts';
 import { Markdown } from '../markdown.tsx';
+import { approvedAt } from '../standing.ts';
 import type { ArtifactVersion, GateViews, Iteration } from '../types.ts';
 import { DocumentDiff } from './DocumentDiff.tsx';
-import { button, phaseLabels } from './ui.ts';
+import { button, note, phaseLabels } from './ui.ts';
 
 type Loaded = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ready'; content: string; previous: string | null };
 
 /** The artifacts a gate covers, readable where the decision is made. Showing one counts as reading it. */
-export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<Iteration, 'id'>; paths: string[]; onViews?: (views: GateViews) => void }) {
+export function GateDocuments({ iteration, paths, read = [], onViews }: { iteration: Iteration; paths: string[]; /** What the service knows was read already. */ read?: string[]; onViews?: (views: GateViews) => void }) {
   const [versions, setVersions] = useState<ArtifactVersion[] | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [viewed, setViewed] = useState<ReadonlySet<string>>(new Set());
+  const [viewedNow, setViewed] = useState<ReadonlySet<string>>(new Set());
+  const viewed = new Set([...viewedNow, ...read]);
+  const steps = progress(iteration).steps;
   /** What was shown but not counted by the service, and why. */
   const [unrecorded, setUnrecorded] = useState<{ path: string; message: string } | null>(null);
   const [showChanges, setShowChanges] = useState(false);
@@ -38,6 +43,7 @@ export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<I
 
   const covered = (versions ?? []).filter((v) => paths.includes(v.path));
   const open = covered.find((v) => v.path === selected) ?? covered[0];
+  const approved = new Map(covered.map((v) => [v.path, approvedAt(iteration, v.path, steps.find((s) => s.phases.includes(v.phase))?.gate)]));
   const previous = open ? versions?.find((v) => v.phase === open.phase && v.generation === open.generation - 1) : undefined;
 
   useEffect(() => {
@@ -68,10 +74,13 @@ export function GateDocuments({ iteration, paths, onViews }: { iteration: Pick<I
         {covered.map((v) => (
           <button key={v.path} type="button" role="tab" aria-selected={v.path === open?.path} className={`font-label text-label px-md py-sm -mb-px border-b-2 cursor-pointer ${v.path === open?.path ? 'border-primary text-foreground' : 'border-transparent text-foreground-muted hover:text-foreground'}`}
             onClick={() => { setSelected(v.path); setShowChanges(false); }}>
-            {phaseLabels[v.phase] ?? v.phase}{viewed.has(v.path) && <span aria-hidden="true"> ✓</span>}{viewed.has(v.path) && <span className="sr-only"> (viewed)</span>}
+            {phaseLabels[v.phase] ?? v.phase}{approved.get(v.path)
+              ? <><Check size={14} strokeWidth={3} aria-hidden="true" className="inline-block ml-xs text-on-success-muted" /><span className="sr-only"> (approved at {approved.get(v.path)})</span></>
+              : viewed.has(v.path) && <><span aria-hidden="true"> ✓</span><span className="sr-only"> (viewed)</span></>}
           </button>
         ))}
       </div>
+      {[...approved.values()].some(Boolean) && <p className={note}>A green tick marks what an earlier review approved. A grey tick marks what was opened for this one.</p>}
       {open && previous && (
         <div>
           <button type="button" className={button.secondary} aria-pressed={showChanges} onClick={() => setShowChanges(!showChanges)}>

@@ -10,7 +10,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const policy = { limits: { max_implementation_passes: 3, max_job_attempts: 3 }, gates: { G2: { title: 'Specification', skippable: true, fix_targets: ['specify'] } } } as unknown as Policy;
 const PATH = 'artifacts/I-0001/specify.g2.md';
-const iteration = { id: 'I-0001', mode: 'live', revision: 4, flow: 'feature', gate: { id: 'G2', opened_at: '2026-12-18T00:00:00Z', artifact_hashes: { [PATH]: 'a'.repeat(64) } } } as unknown as Iteration;
+const iteration = { id: 'I-0001', mode: 'live', revision: 4, flow: 'feature', gates: {}, phases: {}, gate: { id: 'G2', opened_at: '2026-12-18T00:00:00Z', artifact_hashes: { [PATH]: 'a'.repeat(64) } } } as unknown as Iteration;
 const versions = [{ phase: 'specify', generation: 1, path: PATH, current: true }];
 const views = (viewed: boolean, required = true): GateViews => ({ required, gate: 'G2', documents: [{ path: PATH, viewed }] });
 

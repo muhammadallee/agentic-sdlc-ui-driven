@@ -97,3 +97,18 @@ it('existing source is chosen by its folder, and warnings are shown', async () =
   expect(link).toHaveBeenCalledWith('w', { path: 'D:\\shop' });
   expect(screen.getByText(/12 files, mostly Java/)).toBeTruthy();
 });
+it('lists the files of Spec Kit for a live run and opens them', async () => {
+  const files = [{ id: 'SPEC-I-0001', kind: 'spec', file: 'spec.md' }, { id: 'CONTRACT-I-0001/api.yaml', kind: 'contract', file: 'design/contracts/api.yaml' }];
+  vi.spyOn(api, 'specKitFiles').mockResolvedValue(files);
+  const read = vi.spyOn(api, 'specKitFile').mockResolvedValue({ content: 'openapi: 3.1.0' });
+  render(<ArtifactsView iteration={{ ...iteration, mode: 'live' }} role="owner" onReview={() => undefined} />);
+  fireEvent.click(await screen.findByRole('button', { name: /design\/contracts\/api\.yaml/ }));
+  expect(await within(screen.getByRole('dialog')).findByText('openapi: 3.1.0')).toBeTruthy();
+  expect(read).toHaveBeenCalledWith('I-0001', 'CONTRACT-I-0001/api.yaml');
+});
+it('says why a practice run has no Spec Kit files', async () => {
+  const list = vi.spyOn(api, 'specKitFiles');
+  render(<ArtifactsView iteration={{ ...iteration, mode: 'simulated' }} role="owner" onReview={() => undefined} />);
+  expect(await screen.findByText(/A practice run does not use Spec Kit/)).toBeTruthy();
+  expect(list).not.toHaveBeenCalled();
+});

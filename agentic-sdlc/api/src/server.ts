@@ -16,6 +16,8 @@ export interface ServerOptions {
   uiDir?: string;
   /** Pinned tool versions, shown on the settings screen. */
   toolchain?: Record<string, string>;
+  /** Why no agent could run, asked before paid work starts. Null when one can. */
+  agentProblem?: () => Promise<string | null>;
   logStream?: Writable;
 }
 
@@ -101,8 +103,9 @@ export function buildServer(options: ServerOptions) {
     return req.body as Record<string, unknown>;
   };
   type Params = { id: string; questionId?: string; gateId?: string };
-  function command(path: string, build: (rest: Record<string, unknown>, params: Params) => unknown): void {
-    app.post<{ Params: Params }>(`/api/v1/iterations/:id/${path}`, (req, reply) => {
+  function command(path: string, build: (rest: Record<string, unknown>, params: Params) => unknown, before?: (id: string) => Promise<void>): void {
+    app.post<{ Params: Params }>(`/api/v1/iterations/:id/${path}`, async (req, reply) => {
+      await before?.(req.params.id);
       const { expected_revision, ...rest } = bodyOf(req);
       const accepted = engine.execute(actorOf(req), req.params.id, build(rest, req.params) as Command, {
         idempotency_key: keyOf(req),
@@ -199,12 +202,20 @@ export function buildServer(options: ServerOptions) {
   app.post('/api/v1/iterations', (req, reply) =>
     reply.code(202).send(engine.createIteration(actorOf(req), bodyOf(req), { idempotency_key: keyOf(req) })));
 
-  for (const type of ['start', 'pause', 'resume', 'cancel', 'unblock', 'reapprove']) command(type, (rest) => ({ ...rest, type }));
+  command('start', (rest) => ({ ...rest, type: 'start' }), async (id) => {
+    const { mode, state } = engine.getIteration(id);
+    const problem = mode === 'live' && state === 'READY' ? await options.agentProblem?.() : null;
+    if (problem) throw new EngineError('policy', problem);
+  });
+  for (const type of ['pause', 'resume', 'cancel', 'unblock', 'reapprove']) command(type, (rest) => ({ ...rest, type }));
 
   app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/artifacts', (req) => engine.artifacts(req.params.id));
   app.get<{ Params: { id: string; phase: string; generation: string } }>('/api/v1/iterations/:id/artifacts/:phase/:generation', (req) => ({
     content: engine.readArtifact(req.params.id, req.params.phase, Number(req.params.generation)),
   }));
+
+  app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/spec-kit-files', (req) => engine.specKitFiles(req.params.id));
+  app.get<{ Params: { id: string; file: string } }>('/api/v1/iterations/:id/spec-kit-files/:file', (req) => ({ content: engine.readSpecKitFile(req.params.id, req.params.file) }));
 
   app.get<{ Params: { id: string } }>('/api/v1/workspaces/:id/repositories', (req) => engine.gitlab.describe(req.params.id));
   // Existing source: a folder on this computer with a clone from GitLab.

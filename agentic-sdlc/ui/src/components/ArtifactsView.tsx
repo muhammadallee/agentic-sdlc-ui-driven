@@ -6,6 +6,7 @@ import type { ArtifactVersion, Iteration, PhaseName, Role } from '../types.ts';
 import { summaryOf, useArtifact } from '../useArtifact.ts';
 import { ArtifactDialog } from './ArtifactDialog.tsx';
 import { Select } from './Select.tsx';
+import { SpecKitFiles } from './SpecKitFiles.tsx';
 import { button, card, note, phaseLabels } from './ui.ts';
 
 /** Everything the iteration wrote, stage by stage: a summary here, and the whole of it in a dialog. */
@@ -69,6 +70,7 @@ export function ArtifactsView({ iteration, role, onReview }: { iteration: Iterat
             </ul>
           </section>
         ))}
+        <SpecKitFiles iteration={iteration} />
       </nav>
       <article aria-label={`${phaseLabels[open.phase]}, version ${open.generation}`} className="bg-surface border border-border rounded-lg min-w-0">
         <header className="flex flex-wrap items-center justify-between gap-md px-lg md:px-xl py-md border-b border-border">

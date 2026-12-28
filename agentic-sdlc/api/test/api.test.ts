@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -422,6 +422,39 @@ describe('M2 routes', () => {
     const asViewer = { host, origin, cookie: viewer.cookie, 'x-csrf-token': viewer.csrf, 'idempotency-key': randomUUID() };
     expect((await app.inject({ method: 'POST', url: `/api/v1/iterations/${id}/manual-fix/publish`, payload: {}, headers: asViewer })).statusCode).toBe(403);
     expect((await get('/api/v1/iterations/I-9999/manual-fix')).statusCode).toBe(404);
+  });
+  it('does not start paid work while no agent can run, and a practice run starts anyway', async () => {
+    const practice = await newIteration();
+    await app.close();
+    engine.close();
+    engine = openEngine({ dataDir, liveRunner: { run: () => new Promise(() => undefined) } });
+    let problem: string | null = 'Claude Code is not signed in.';
+    app = buildServer({ engine, auth, port: () => PORT, agentProblem: () => Promise.resolve(problem) });
+    ({ cookie, csrf } = await signIn('owner'));
+    const ws = engine.listWorkspaces()[0]?.id;
+    const live = (await post('/api/v1/iterations', { workspace_id: ws, title: 'Live', flow: 'feature', requirements: 'r', mode: 'live' })).json<{ iteration_id: string }>().iteration_id;
+    const start = (id: string) => post(`/api/v1/iterations/${id}/start`, { expected_revision: revision(id) });
+    const refused = await start(live);
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toMatchObject({ error: { message: 'Claude Code is not signed in.' } });
+    expect(engine.getIteration(live).state).toBe('READY');
+    expect((await start(practice)).statusCode).toBe(202);
+    problem = null;
+    expect((await start(live)).statusCode).toBe(202);
+  });
+  it('gives the files of Spec Kit, and none for an iteration without them', async () => {
+    const id = await newIteration();
+    expect((await get(`/api/v1/iterations/${id}/spec-kit-files`)).json()).toEqual([]);
+    const { workspace_id } = engine.getIteration(id);
+    const root = join(dataDir, 'projects', workspace_id);
+    mkdirSync(join(root, 'artifacts', 'iterations', id, 'design', 'contracts'), { recursive: true });
+    writeFileSync(join(root, 'artifacts', 'iterations', id, 'design', 'contracts', 'api.yaml'), 'openapi: 3.1.0\n');
+    const file = `CONTRACT-${id}/api.yaml`;
+    const entry = { schema_version: 1, artifact_id: file, kind: 'contract', canonical_path: `artifacts/iterations/${id}/design/contracts/api.yaml`, owner: 'spec-kit', scope: { type: 'iteration', iteration_id: id }, section_ids: [], content_hash: 'a'.repeat(64), base_commit: '0'.repeat(40), approved_revision: null, dependencies: [], status: 'DRAFT', lock: null };
+    writeFileSync(join(root, 'artifacts', 'manifest.json'), JSON.stringify({ entries: { [file]: entry }, approvals: {} }));
+    expect((await get(`/api/v1/iterations/${id}/spec-kit-files`)).json()).toEqual([{ id: file, kind: 'contract', file: 'design/contracts/api.yaml' }]);
+    expect((await get(`/api/v1/iterations/${id}/spec-kit-files/${encodeURIComponent(file)}`)).json()).toEqual({ content: 'openapi: 3.1.0\n' });
+    expect((await get(`/api/v1/iterations/${id}/spec-kit-files/${encodeURIComponent('../../manifest.json')}`)).statusCode).toBe(404);
   });
   it('lists what an iteration changed, from whatever the service can read, and nothing when it cannot', async () => {
     const id = await newIteration();

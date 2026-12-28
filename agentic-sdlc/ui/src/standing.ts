@@ -11,6 +11,14 @@ export const mustApproveAgain = (iteration: Pick<Iteration, 'reapproval'>, gate:
 export const waitsFor = (iteration: Iteration, version: ArtifactVersion, gate: GateId | undefined): boolean =>
   Boolean(iteration.gate && version.path in iteration.gate.artifact_hashes && (iteration.gate.id === gate || !gate || !iteration.gates[gate]));
 
+/** The review that approved exactly this version before the one that is open now, or null. */
+export function approvedAt(iteration: Pick<Iteration, 'gates' | 'gate' | 'reapproval'>, path: string, gate: GateId | undefined): GateId | null {
+  const decision = gate && gate !== iteration.gate?.id ? iteration.gates[gate] : undefined;
+  if (!gate || decision?.status !== 'APPROVED' || mustApproveAgain(iteration, gate)) return null;
+  // Older iterations did not keep the versions. An approval is taken back when what it covers is written again.
+  return !decision.artifact_hashes || decision.artifact_hashes[path] === iteration.gate?.artifact_hashes[path] ? gate : null;
+}
+
 export function standing(iteration: Iteration, version: ArtifactVersion, gate: GateId | undefined): { text: string; icon: string; tone: string } {
   if (waitsFor(iteration, version, gate)) return { text: `Waiting at ${iteration.gate?.id ?? ''}`, icon: 'pending_actions', tone: 'text-on-accent-muted' };
   if (gate && mustApproveAgain(iteration, gate)) return { text: `Needs approval again at ${gate}`, icon: 'pending_actions', tone: 'text-on-accent-muted' };

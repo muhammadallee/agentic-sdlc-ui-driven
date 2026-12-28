@@ -7,6 +7,7 @@ export type { Policy } from './policy/policy.ts';
 export type { GitLabOptions, Repositories, WorkspaceGitLab } from './gitlab/service.ts';
 export type { ProvisionPlan, PlanItem } from './gitlab/provision.ts';
 export type { ArtifactVersion } from './engine/engine.ts';
+export { claudeProblem } from './claude/signed-in.ts';
 export { claudeAgent } from './live/runner.ts';
 export { createLiveService, oracleCheckFor, releaseClaim, type LiveService } from './live/service.ts';
 export type { ContractVersion, ServiceDetail, ServiceView } from './catalogue/store.ts';
