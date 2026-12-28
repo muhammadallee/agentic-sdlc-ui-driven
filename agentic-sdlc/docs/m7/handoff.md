@@ -179,11 +179,16 @@ The hold is lifted. The meeting of 25 December agreed a setup flow (`docs/meetin
 - The pictures showed a fault: the window of a Spec Kit file was drawn below the top bar. Fixed in `SpecKitFiles.tsx`, with a test.
 - New: `docs/architecture/overview.html` for the public and `docs/architecture/in-depth.md` for engineers.
 
+**Seventh part, 28 December, after `7f792f6`.** Decision 125.
+
+- The owner decided that G4 also covers the research, data model, quickstart and contracts of Spec Kit: `filesBesideThePlan` in `speckit/files.ts`, and tabs in `GateDocuments.tsx`.
+- The owner agreed to the two exercises (A5). That is no permission to spend.
+- Tested, every suite in full: engine 1589 passed and 5 skipped, API 121, terminal 22, page 182, browser 24, and the type, lint and schema checks. The new tabs were tested with stand-in data, not in a real run.
+
 **Next, and each needs the owner:**
 
 1. A1, second half: the Playwright image for the starter project.
-2. A5: agreeing to the two exercises.
-3. A7, the two live runs: permission and a ceiling for each, and a new GitLab token.
-4. A9: a GitLab 16.8 and an Oracle 19c.
+2. A7, the two live runs: permission and a ceiling for each, and a new GitLab token.
+3. A9: a GitLab 16.8 and an Oracle 19c.
 
 A10 to A12 (a result for every requirement) begin after the live runs, with what they taught. Browser tests overwrite older evidence pictures: restore them.

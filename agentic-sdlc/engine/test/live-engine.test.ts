@@ -1,10 +1,11 @@
 /** How the engine drives a live iteration. The phase runner is scripted here; the real one has its own tests. */
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { simulatedRecommendation } from '../src/architecture/catalogue.ts';
+import { openCoordinator } from '../src/artifacts/coordinator.ts';
 import {
   openEngine, PhaseBlockedError,
   type Actor, type Command, type Engine, type EngineOptions, type PhaseContext, type PhaseName, type PhaseOutput,
@@ -70,6 +71,69 @@ beforeEach(() => {
 afterEach(() => {
   engine.close();
   rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+describe('what the approval of the plan covers', () => {
+  const root = () => join(dataDir, 'projects', doc().workspace_id);
+  const path = (file: string) => `projects/${doc().workspace_id}/artifacts/iterations/${id}/${file}`;
+  const covered = () => Object.keys(doc().gate?.artifact_hashes ?? {}).filter((p) => p.startsWith('projects/')).sort();
+  beforeEach(() => {
+    script.planning = async (ctx) => {
+      mkdirSync(root(), { recursive: true });
+      const c = openCoordinator(root());
+      for (const [name, kind, file] of [['SPEC', 'spec', 'spec.md'], ['RESEARCH', 'research', 'design/research.md'], ['DATAMODEL', 'data-model', 'design/data-model.md'], ['QUICKSTART', 'quickstart', 'design/quickstart.md'], ['CONTRACT', 'contract', 'design/contracts/api.yaml']] as const) {
+        const artifact_id = `${name}-${id}`;
+        const before = c.list().find((e) => e.artifact_id === artifact_id);
+        const content = `${file}, generation ${ctx.generation}\n`;
+        if (before) await c.replace(artifact_id, before.content_hash, content);
+        else await c.register({ artifact_id, kind, canonical_path: `artifacts/iterations/${id}/${file}`, owner: 'spec-kit', scope: { type: 'iteration', iteration_id: id }, base_commit: '0'.repeat(40) }, content);
+      }
+      return defaultOutput(ctx);
+    };
+  });
+
+  it('includes the research, data model, quickstart and contracts that Spec Kit wrote, at G4 only', async () => {
+    await toG1();
+    expect(covered()).toEqual([]);
+    approve('G1'); await idle();
+    approve('G2'); await idle();
+    select(); await idle();
+    approve('G3'); await idle();
+    const files = ['design/contracts/api.yaml', 'design/data-model.md', 'design/quickstart.md', 'design/research.md'].map(path);
+    expect(covered()).toEqual(files);
+    expect(engine.specKitFiles(id).map((f) => f.path)).toEqual(expect.arrayContaining(files));
+    expect(engine.gateViews(id).documents.map((d) => d.path)).toEqual(expect.arrayContaining(files));
+    approve('G4');
+    expect(Object.keys(doc().gates.G4?.artifact_hashes ?? {})).toEqual(expect.arrayContaining(files));
+  });
+  it('refuses the approval when one of them changed after the review opened', async () => {
+    await toG4();
+    writeFileSync(join(dataDir, path('design/data-model.md')), 'something else\n');
+    expect(() => approve('G4')).toThrow();
+    expect(doc().gates.G4).toBeUndefined();
+  });
+  it('waits for them to be read where artifacts have to be read first', async () => {
+    engine.setPreferences(owner, { require_documents_viewed: true });
+    id = engine.createIteration(owner, { workspace_id: doc().workspace_id, title: 'Read first', flow: 'feature', requirements: 'Save bookmarks.', mode: 'live' }, { idempotency_key: randomUUID() }).iteration_id;
+    const read = (only: (p: string) => boolean) => { for (const d of engine.gateViews(id).documents) if (only(d.path)) engine.recordGateView(owner, id, d.path); };
+    const all = () => true;
+    await toG1(); read(all); approve('G1'); await idle();
+    read(all); approve('G2'); await idle();
+    select(); await idle(); read(all); approve('G3'); await idle();
+    read((p) => !p.endsWith('research.md'));
+    expect(() => approve('G4')).toThrow(/Read \S*design\/research\.md first/);
+    read(all);
+    expect(approve('G4')).toBeTruthy();
+  });
+  it('covers the new versions after a fix', async () => {
+    await toG4();
+    const before = doc().gate?.artifact_hashes[path('design/research.md')];
+    run({ type: 'decide_gate', gate_id: 'G4', decision: { action: 'FIX', target_phase: 'planning', comment: 'again' } });
+    await idle();
+    const after = doc().gate?.artifact_hashes[path('design/research.md')];
+    expect(after).toMatch(/^[0-9a-f]{64}$/);
+    expect(after).not.toBe(before);
+  });
 });
 
 describe('choosing the runner', () => {

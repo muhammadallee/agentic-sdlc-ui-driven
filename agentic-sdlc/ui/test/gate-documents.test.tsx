@@ -126,3 +126,41 @@ describe('the code a final gate covers', () => {
     expect(changes).not.toHaveBeenCalled();
   });
 });
+
+describe('the Spec Kit files that the plan rests on', () => {
+  const at = (file: string) => `projects/w1/artifacts/iterations/I-0001/${file}`;
+  const files = [
+    { id: 'SPEC-I-0001', kind: 'spec', file: 'spec.md', path: at('spec.md') },
+    { id: 'RESEARCH-I-0001', kind: 'research', file: 'design/research.md', path: at('design/research.md') },
+    { id: 'CONTRACT-I-0001/api.yaml', kind: 'contract', file: 'design/contracts/api.yaml', path: at('design/contracts/api.yaml') },
+  ];
+  const hashes = Object.fromEntries(['artifacts/I-0001/planning.g1.md', at('design/research.md'), at('design/contracts/api.yaml')].map((p) => [p, 'b'.repeat(64)]));
+  const atG4 = { ...iteration, gate: { ...iteration.gate, id: 'G4', artifact_hashes: hashes } } as unknown as Iteration;
+  const views = { required: false, gate: 'G4', documents: [] } as never;
+  function openG4() {
+    vi.spyOn(api, 'artifacts').mockResolvedValue(versions as never);
+    vi.spyOn(api, 'artifact').mockResolvedValue({ content: '# Plan' });
+    vi.spyOn(api, 'setup').mockResolvedValue([]);
+    vi.spyOn(api, 'gateViews').mockResolvedValue(views);
+    render(<GateDialog iteration={atG4} policy={{ ...policy, gates: { G4: policy.gates.G2 } } as unknown as Policy} role="owner" onDecide={() => undefined} onClose={() => undefined} />);
+  }
+  it('are tabs of the review, and opening one counts as reading it', async () => {
+    vi.spyOn(api, 'specKitFiles').mockResolvedValue(files);
+    vi.spyOn(api, 'specKitFile').mockImplementation((_id, file) => Promise.resolve({ content: file.startsWith('CONTRACT') ? '# a comment\nopenapi: 3.1.0' : '# Why this library' }));
+    const record = vi.spyOn(api, 'recordGateView').mockResolvedValue(views);
+    openG4();
+    fireEvent.click(await screen.findByRole('tab', { name: /Research/ }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Why this library' })).toBeTruthy();
+    await waitFor(() => expect(record).toHaveBeenCalledWith('I-0001', at('design/research.md')));
+    fireEvent.click(screen.getByRole('tab', { name: /Contract api\.yaml/ }));
+    expect((await screen.findByText(/openapi: 3\.1\.0/)).tagName).toBe('PRE');
+    expect(screen.queryByRole('tab', { name: /^Specification/ })).toBeNull();
+  });
+  it('do not hide the plan when they cannot be loaded', async () => {
+    vi.spyOn(api, 'specKitFiles').mockRejectedValue(new Error('no answer'));
+    vi.spyOn(api, 'recordGateView').mockResolvedValue(views);
+    openG4();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Plan' })).toBeTruthy();
+    expect(await screen.findByText(/Spec Kit files of this plan could not be loaded here: no answer/)).toBeTruthy();
+  });
+});

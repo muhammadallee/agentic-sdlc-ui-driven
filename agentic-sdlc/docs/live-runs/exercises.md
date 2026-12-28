@@ -1,6 +1,6 @@
 # The two live exercises
 
-> **Not agreed yet.** The owner reads both requests and both lists of checks first. Nothing is spent before the date of the agreement stands here.
+> **Agreed by the owner on 28 December 2026**, both requests and both lists of checks. Each paid run still needs its own permission and a spending limit.
 
 Two small pieces of work show whether the product does what it promises: a new product from an empty repository, and a change to what came out of it. The same engine commit has to do both.
 

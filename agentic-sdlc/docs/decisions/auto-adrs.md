@@ -1411,3 +1411,14 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Checking when the service starts (a sign-in can end later). Making a small paid call (costs money).
 - Impact: The start of a live iteration takes a moment longer. Resuming is not checked.
 - Revisit when: The command changes its answer.
+
+## AUTO-ADR-125: The approval of the plan covers the research, data model, quickstart and contracts
+
+- Status: Accepted (decided by the owner)
+- Date: 2026-12-28 · Milestone: after M7
+- Question: Should G4 cover the files Spec Kit writes beside the plan?
+- Context: The plan refers to these files and rests on them. They could be read since AUTO-ADR-123, but the approval said nothing about them.
+- Decision: G4 records the fingerprint of each of them, as it does for the artifacts. Each is a tab in the review. The approval is refused if one of them changed after the review opened. Where artifacts have to be read before an approval, these count too.
+- Alternatives considered: Copying their text into the planning artifact (long, and the contracts would no longer be files). Covering them at G5 as well (nothing changes them after G4).
+- Impact: A G4 review of a live run has more to read. A review that was open before this change keeps its shorter list. Practice runs have no such files.
+- Revisit when: A later stage begins to change them.

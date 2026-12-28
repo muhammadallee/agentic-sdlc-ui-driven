@@ -98,7 +98,7 @@ it('existing source is chosen by its folder, and warnings are shown', async () =
   expect(screen.getByText(/12 files, mostly Java/)).toBeTruthy();
 });
 it('lists the files of Spec Kit for a live run and opens them', async () => {
-  const files = [{ id: 'SPEC-I-0001', kind: 'spec', file: 'spec.md' }, { id: 'CONTRACT-I-0001/api.yaml', kind: 'contract', file: 'design/contracts/api.yaml' }];
+  const files = [{ id: 'SPEC-I-0001', kind: 'spec', file: 'spec.md', path: 'projects/w1/spec.md' }, { id: 'CONTRACT-I-0001/api.yaml', kind: 'contract', file: 'design/contracts/api.yaml', path: 'projects/w1/design/contracts/api.yaml' }];
   vi.spyOn(api, 'specKitFiles').mockResolvedValue(files);
   const read = vi.spyOn(api, 'specKitFile').mockResolvedValue({ content: 'openapi: 3.1.0' });
   render(<ArtifactsView iteration={{ ...iteration, mode: 'live' }} role="owner" onReview={() => undefined} />);

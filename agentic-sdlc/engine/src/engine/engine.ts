@@ -37,7 +37,7 @@ import { parsePolicy, type Policy } from '../policy/policy.ts';
 import { portability, type CodeBundles, type HandoffBundle, type JournalRows, type Portability } from '../portable/handoff.ts';
 import { releaseService, type ReleaseService } from '../release/service.ts';
 import { parseReviewedHeads } from '../release/reviewed-heads.ts';
-import { readSpecKitFile, specKitFiles, type SpecKitFile } from '../speckit/files.ts';
+import { filesBesideThePlan, readSpecKitFile, specKitFiles, type SpecKitFile } from '../speckit/files.ts';
 import { releaseConnector, releaseProfileReader } from '../release/workspace.ts';
 import type { RepositoryChange } from '../live/changes.ts';
 import type { ManualFixImport, ManualFixRepository } from '../live/manual-fix.ts';
@@ -675,6 +675,7 @@ export function openEngine(options: EngineOptions): Engine {
           const hashes: Record<string, string> = {};
           // The advice is on the page of G1 itself, with the decision, so no gate asks for its file to be read.
           for (const [phase, artifact] of Object.entries(doc.artifacts)) if (phase !== 'service_fit' && phase !== 'service_check') hashes[artifact.path] = artifact.sha256;
+          if (action.gate === 'G4') Object.assign(hashes, filesBesideThePlan(options.dataDir, doc.workspace_id, doc.id));
           doc.gate = { id: action.gate, opened_at: now(), artifact_hashes: hashes, guideline_hashes: guidelineHashes(doc, action.gate) };
           move(doc, 'open_gate', ENGINE_ACTOR, [], { gate_id: action.gate });
           break;

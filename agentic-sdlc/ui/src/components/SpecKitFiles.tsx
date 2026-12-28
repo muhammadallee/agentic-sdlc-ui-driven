@@ -7,8 +7,14 @@ import type { Iteration, SpecKitFile } from '../types.ts';
 import { Modal } from './Modal.tsx';
 import { button, note } from './ui.ts';
 
+/** Its name, and for a contract also which one, since there can be several. */
+export const tabNameOf = (f: SpecKitFile) => (f.kind === 'contract' ? `${nameOf(f)} ${f.file.split('/').at(-1) ?? ''}` : nameOf(f));
 const NAMES: Record<string, string> = { spec: 'Specification', plan: 'Plan', tasks: 'Tasks', checklist: 'Requirements checklist', research: 'Research', 'data-model': 'Data model', contract: 'Contract', quickstart: 'Quickstart' };
 const nameOf = (f: SpecKitFile) => NAMES[f.kind] ?? f.kind;
+
+export function SpecKitContent({ file, content }: { file: string; content: string }) {
+  return file.endsWith('.md') ? <Markdown text={content} /> : <pre className="font-mono text-mono text-foreground whitespace-pre-wrap break-words">{content}</pre>;
+}
 
 function FileDialog({ iterationId, file, onClose }: { iterationId: string; file: SpecKitFile; onClose: () => void }) {
   const [content, setContent] = useState<string | null>(null);
@@ -31,8 +37,7 @@ function FileDialog({ iterationId, file, onClose }: { iterationId: string; file:
     <Modal size="wide" eyebrow={`${iterationId}, ${file.file}`} title={nameOf(file)} onClose={onClose} footer={footer} error={failure && `This file could not be loaded: ${failure}`}>
       <div tabIndex={0} role="region" aria-label={file.file} className="h-full overflow-auto px-lg sm:px-xl py-lg -outline-offset-2">
         {content === null ? !failure && <p className={note}>Loading…</p>
-          : file.file.endsWith('.md') ? <div className="max-w-[1000px]"><Markdown text={content} /></div>
-            : <pre className="font-mono text-mono text-foreground whitespace-pre-wrap break-words">{content}</pre>}
+          : <div className={file.file.endsWith('.md') ? 'max-w-[1000px]' : ''}><SpecKitContent file={file.file} content={content} /></div>}
       </div>
     </Modal>
   );

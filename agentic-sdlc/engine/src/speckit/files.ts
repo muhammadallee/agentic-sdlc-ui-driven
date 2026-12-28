@@ -11,6 +11,8 @@ export interface SpecKitFile {
   kind: string;
   /** Where it is inside the folder of the iteration, such as `design/data-model.md`. */
   file: string;
+  /** Where it is inside the data folder, as a review names it. */
+  path: string;
 }
 
 const Manifest = z.object({ entries: z.record(z.string(), ArtifactManifestEntry) });
@@ -24,14 +26,25 @@ function entries(root: string, iterationId: string) {
     .filter((e) => e.owner === 'spec-kit' && e.scope.type === 'iteration' && e.scope.iteration_id === iterationId);
 }
 
+const pathOf = (workspaceId: string, canonical: string) => `projects/${workspaceId}/${canonical}`;
 const rootOf = (dataDir: string, workspaceId: string) => resolveInside(join(dataDir, 'projects'), workspaceId);
 
 export function specKitFiles(dataDir: string, workspaceId: string, iterationId: string): SpecKitFile[] {
   if (!existsSync(join(dataDir, 'projects'))) return [];
   const folder = `artifacts/iterations/${iterationId}/`;
   return entries(rootOf(dataDir, workspaceId), iterationId)
-    .map((e) => ({ id: e.artifact_id, kind: e.kind, file: e.canonical_path.startsWith(folder) ? e.canonical_path.slice(folder.length) : e.canonical_path }))
+    .map((e) => ({ id: e.artifact_id, kind: e.kind, file: e.canonical_path.startsWith(folder) ? e.canonical_path.slice(folder.length) : e.canonical_path, path: pathOf(workspaceId, e.canonical_path) }))
     .sort((a, b) => rank(a.kind) - rank(b.kind) || a.file.localeCompare(b.file));
+}
+
+/** What the plan rests on and does not repeat. The specification, plan, tasks and checklist are in the artifacts of the stages. */
+const BESIDE_THE_PLAN = ['research', 'data-model', 'contract', 'quickstart'];
+
+/** The version of each file that belongs to the plan, by its path in the data folder. */
+export function filesBesideThePlan(dataDir: string, workspaceId: string, iterationId: string): Record<string, string> {
+  if (!existsSync(join(dataDir, 'projects'))) return {};
+  return Object.fromEntries(entries(rootOf(dataDir, workspaceId), iterationId)
+    .filter((e) => BESIDE_THE_PLAN.includes(e.kind)).map((e) => [pathOf(workspaceId, e.canonical_path), e.content_hash]));
 }
 
 /** Only what the listing names can be read, so the argument never becomes a path. */

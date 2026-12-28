@@ -452,7 +452,7 @@ describe('M2 routes', () => {
     const file = `CONTRACT-${id}/api.yaml`;
     const entry = { schema_version: 1, artifact_id: file, kind: 'contract', canonical_path: `artifacts/iterations/${id}/design/contracts/api.yaml`, owner: 'spec-kit', scope: { type: 'iteration', iteration_id: id }, section_ids: [], content_hash: 'a'.repeat(64), base_commit: '0'.repeat(40), approved_revision: null, dependencies: [], status: 'DRAFT', lock: null };
     writeFileSync(join(root, 'artifacts', 'manifest.json'), JSON.stringify({ entries: { [file]: entry }, approvals: {} }));
-    expect((await get(`/api/v1/iterations/${id}/spec-kit-files`)).json()).toEqual([{ id: file, kind: 'contract', file: 'design/contracts/api.yaml' }]);
+    expect((await get(`/api/v1/iterations/${id}/spec-kit-files`)).json()).toEqual([{ id: file, kind: 'contract', file: 'design/contracts/api.yaml', path: expect.stringMatching(/^projects\/.+\/design\/contracts\/api\.yaml$/) as string }]);
     expect((await get(`/api/v1/iterations/${id}/spec-kit-files/${encodeURIComponent(file)}`)).json()).toEqual({ content: 'openapi: 3.1.0\n' });
     expect((await get(`/api/v1/iterations/${id}/spec-kit-files/${encodeURIComponent('../../manifest.json')}`)).statusCode).toBe(404);
   });

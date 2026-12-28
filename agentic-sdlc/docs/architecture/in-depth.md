@@ -297,7 +297,7 @@ This table is data in [artifact-map.yaml](../../artifact-map.yaml), and the adap
 
 **Not everything uses it.** Requirements, architecture, the split into work packages and the code are prompts of our own. Practice runs do not use Spec Kit at all.
 
-**Where the files are:** `<data folder>/projects/<workspace>/artifacts/iterations/<iteration>/`. The page lists them under **Details > Artifacts**. Approving the plan at G4 does not cover `research.md`, `data-model.md`, `quickstart.md` and `contracts/`.
+**Where the files are:** `<data folder>/projects/<workspace>/artifacts/iterations/<iteration>/`. The page lists them under **Details > Artifacts**. Approving the plan at G4 also covers `research.md`, `data-model.md`, `quickstart.md` and `contracts/`.
 
 ## 9. From plan to code
 

@@ -522,8 +522,12 @@
 
 123 | useful | medium | Ways of working | The files of Spec Kit are listed, and approved artifacts carry a tick
 = The Artifacts page lists every file Spec Kit wrote in a live run. In a review, a green tick marks what you approved earlier.
-> Research, data model, quickstart and contracts can be read, but the approval of the plan does not cover them.
+> You can read the research, data model, quickstart and contracts too. Decision 125 adds them to the approval of the plan.
 
 124 | useful | medium | Ways of working | Paid work starts only when Claude Code is signed in
 = If nobody is signed in, nothing starts and the page says what to run.
 > The check costs nothing.
+
+125 | useful | high | Ways of working | Approving the plan also approves the files it rests on
+= G4 now covers the research, data model, quickstart and contracts that Spec Kit wrote. Each is a tab in the review.
+> There is more to read at G4. If one of them changes after the review opened, the approval is refused.

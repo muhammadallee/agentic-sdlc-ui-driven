@@ -274,7 +274,7 @@ export interface ManualFixImport {
   commits: { sha: string; author: string; title: string }[];
 }
 /** One file Spec Kit wrote, by its place in the folder of the iteration. */
-export interface SpecKitFile { id: string; kind: string; file: string }
+export interface SpecKitFile { id: string; kind: string; file: string; path: string }
 export interface ArtifactVersion {
   phase: PhaseName;
   generation: number;
