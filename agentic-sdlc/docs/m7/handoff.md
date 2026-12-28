@@ -172,9 +172,16 @@ The hold is lifted. The meeting of 25 December agreed a setup flow (`docs/meetin
 - Paid work does not start while Claude Code is not signed in (`claude/signed-in.ts`).
 - Tested on 28 December, every suite in full: engine 1585 passed and 5 skipped, API 121, terminal 22, page 180, browser 24, and the type, lint and schema checks.
 
+**Sixth part, 28 December, after `0379fda`.**
+
+- A1, first half: the five container tests passed with Docker 29.9.2 on Windows and `node:22-bookworm-slim`. They run only with `AGENTIC_TEST_CONTAINER_RUNTIME=docker`.
+- Pictures of the recorded real runs and of two applications they built: `docs/live-runs/screens/`. They were taken from a copy of `runtime/probe-gitlab/data`, without agents, GitLab or scheduler. The names of the person and the GitLab group are replaced.
+- The pictures showed a fault: the window of a Spec Kit file was drawn below the top bar. Fixed in `SpecKitFiles.tsx`, with a test.
+- New: `docs/architecture/overview.html` for the public and `docs/architecture/in-depth.md` for engineers.
+
 **Next, and each needs the owner:**
 
-1. A1, the container proof: downloading `node:22-bookworm-slim`, and the Playwright image for the starter project.
+1. A1, second half: the Playwright image for the starter project.
 2. A5: agreeing to the two exercises.
 3. A7, the two live runs: permission and a ceiling for each, and a new GitLab token.
 4. A9: a GitLab 16.8 and an Oracle 19c.

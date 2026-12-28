@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from '../api.ts';
 import { save } from '../download.ts';
 import { Markdown } from '../markdown.tsx';
@@ -71,7 +72,8 @@ export function SpecKitFiles({ iteration }: { iteration: Pick<Iteration, 'id' | 
                   ))}
                 </ul>
               )}
-      {open && <FileDialog key={open.id} iterationId={iteration.id} file={open} onClose={() => setOpen(null)} />}
+      {/* Outside the list: that stays in place while scrolling, and what is in it is drawn below the top bar. */}
+      {open && createPortal(<FileDialog key={open.id} iterationId={iteration.id} file={open} onClose={() => setOpen(null)} />, document.body)}
     </section>
   );
 }

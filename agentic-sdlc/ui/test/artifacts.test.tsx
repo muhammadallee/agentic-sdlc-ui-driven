@@ -104,6 +104,8 @@ it('lists the files of Spec Kit for a live run and opens them', async () => {
   render(<ArtifactsView iteration={{ ...iteration, mode: 'live' }} role="owner" onReview={() => undefined} />);
   fireEvent.click(await screen.findByRole('button', { name: /design\/contracts\/api\.yaml/ }));
   expect(await within(screen.getByRole('dialog')).findByText('openapi: 3.1.0')).toBeTruthy();
+  // Inside the list, which keeps its place while scrolling, the top bar would be drawn over it.
+  expect(screen.getByRole('dialog').closest('nav')).toBeNull();
   expect(read).toHaveBeenCalledWith('I-0001', 'CONTRACT-I-0001/api.yaml');
 });
 it('says why a practice run has no Spec Kit files', async () => {

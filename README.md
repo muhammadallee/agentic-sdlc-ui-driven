@@ -20,6 +20,9 @@ This opens the page in your browser. Simulated runs are free and call no AI. The
 
 - [How-to guide](agentic-sdlc/docs/how-to-guide.md): set up, run and generate a project
 - [Reference](agentic-sdlc/docs/reference.md): options, files, commands and states
+- `agentic-sdlc/docs/architecture/overview.html`: how it works, without technical terms. Download it or open your local copy in a browser
+- [Architecture in depth](agentic-sdlc/docs/architecture/in-depth.md): the engine, the agents, Spec Kit and Claude, and why it is built this way
+- [Pictures of real runs](agentic-sdlc/docs/live-runs/screens/README.md): the tool at work, and the software it built
 - [Software design](agentic-sdlc/docs/software-design.md): how it is built, and why
 - `agentic-sdlc/docs/decisions/auto-adrs.html`: the decisions made along the way, in plain language. Download it or open your local copy in a browser
 - [Risk assessment](agentic-sdlc/docs/m6/risk-assessment.md): what could go wrong and what is not proven

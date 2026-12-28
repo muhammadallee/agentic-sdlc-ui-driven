@@ -1,6 +1,6 @@
 # Software design
 
-This document explains how Agentic SDLC is built and why. It is for people who will change it, review it or decide whether to rely on it. To use the tool, read the [how-to guide](how-to-guide.md). To look up an option or a file format, use the [reference](reference.md).
+This document explains how Agentic SDLC is built and why. It is for people who will change it, review it or decide whether to rely on it. To use the tool, read the [how-to guide](how-to-guide.md). To look up an option or a file format, use the [reference](reference.md). How the engine, the agents, Spec Kit and Claude work together is in [Architecture in depth](architecture/in-depth.md).
 
 *Describes the code as of 23 December 2026.*
 
