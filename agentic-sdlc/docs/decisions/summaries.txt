@@ -531,3 +531,7 @@
 125 | useful | high | Ways of working | Approving the plan also approves the files it rests on
 = G4 now covers the research, data model, quickstart and contracts that Spec Kit wrote. Each is a tab in the review.
 > There is more to read at G4. If one of them changes after the review opened, the approval is refused.
+
+126 | useful | medium | Ways of working | A plan with a forbidden path is corrected, not started over
+= The planning agent is told which files it may not hand out. If it still does, it gets the reasons and one chance to correct its answer.
+> The first real exercise stopped here, because the agent did not know the rule. The rule itself has not changed.

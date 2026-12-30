@@ -88,6 +88,9 @@ export function mayOverlap(a: PlannedPackage, b: PlannedPackage): boolean {
   }));
 }
 
+/** The rule of isSafePattern in words, for the agent that writes the paths. */
+export const PATH_RULES = `The engine refuses a plan with any other kind of path. A path uses forward slashes and has no wildcard in its first part: write src/** or tsconfig.json, never ** or tsconfig*.json. Name each file at the top of the repository in full. No package may be given ${[...PROTECTED_SEGMENTS].join(', ')}, not even to create it. Where the plan or the tasks mention one of these, leave it out: the engine or a person looks after it.`;
+
 function isSafePattern(path: string): boolean {
   if (/[\\\0:]/.test(path) || path.startsWith('/')) return false;
   const segments = path.split('/');

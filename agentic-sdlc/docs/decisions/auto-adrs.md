@@ -1422,3 +1422,14 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Copying their text into the planning artifact (long, and the contracts would no longer be files). Covering them at G5 as well (nothing changes them after G4).
 - Impact: A G4 review of a live run has more to read. A review that was open before this change keeps its shorter list. Practice runs have no such files.
 - Revisit when: A later stage begins to change them.
+
+## AUTO-ADR-126: The planner is told which paths are refused, and a refused plan goes back once
+
+- Status: Accepted
+- Date: 2026-12-30 · Milestone: after M7
+- Question: What happens when the plan gives a work package a path it may not have?
+- Context: The first agreed exercise (I-0007) stopped here. The plan asked for `.gitignore` and `tsconfig*.json`. The rule was not in the question, and the reason was not sent back. The stage was done again from the start, at full cost, with the same mistake.
+- Decision: The rule stays. It is now part of the question, made from the same list that the check uses. An answer that breaks a rule for work packages goes back to the agent once, with the reasons. If the second answer is refused too, the stage fails as before.
+- Alternatives considered: Allowing `.gitignore` (it can hide files from the check of what an agent changed). Removing refused paths without a word (the plan would then promise work that cannot be done).
+- Impact: One more agent run in the rare case, instead of a whole planning stage.
+- Revisit when: Plans are still refused after the second answer.

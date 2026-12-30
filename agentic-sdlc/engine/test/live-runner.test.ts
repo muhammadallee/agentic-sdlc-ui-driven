@@ -347,7 +347,8 @@ describe('planning', () => {
   });
   it('a scaffold from a template that does not exist fails the phase before anyone is asked to approve it', async () => {
     await withSpec();
-    replies = script([{ ...packages[0], repository: 'frontend', scaffold: { template: 'nope', name: 'web', dependencies: [] } }]);
+    const missing = [{ ...packages[0], repository: 'frontend', scaffold: { template: 'nope', name: 'web', dependencies: [] } }];
+    replies = [...script(missing), says({ work_packages: missing })];
     await expect(runner().run(ctx('planning'))).rejects.toThrow('WP-001 asks for the template nope, which does not exist');
   });
   describe('a scaffold is checked by installing it before anyone is asked to approve the plan', () => {
@@ -399,10 +400,28 @@ describe('planning', () => {
       expect(tried).toBe(0);
     });
   });
-  it('an unsafe work package fails the phase', async () => {
+  it('an unsafe work package fails the phase when the corrected plan has it too', async () => {
     await withSpec();
-    replies = script([{ ...packages[0], allowed_paths: ['.gitlab-ci.yml'] }]);
+    const unsafe = [{ ...packages[0], allowed_paths: ['.gitlab-ci.yml'] }];
+    replies = [...script(unsafe), says({ work_packages: unsafe })];
     await expect(runner().run(ctx('planning'))).rejects.toThrow('WP-001 may not be given the path .gitlab-ci.yml');
+  });
+  it('sends a plan with refused paths back once, with the reason', async () => {
+    await withSpec();
+    replies = [...script([{ ...packages[0], allowed_paths: ['tsconfig*.json', '.gitignore'] }]), says({ work_packages: packages })];
+    const { content } = await runner().run(ctx('planning'));
+    expect(parsePlanBlock(content)).toEqual(packages);
+    const retry = requests.at(-1)?.prompt ?? '';
+    expect(retry).toContain('WP-001 may not be given the path tsconfig*.json');
+    expect(retry).toContain('WP-001 may not be given the path .gitignore');
+  });
+  it('tells the planner which paths are refused before it answers', async () => {
+    await withSpec();
+    replies = script(packages);
+    await runner().run(ctx('planning'));
+    const question = requests.at(-1)?.prompt ?? '';
+    expect(question).toContain('no wildcard in its first part');
+    for (const name of ['.gitignore', '.gitlab-ci.yml', '.npmrc']) expect(question).toContain(name);
   });
   it('a critical analysis finding is for a person, so it blocks instead of being retried', async () => {
     await withSpec();

@@ -21,7 +21,7 @@ import { resolveInside } from '../platform/paths.ts';
 import { data, preamble } from './prompt.ts';
 import { runSpecKitStep, type StepName } from '../speckit/adapter.ts';
 import { applyScaffold, listTemplates, npmLockOnly, scaffoldProblems, type Installer } from './scaffold.ts';
-import { PlannedPackage, planProblems, renderPlanBlock } from './work-packages.ts';
+import { PATH_RULES, PlannedPackage, planProblems, renderPlanBlock } from './work-packages.ts';
 
 export interface AgentRequest<T> {
   cwd: string;
@@ -489,6 +489,7 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       const question = [
         preamble(options.guidelinesDir, ctx),
         'Split the tasks below into work packages for implementation agents. Each package belongs to one repository (backend or frontend), lists the narrowest paths it needs to write, relative to that repository, and says what to build and which tests to write. Use ids WP-001, WP-002, ... and depends_on for ordering. Never include CI configuration, .git or .claude in the paths.',
+        PATH_RULES,
         'The packages run as soon as a person approves this plan, and nobody is asked anything in between. Never tell a package to wait for a confirmation, a decision, a review or another gate. Where something is still open, decide it here: follow the requirements, including any file names and languages they state.',
         ...(rolesOf(ctx.doc).includes('backend') ? ['The repository keeps the API contract of each service as an OpenAPI document, at the contract_path the approved design names. The package that adds or changes endpoints also writes that file, so that it says exactly what the code does. List the file in its paths.'] : []),
         scaffoldAdvice(),
@@ -504,8 +505,13 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
         ...scaffoldProblems(packages, templatesDir),
       ];
       let answer = await ask(ctx, shape, question);
-      const problems = structural(answer.work_packages);
-      if (problems.length > 0) throw new Error(problems.join('; '));
+      const refused = structural(answer.work_packages);
+      // Starting the phase over would repeat the plan and the tasks, and the agent would not learn what was wrong.
+      if (refused.length > 0) {
+        answer = await ask(ctx, shape, [question, `Your answer was refused:\n${data('problems', refused.join('\n'))}\nReturn the whole list of work packages again. Change only what the problems make necessary.`].join('\n\n'));
+        const still = structural(answer.work_packages);
+        if (still.length > 0) throw new Error(still.join('; '));
+      }
       // The planner cannot see a registry. Dependencies it names that do not install with the template go back to it once.
       const uninstallable = await installProblems(ctx, answer.work_packages);
       if (uninstallable.length > 0) {

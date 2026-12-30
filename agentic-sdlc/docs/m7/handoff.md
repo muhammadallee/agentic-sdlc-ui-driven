@@ -185,6 +185,13 @@ The hold is lifted. The meeting of 25 December agreed a setup flow (`docs/meetin
 - The owner agreed to the two exercises (A5). That is no permission to spend.
 - Tested, every suite in full: engine 1589 passed and 5 skipped, API 121, terminal 22, page 182, browser 24, and the type, lint and schema checks. The new tabs were tested with stand-in data, not in a real run.
 
+**Eighth part, 30 December, after `23047b8`.** Decision 126.
+
+- The owner allowed the first exercise with real Claude and gitlab.com, with a limit of $25. It is I-0007 in the default data folder, workspace "Bookmarks live", GitLab group `bookmarks-live` in the sandbox group.
+- It stopped in planning at $3.64: the plan asked for `.gitignore` and `tsconfig*.json`. The agent had not been told the rule for paths, and the reason was not sent back. Fixed in `live/runner.ts` and `live/work-packages.ts` (`PATH_RULES`). The rule itself is the same.
+- Because the engine changed during the exercise, its first stages ran on `23047b8` and the rest runs on the fix. Exercise 2 has to run on the same version as the end of exercise 1.
+- Tested: engine 1591 passed and 5 skipped, API 121, and the type and lint checks. Terminal, page and browser suites were not run, because nothing they use changed. Whether the real planner now follows the rule is only known after the run goes on.
+
 **Next, and each needs the owner:**
 
 1. A1, second half: the Playwright image for the starter project.
