@@ -192,10 +192,17 @@ The hold is lifted. The meeting of 25 December agreed a setup flow (`docs/meetin
 - Because the engine changed during the exercise, its first stages ran on `23047b8` and the rest runs on the fix. Exercise 2 has to run on the same version as the end of exercise 1.
 - Tested: engine 1591 passed and 5 skipped, API 121, and the type and lint checks. Terminal, page and browser suites were not run, because nothing they use changed. Whether the real planner now follows the rule is only known after the run goes on.
 
+**Ninth part, 31 December: exercise 1 is done.** I-0007 is complete and merged. Record: `docs/live-runs/records/2026-12-31-I-0007.md` (the four owner lines are still empty).
+
+- $6.48 of $25, 39 agent runs, 2 of 3 build passes. The first pass failed on a colour outside the design-token file.
+- Checked on the merged `main`: same files as the verified commit, 84 of 84 unit tests on Node 22, build, and 7 of 7 agreed browser checks. GitLab's pipeline passed too.
+- Gap, not fixed: `proposeChecks` suggests `npm run test` only if the project already has that script. The checks were set before the agents added it, so the tool never ran the unit tests itself. Fix this after exercise 2, which has to run on the same engine version (`5b80743`). In the Playwright image (Node 26) all 84 fail, because Node's own `localStorage` hides the one of jsdom. The pipeline uses Node 22.
+- The merge is done by a person in GitLab, after G5. The run stopped once to wait for it, as designed.
+
 **Next, and each needs the owner:**
 
 1. A1, second half: the Playwright image for the starter project.
-2. A7, the two live runs: permission and a ceiling for each, and a new GitLab token.
+2. A7, exercise 2 (tags): permission and a ceiling.
 3. A9: a GitLab 16.8 and an Oracle 19c.
 
 A10 to A12 (a result for every requirement) begin after the live runs, with what they taught. Browser tests overwrite older evidence pictures: restore them.
