@@ -10,6 +10,12 @@ export type PhaseStatus = 'PENDING' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'BLOC
 export type GateId = 'G0' | 'G1' | 'G2' | 'G3' | 'G4' | 'G5';
 export type Role = 'owner' | 'approver' | 'operator' | 'viewer' | 'engine' | 'worker';
 
+/** The built page of an iteration at its last review, or why it cannot be opened. */
+export interface PreviewPage {
+  commit: string;
+  problem: string | null;
+}
+
 export interface Actor {
   id: string;
   role: Role;

@@ -1,4 +1,4 @@
-import type { Actor, ArtifactVersion, SpecKitFile, Builds, ChecksInput, ChecksView, Connections, GateDecision, GitLabCheck, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Service, ServiceDecisionInput, ServiceDetail, ServiceEdit, Settings, SetupRow, SharedGitLab, SharedOracle, SourceReport, Sources, Workspace, SharedUse, TablesView, RequirementResults, ResultValue } from './types.ts';
+import type { PreviewPage, Actor, ArtifactVersion, SpecKitFile, Builds, ChecksInput, ChecksView, Connections, GateDecision, GitLabCheck, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Service, ServiceDecisionInput, ServiceDetail, ServiceEdit, Settings, SetupRow, SharedGitLab, SharedOracle, SourceReport, Sources, Workspace, SharedUse, TablesView, RequirementResults, ResultValue } from './types.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -88,6 +88,9 @@ export const api = {
   results: (id: string) => request<RequirementResults>('GET', `${iterationPath(id)}/results`),
   setResult: (id: string, result: { requirement_id: string; value: ResultValue; note: string }, revision: number) =>
     request<Accepted>('POST', `${iterationPath(id)}/results`, { ...result, expected_revision: revision }),
+  preview: (id: string) => request<{ page: PreviewPage | null }>('GET', `${iterationPath(id)}/preview`),
+  /** Opened in a tab of its own. The service sends the browser on to the page. */
+  previewUrl: (id: string) => `/api/v1${iterationPath(id)}/preview/open`,
   gateViews: (id: string) => request<GateViews>('GET', `${iterationPath(id)}/gate-views`),
   tables: (id: string) => request<{ tables: TablesView | null }>('GET', `${iterationPath(id)}/tables`),
   readTables: (id: string, shared: SharedUse) => request<{ tables: TablesView | null }>('POST', `${iterationPath(id)}/tables/read`, { shared }),

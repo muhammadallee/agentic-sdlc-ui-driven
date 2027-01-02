@@ -3,6 +3,8 @@
  * runner. Verification fails until a manual fix is captured, and the first merge check is still waiting.
  * usage: node e2e-live-service.ts <dataDir>
  */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openEngine, PhaseBlockedError, resultsOf, type Engine, type PhaseContext, type PhaseOutput, type PhaseRunner } from '@agentic-sdlc/engine';
 import { createAuth } from '../../src/auth.ts';
@@ -24,6 +26,15 @@ function results(): NonNullable<PhaseOutput['results']> {
   const about = { checks_sha: 'scripted', code: 'scripted' };
   const tests = promises.slice(0, 4).map((p) => ({ name: `${p.id} works`, place: 'src/LinkList.test.tsx', outcome: p.id === 'REQ-003' ? 'failed' as const : 'passed' as const, requirements: [p.id] }));
   return { ...about, requirements: resultsOf(promises, { ...about, approved: true, at: new Date().toISOString(), reports: [{ repository: 'frontend', tests }], broken: new Map(promises.map((p) => [p.id, new Set([`${p.id} works`])])) }) };
+}
+/** A built page that keeps a link in the browser, and tries what a page must not be able to do. */
+function builtPage(ctx: PhaseContext): NonNullable<PhaseOutput['page']> {
+  const commit = 'c0ffee'.repeat(7).slice(0, 40);
+  const folder = join(dataDir as string, 'previews', ctx.doc.id, commit);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'index.html'), '<!doctype html><html lang="en"><title>Links</title><h1>Links</h1><label>Link <input id="l"></label><button id="s">Save</button><ul id="u"></ul><script src="/app.js"></script>');
+  writeFileSync(join(folder, 'app.js'), 'const u=document.getElementById("u");const show=()=>{u.innerHTML="";for(const l of JSON.parse(localStorage.links||"[]")){const i=document.createElement("li");i.textContent=l;u.append(i)}};document.getElementById("s").onclick=()=>{localStorage.links=JSON.stringify([...JSON.parse(localStorage.links||"[]"),document.getElementById("l").value]);show()};show();');
+  return { commit, problem: null };
 }
 function output(ctx: PhaseContext): PhaseOutput {
   const content = `# ${ctx.phase}\n\nScripted output for the browser test.\n`;
@@ -51,7 +62,7 @@ function output(ctx: PhaseContext): PhaseOutput {
       // Generations 1 to 3 are the three unattended passes. Generation 4 verifies the pushed fix.
       return ctx.generation <= 3
         ? { content, verification: { passed: false, findings: 'frontend: `npm test` exited with code 1\nLinkList shows 2 links, expected 3' } }
-        : { content, verification: { passed: true, findings: '' }, ...(existing ? {} : { results: results() }) };
+        : { content, verification: { passed: true, findings: '' }, ...(existing ? {} : { page: builtPage(ctx), results: results() }) };
     case 'merge':
       if (ctx.generation === 1) throw new PhaseBlockedError('frontend: waiting for https://gitlab.example.com/acme/links-web/-/merge_requests/7 to be merged\nUnblock the iteration to check again.');
       return { content };

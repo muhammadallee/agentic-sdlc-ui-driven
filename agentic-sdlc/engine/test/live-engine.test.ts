@@ -1,6 +1,6 @@
 /** How the engine drives a live iteration. The phase runner is scripted here; the real one has its own tests. */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -72,6 +72,53 @@ beforeEach(() => {
 afterEach(() => {
   engine.close();
   rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+describe('the built page at the last review', () => {
+  const commit = 'd'.repeat(40);
+  const keep = () => {
+    mkdirSync(join(dataDir, 'previews', id, commit), { recursive: true });
+    writeFileSync(join(dataDir, 'previews', id, commit, 'index.html'), 'page');
+  };
+  async function toG5() {
+    await toG4();
+    approve('G4');
+    await idle();
+    expect(doc().gate?.id).toBe('G5');
+  }
+
+  it('can be opened while G5 waits, and not before or after', async () => {
+    script.verification = (ctx) => { keep(); return { ...defaultOutput(ctx), page: { commit, problem: null } }; };
+    await toG4();
+    await expect(engine.openPreview(id)).rejects.toThrow('G5');
+    approve('G4'); await idle();
+    expect(engine.preview(id)).toEqual({ commit, problem: null });
+    expect(await engine.openPreview(id)).toMatch(/^http:\/\/preview-/);
+    run({ type: 'decide_gate', gate_id: 'G5', decision: { action: 'FIX', comment: 'Another colour.', target_phase: 'implementation' } });
+    expect(engine.preview(id)).toBeNull();
+    await expect(engine.openPreview(id)).rejects.toThrow();
+  });
+  it('says why it cannot be opened', async () => {
+    script.verification = (ctx) => ({ ...defaultOutput(ctx), page: { commit, problem: 'The checks do not build it.' } });
+    await toG5();
+    expect(engine.preview(id)?.problem).toBe('The checks do not build it.');
+    await expect(engine.openPreview(id)).rejects.toThrow('The checks do not build it.');
+  });
+  it('is described but not there on a computer that did not build it', async () => {
+    script.verification = (ctx) => ({ ...defaultOutput(ctx), page: { commit, problem: null } });
+    await toG5();
+    expect(engine.preview(id)?.problem).toContain('not on this computer');
+  });
+  it('is still there after a restart, and gone once the iteration is over', async () => {
+    script.verification = (ctx) => { keep(); return { ...defaultOutput(ctx), page: { commit, problem: null } }; };
+    await toG5();
+    engine.close(); open();
+    expect(engine.preview(id)).toEqual({ commit, problem: null });
+    approve('G5'); await idle();
+    expect(doc().state).toBe('COMPLETED');
+    engine.close(); open();
+    expect(existsSync(join(dataDir, 'previews', id))).toBe(false);
+  });
 });
 
 describe('what the approval of the plan covers', () => {

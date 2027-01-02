@@ -458,6 +458,8 @@ Requests that change an iteration need an `idempotency-key` header and the `expe
 | `GET /workspaces/:id/checks`, `PUT …/checks/:role` | How each repository is checked: `install`, `checks` and `place` |
 | `GET /iterations/:id/spec-kit-files` | The files Spec Kit wrote for a live run. `/spec-kit-files/:file` gives the content of one, by the `id` in the list |
 | `GET /iterations/:id/record` | What a run cost and how long it waited, as `record` and as `markdown` |
+| `GET /iterations/:id/preview` | Whether the built page can be opened at G5, or why not |
+| `GET /iterations/:id/preview/open` | Sends the browser to the built page, at a host name of its own on this computer |
 | `GET /iterations/:id/results` | The result of each requirement, and the results that no longer apply |
 | `POST /iterations/:id/results` | A person's own result at G5: `requirement_id`, `value` (`shown`, `failed` or `unknown`) and `note`. Owner or approver |
 | `GET /iterations/:id/setup`, `POST …/start-build` | What the build still needs, looked up now, and starting it |

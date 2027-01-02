@@ -41,6 +41,33 @@ async function noAxeViolations(page: Page, where: string) {
   expect(result.violations.map((v) => `${where}: ${v.id} (${v.nodes.map((n) => n.html).slice(0, 3).join(' | ')})`)).toEqual([]);
 }
 
+/** The page opens from the review, works, and cannot reach the control panel it was opened from. */
+async function tryThePage(page: Page) {
+  const panel = new URL(page.url()).origin;
+  const sent: Promise<Record<string, string>>[] = [];
+  page.context().on('request', (r) => { if (new URL(r.url()).hostname.startsWith('preview-')) sent.push(r.allHeaders()); });
+  const opened = page.waitForEvent('popup');
+  await page.getByRole('dialog').getByRole('link', { name: /^Open the page/ }).click();
+  const preview = await opened;
+  await expect(preview.getByRole('heading', { name: 'Links' })).toBeVisible();
+  expect(new URL(preview.url()).hostname).toMatch(/^preview-[0-9a-f]{12}\.localhost$/);
+  await preview.getByLabel('Link').fill('https://example.org');
+  await preview.getByRole('button', { name: 'Save' }).click();
+  await preview.reload();
+  await expect(preview.getByRole('listitem')).toHaveText('https://example.org');
+  const reached = await preview.evaluate(async (at) => {
+    document.cookie = 'planted=1; domain=localhost; path=/';
+    const call = (init: RequestInit) => fetch(`${at}/api/v1/iterations`, init).then(() => 'answered', () => 'refused');
+    return { opener: window.opener === null, referrer: document.referrer, read: await call({ credentials: 'include' }), blind: await call({ mode: 'no-cors', method: 'POST', credentials: 'include' }) };
+  }, panel);
+  expect(reached).toEqual({ opener: true, referrer: '', read: 'refused', blind: 'refused' });
+  const headers = await Promise.all(sent);
+  expect(headers.length).toBeGreaterThan(1);
+  expect(headers.filter((h) => 'cookie' in h)).toEqual([]);
+  expect((await page.context().cookies()).map((c) => c.name)).toEqual(['mc_session']);
+  await preview.close();
+}
+
 test('a live feature: chosen at intake, fixed by hand after three failed passes, completed after the merge', async ({ page }) => {
   await page.goto(url);
   await firstIteration(page, 'Links');
@@ -105,6 +132,7 @@ test('a live feature: chosen at intake, fixed by hand after three failed passes,
   await expect(page.getByRole('dialog').getByText(/Approving opens the merge requests.*1 requirement failed and 1 is not known\./)).toBeVisible();
   await expect(requirements.getByText('No test names it.')).toBeInViewport();
   await noAxeViolations(page, 'results of the requirements');
+  await tryThePage(page);
   await page.screenshot({ path: test.info().outputPath('results.png') });
   await requirements.getByRole('button', { name: 'Decide REQ-005 yourself' }).click();
   await requirements.getByLabel('What you saw').fill('I went through the list with the Tab key.');
@@ -118,8 +146,15 @@ test('a live feature: chosen at intake, fixed by hand after three failed passes,
   await expect(page.getByRole('dialog').getByTestId('code-diff')).toContainText('+export const LinkList');
   await noAxeViolations(page, 'final gate with code');
   await page.screenshot({ path: join(screens, '07-gate-code.png') });
+  const address = await page.request.get(`${new URL(page.url()).origin}/api/v1/iterations/I-0001/preview/open`, { maxRedirects: 0 }).then((r) => r.headers().location ?? '');
+  expect(address).toMatch(/^http:\/\/preview-/);
   await button(page, 'Approve').click();
   await expect(page.getByRole('dialog')).toBeHidden();
+  // The review is over, so its page is too.
+  const old = await page.context().newPage();
+  await old.goto(address);
+  await expect(old.getByText('This version is no longer under review.')).toBeVisible();
+  await old.close();
   await expect(page.getByRole('main').getByRole('status')).toContainText('merge_requests/7 to be merged');
   await noAxeViolations(page, 'waiting for merge');
   await page.screenshot({ path: join(screens, '03-waiting-for-merge.png') });

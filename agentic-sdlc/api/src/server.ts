@@ -287,6 +287,12 @@ export function buildServer(options: ServerOptions) {
     return engine.importManualFix(actorOf(req), req.params.id);
   });
   app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/results', (req) => engine.results(req.params.id));
+  app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/preview', (req) => ({ page: engine.preview(req.params.id) }));
+  // A link and not a command, so that the browser opens it in a tab of its own. It only starts showing files.
+  app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/preview/open', async (req, reply) => {
+    const address = await engine.openPreview(req.params.id);
+    return reply.header('referrer-policy', 'no-referrer').header('cache-control', 'no-store').redirect(address);
+  });
   command('results', (rest) => ({ ...rest, type: 'set_result' }));
   command('budget', (rest) => ({ ...rest, type: 'raise_budget' }));
   app.post<{ Params: { id: string } }>('/api/v1/iterations/:id/handoff', (req) => {

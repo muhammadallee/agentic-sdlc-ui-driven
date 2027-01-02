@@ -59,6 +59,7 @@ Status: **Proven** = demonstrated by an M0 spike or test. **Designed** = the con
 | T18 | Spoofing | A substitute database makes tests pass falsely | Maven enforcer bans other drivers; integration tests assert the product name is Oracle | Enforcer proven (S4); live assertion blocked on Docker | AC-56, AC-57 |
 | T19 | Tampering | Malicious dependency or build script in generated code | Review install and build scripts before execution; run verification in a controlled environment; SCA and secret scanning in CI | Designed, M3 / M6 | AC-21 |
 | T20 | Repudiation / Tampering | Someone edits the local SQLite journal | Local state is a rebuildable projection. Governance records are committed through protected GitLab MRs with integrity-bound event batches | Designed, M2 / M5 | AC-16, AC-28 |
+| T21 | Elevation | A built page that nobody has approved yet uses the session of the person who tries it | A host name of its own for each version, so it gets no cookie; a content policy that lets it talk only to itself; no service worker; no links among its files; only while G5 waits for that commit. It can still send the browser to another address | Proven (preview tests, browser test; cookies also tried in Edge and Firefox) | AUTO-ADR-129 |
 
 ## Known limits of local mode
 

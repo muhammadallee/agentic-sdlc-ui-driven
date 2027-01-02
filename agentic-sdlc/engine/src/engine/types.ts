@@ -129,6 +129,8 @@ export interface IterationDoc {
   promises?: RequirementPromise[];
   /** The checks and the code of the last verification. Results about anything else are history. */
   verified?: { checks_sha: string; code: string };
+  /** The built page of the last verification that passed. Its files stay on the computer that built it. */
+  page?: { commit: string; problem: string | null };
   /** What a stage found wrong with something approved before it. Its gate cannot be approved while this stands. */
   correction?: { gate: GateId; target_phase: 'requirements'; comment: string } | null;
   /** What the architect advised about the service the work belongs in, and what a person decided. */

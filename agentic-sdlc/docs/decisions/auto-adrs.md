@@ -1455,3 +1455,14 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: A field for the report files (the folders are the same nearly everywhere). Letting the reviewing agent say what is met (an agent may object and never approve).
 - Impact: Results for new iterations only. Older ones say that nothing was recorded. A package with results cannot be opened by an older version of the tool.
 - Revisit when: A project cannot write its reports to these folders.
+
+## AUTO-ADR-129: A person opens the page that was checked, under a host name of its own
+
+- Status: Accepted
+- Date: 2027-01-02 · Milestone: roadmap stage 2 (A15)
+- Question: How can a person try a built page before approving it, without giving unapproved code a way to the control panel?
+- Context: The page is code that agents wrote. Cookies do not know about ports, so a page on another port of 127.0.0.1 would receive the session of the control panel. The plan asks for a second build of the reviewed commit.
+- Decision: When verification passes, the engine keeps the page that the checks built (`dist`, `build` or `out`) for that commit. There is no second build, so a person tries exactly what was checked. A small server in the engine shows it on a free port of this computer at `preview-<code>.localhost`, with a different name for each version. The page may only talk to itself and cannot install a service worker. It is there only while G5 waits for that commit, and closes after 30 minutes without use. Links among the built files are refused. If the checks build nothing, G5 says so, and nothing fails.
+- Alternatives considered: Building again in a container when a person asks (slower, and it might differ from what was checked). A sandboxed frame (the page needs `localStorage`). One host name for all previews (versions would share what they store).
+- Impact: Works without set-up if the build is among the checks. A page that needs a backend, or loads something from another address, shows less here than when it is installed. The policy cannot stop the page from sending the browser to another address.
+- Revisit when: A starter for the backend exists (A17), or a browser stops sending `.localhost` names to this computer.

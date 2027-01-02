@@ -543,3 +543,7 @@
 128 | first | high | Approvals | The last review shows a result for each requirement
 = Each requirement is shown, failed or not known, with the reason. Only the engine works it out from test reports, and you can decide one yourself with a note.
 > Until the tool also breaks each requirement on purpose, the best the engine says is "not known". A passing test alone does not prove that it would notice a fault.
+
+129 | first | high | Approvals | You can try the page before the last approval
+= The last review has a link that opens the page exactly as it was checked. It runs on your computer, apart from the control panel, and ends with the review.
+> It has no backend, so you only see what the page can do with sample data. The build command has to be among the checks.

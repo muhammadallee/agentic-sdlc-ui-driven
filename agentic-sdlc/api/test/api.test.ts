@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import { openEngine, type Engine } from '@agentic-sdlc/engine';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAuth, type Auth } from '../src/auth.ts';
 import { buildServer } from '../src/server.ts';
 
@@ -290,6 +290,18 @@ describe('reads', () => {
       const id = await live();
       expect((await post(`/api/v1/iterations/${id}/gate-views`, { path: 'nope.md' })).statusCode).toBe(422);
     });
+  });
+  it('sends the browser on to the built page only when there is one, and only for somebody signed in', async () => {
+    const id = await newIteration();
+    expect((await get(`/api/v1/iterations/${id}/preview`)).json()).toEqual({ page: null });
+    expect((await get(`/api/v1/iterations/${id}/preview/open`)).statusCode).toBe(409);
+    vi.spyOn(engine, 'openPreview').mockResolvedValue('http://preview-0123456789ab.localhost:5000/');
+    const opened = await get(`/api/v1/iterations/${id}/preview/open`);
+    expect(opened.statusCode).toBe(302);
+    expect(opened.headers).toMatchObject({ location: 'http://preview-0123456789ab.localhost:5000/', 'referrer-policy': 'no-referrer' });
+    expect((await app.inject({ method: 'GET', url: `/api/v1/iterations/${id}/preview/open`, headers: { host } })).statusCode).toBe(401);
+    // The page itself is no address of this service.
+    expect((await get('/api/v1/iterations', { host: `preview-0123456789ab.localhost:${PORT}` })).statusCode).toBe(403);
   });
   it('serves the gate policy the UI renders', async () => {
     expect((await get('/api/v1/policy')).json()).toMatchObject({ gates: { G5: { skippable: false }, G1: { skippable: true } } });

@@ -216,10 +216,18 @@ The hold is lifted. The meeting of 25 December agreed a setup flow (`docs/meetin
 - Differs from the plan: fixed report folders in place of a setting, and no link from a test to its code.
 - Tests: engine 1634 passed and 5 skipped (Docker was off), API 121, page 188, browser 24 of 24, types, lint and schemas clean. Never tried with a real agent: whether it names its tests and writes the reports is not known.
 
+**Twelfth part, 2 January 2027: trying the page before approving (A15).** Decision 129.
+
+- Verification keeps the page its checks built (`engine/src/preview/keep.ts`), and `engine/src/preview/server.ts` shows it at a host name of its own while G5 waits. G5 has the link (`ui/src/components/PagePreview.tsx`).
+- Differs from the plan: no second build, because the checks have built the page already. The label "Preview with sample data" stands beside the link and not in the page.
+- Tried first: in Chrome, Edge and Firefox on Windows the preview receives no session cookie and cannot set one for the control panel.
+- Tests: engine 1655 passed and 5 skipped (Docker was off), API 122, page 190, browser 24 of 24, types, lint and schemas clean. The browser test checks that the preview gets no cookie and cannot reach the control panel, and that it ends with the review.
+- Not done: the owner has not tried it on a real iteration. An iteration verified before this change has no page to open until it is verified again.
+
 **Next, and each needs the owner:**
 
 1. A1, second half: the Playwright image for the starter project.
 2. The four owner lines in both run records (A7).
 3. A9: a GitLab 16.8 and an Oracle 19c.
 
-A11 waits for D7: in the exercises one verification took 3 to 5 minutes, with 7 and 4 requirements. Browser tests overwrite older evidence pictures: restore them.
+A11 waits until a real run shows that tests cannot be trusted, as the owner agreed on 2 January 2027. For D7: in the exercises one verification took 3 to 5 minutes, with 7 and 4 requirements. Browser tests overwrite older evidence pictures: restore them.

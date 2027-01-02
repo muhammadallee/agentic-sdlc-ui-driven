@@ -8,6 +8,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 beforeEach(() => {
   vi.spyOn(api, 'artifacts').mockResolvedValue([]);
   vi.spyOn(api, 'changes').mockResolvedValue([]);
+  vi.spyOn(api, 'preview').mockResolvedValue({ page: null });
   vi.spyOn(api, 'gateViews').mockResolvedValue({ required: false, gate: 'G5', documents: [] });
 });
 
@@ -64,4 +65,24 @@ it('still lets the person decide when the results cannot be loaded', async () =>
   render(<GateDialog iteration={iteration} policy={policy} role="owner" onDecide={vi.fn()} onClose={() => undefined} />);
   expect((await screen.findByRole('alert')).textContent).toContain('offline');
   await waitFor(() => expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(false));
+});
+
+it('offers the built page in a tab of its own, and says that it has sample data only', async () => {
+  vi.spyOn(api, 'preview').mockResolvedValue({ page: { commit: 'abc', problem: null } });
+  open(mixed);
+  const link = await screen.findByRole('link', { name: /^Open the page/ });
+  expect([link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel')]).toEqual(['/api/v1/iterations/I-0001/preview/open', '_blank', 'noopener noreferrer']);
+  expect(screen.getByText(/^Preview with sample data\./)).toBeTruthy();
+});
+
+it('says why the page cannot be opened, and shows nothing when there is no page', async () => {
+  vi.spyOn(api, 'preview').mockResolvedValue({ page: { commit: 'abc', problem: 'The checks do not build it.' } });
+  open(mixed);
+  expect(await screen.findByText('The checks do not build it.')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /^Open the page/ })).toBeNull();
+  cleanup();
+  vi.spyOn(api, 'preview').mockResolvedValue({ page: null });
+  open(mixed);
+  await screen.findByRole('region', { name: 'Requirements' });
+  expect(screen.queryByText('Try the page')).toBeNull();
 });

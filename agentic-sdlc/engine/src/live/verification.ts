@@ -26,6 +26,7 @@ import { redactSecrets, SECRETS } from '../platform/redaction.ts';
 import { parsePlanBlock } from './work-packages.ts';
 import { resultsOf, type RepositoryReport } from '../results/results.ts';
 import { clearReports, collectReports } from './test-reports.ts';
+import { builtBefore, keepBuilt, type BuiltBefore } from '../preview/keep.ts';
 import { conformanceFindings, type Repo } from './conformance.ts';
 import { agentFor, type Agent } from './runner.ts';
 
@@ -390,6 +391,8 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
       /** The same failures in a form that can be compared with those of an earlier pass. */
       const failed = findings.flatMap((f) => failureKeys('rule', f));
       const reports: RepositoryReport[] = [];
+      let page: { commit: string; problem: string | null } | undefined;
+      let carried: BuiltBefore = new Map();
       try {
         for (const target of all) {
           const dir = join(scratch, target.role);
@@ -406,6 +409,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
             continue;
           }
           clearReports(dir, target.role);
+          if (target.role === 'frontend') carried = builtBefore(dir);
           for (const [index, command] of target.checks.entries()) {
             const failure = await runCheck(command, dir, timeoutMs, ctx.signal, contained);
             ctx.signal.throwIfAborted();
@@ -435,6 +439,9 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
             else rmSync(memo, { force: true });
           }
         }
+        // Exactly the files that were checked, so that what a person tries is what they approve.
+        const frontend = all.find((t) => t.role === 'frontend');
+        if (frontend && findings.length === 0 && !remaining) page = { commit: frontend.head, problem: keepBuilt(options.dataDir, ctx.doc.id, frontend.head, join(scratch, 'frontend'), carried) };
       } finally {
         rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       }
@@ -451,7 +458,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
         ...(passed ? ['## Convergence\n\nNo approved work is missing.'] : [`## Findings\n\n${data('findings', findings.join('\n\n'))}`]),
         ...(suggestions.length > 0 ? [`## Suggestions outside the approved scope\n\nThe reviewing agent named these but could not quote approved words that require them. They did not fail verification. If one is really needed, request a fix.\n\n${data('suggestions', suggestions.map((s) => `- ${s}`).join('\n'))}`] : []),
       ].join('\n\n');
-      return { content: `${content}\n`, ...(results ? { results } : {}), verification: { passed, findings: findings.join('\n\n'), ...(passed ? {} : { failed: [...new Set(failed)].sort() }) } };
+      return { content: `${content}\n`, ...(results ? { results } : {}), ...(page ? { page } : {}), verification: { passed, findings: findings.join('\n\n'), ...(passed ? {} : { failed: [...new Set(failed)].sort() }) } };
     },
   };
 }

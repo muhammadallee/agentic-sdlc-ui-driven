@@ -73,6 +73,8 @@ export const PhaseOutputSchema = z.strictObject({
   promises: z.array(RequirementPromise).optional(),
   /** Verification: a result for each promise, also when it did not pass, and what those results are about. */
   results: z.strictObject({ checks_sha: text, code: text, requirements: z.array(RequirementResult) }).optional(),
+  /** Verification that passed: the commit whose built page was kept for a person to open, or why there is none. */
+  page: z.strictObject({ commit: text, problem: text.nullable() }).optional(),
   /** Requirements of a defect fix: which later stages the defect touches. */
   impact: ImpactSchema.optional(),
   /** The document a person will read and approve. Kept exactly as produced, so it is not trimmed. */

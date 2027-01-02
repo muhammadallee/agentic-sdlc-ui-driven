@@ -187,7 +187,7 @@ You are asked to decide at these points:
 | Architecture choice | What is recommended for each part, why, and one drawback | Press **Use this architecture**. **Choose differently** shows the other options and asks for a reason |
 | G3 Architecture | The design | Cannot be skipped |
 | G4 Planning | The tasks, which files each may change, and in a live run the research, data model, quickstart and contracts | Is the work split sensibly? Are the libraries acceptable? |
-| G5 Final | The code changes and check results | Read the code. Cannot be skipped |
+| G5 Final | The result of each requirement, the built page, and the code changes | Choose **Open the page** and try it, then read the code. Cannot be skipped |
 
 At each one, choose **Approve**, or **Request fix** and say what to change. The artifact stays next to your comment while you write it.
 

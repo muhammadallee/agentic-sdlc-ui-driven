@@ -36,6 +36,8 @@ import { resolveInside } from '../platform/paths.ts';
 import { parsePolicy, type Policy } from '../policy/policy.ts';
 import { portability, type CodeBundles, type HandoffBundle, type JournalRows, type Portability } from '../portable/handoff.ts';
 import { requirementSha } from '../results/promises.ts';
+import { dropPreviews, keptPage } from '../preview/keep.ts';
+import { previewServer } from '../preview/server.ts';
 import { resultsView, type RequirementResult, type RequirementResults } from '../results/results.ts';
 import { releaseService, type ReleaseService } from '../release/service.ts';
 import { parseReviewedHeads } from '../release/reviewed-heads.ts';
@@ -162,6 +164,10 @@ export interface Engine {
   recordGateView(actor: Actor, iterationId: string, path: string): void;
   /** Whether each requirement is shown, failed or not known, and the results that no longer apply. */
   results(iterationId: string): RequirementResults;
+  /** Whether the built page can be opened at the last review, or why not. Null when there is no page to speak of. */
+  preview(iterationId: string): { commit: string; problem: string | null } | null;
+  /** Serves the built page on this computer, under a host name of its own, and returns its address. */
+  openPreview(iterationId: string): Promise<string>;
   /** The GitLab server and the Oracle database all workspaces share. */
   connections(): Connections;
   /** Owner only. A changed database applies to every workspace that has one, and each needs its check again. */
@@ -690,6 +696,7 @@ export function openEngine(options: EngineOptions): Engine {
         case 'begin_verification':
           // The code may have changed since the last verification.
           delete doc.verified;
+          delete doc.page;
           move(doc, 'begin_verification', ENGINE_ACTOR, ['implementation_pass_finished']);
           break;
         case 'verification_failed':
@@ -966,6 +973,7 @@ export function openEngine(options: EngineOptions): Engine {
         return;
       }
       const verdict = verdictOf(doc, phase, outcome.output);
+      if (phase === 'verification' && outcome.output?.page) doc.page = outcome.output.page;
       if (phase === 'verification' && outcome.output?.results) {
         const { requirements, ...about } = outcome.output.results;
         doc.verified = about;
@@ -1698,6 +1706,8 @@ export function openEngine(options: EngineOptions): Engine {
     });
   }
 
+  const previews = previewServer({ dataDir: options.dataDir, currentCommit: (id) => (closed ? null : pageUnderReview(load(id))?.commit ?? null) });
+
   const engine: Engine = {
     policy,
     gitlab,
@@ -1777,6 +1787,16 @@ export function openEngine(options: EngineOptions): Engine {
         sql.putView.run(doc.id, path, sha, actor.id, now());
         emit(doc, 'gate.document_viewed', actor, { gate_id: doc.gate?.id ?? null, path, sha256: sha });
       });
+    },
+
+    preview(iterationId) {
+      return pageUnderReview(load(iterationId));
+    },
+    async openPreview(iterationId) {
+      const page = pageUnderReview(load(iterationId));
+      if (!page) throw new EngineError('conflict', 'There is no built page under review. It can be opened at the last review, G5.');
+      if (page.problem) throw new EngineError('conflict', page.problem);
+      return previews.open(iterationId, page.commit);
     },
 
     results(iterationId) {
@@ -2226,12 +2246,22 @@ export function openEngine(options: EngineOptions): Engine {
       closed = true;
       for (const controller of running.values()) controller.abort();
       listeners.clear();
+      void previews.close();
       db.close();
     },
   };
 
+  /** The page a person is deciding on now. Another computer has its description and not its files. */
+  function pageUnderReview(doc: IterationDoc): { commit: string; problem: string | null } | null {
+    if (!doc.page || doc.state !== 'WAITING_GATE' || doc.gate?.id !== 'G5') return null;
+    if (doc.page.problem || existsSync(keptPage(options.dataDir, doc.id, doc.page.commit))) return doc.page;
+    return { commit: doc.page.commit, problem: 'The built page is not on this computer. It is built again with the next verification.' };
+  }
+
   try {
     recover();
+    const open = new Set(engine.listIterations().filter((i) => i.state !== 'COMPLETED' && i.state !== 'CANCELED').map((i) => i.id));
+    dropPreviews(options.dataDir, (id) => open.has(id));
   } catch (e) {
     db.close();
     throw e;
