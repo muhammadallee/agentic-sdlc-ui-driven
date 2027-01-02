@@ -49,7 +49,7 @@ export function Modal({ eyebrow, title, onClose, children, footer, size = 'narro
             <X size={16} aria-hidden="true" />
           </button>
         </header>
-        {error && <p role="alert" className="shrink-0 bg-danger-muted text-on-danger-muted border-b border-danger/30 px-lg sm:px-xl py-md font-body text-body flex items-start gap-sm"><span className="material-symbols-outlined text-[18px] mt-px shrink-0" aria-hidden="true">error</span><span className="min-w-0 break-words max-h-[20vh] overflow-y-auto">{error}</span></p>}
+        {error && <p role="alert" className="shrink-0 bg-danger-muted text-on-danger-muted border-b border-danger/30 px-lg sm:px-xl py-md font-body text-body flex items-start gap-sm"><span className="material-symbols-outlined text-[18px] mt-px shrink-0" aria-hidden="true">error</span><span className="min-w-0 break-words max-h-[40vh] overflow-y-auto py-xs -my-xs">{error}</span></p>}
         {size === 'wide' ? <div className="flex-1 min-h-0">{children}</div> : <div className="px-lg sm:px-xl py-lg overflow-y-auto flex flex-col gap-md">{children}</div>}
         {footer && <footer className="bg-surface-sunken/60 border-t border-border px-lg sm:px-xl py-md flex flex-wrap items-center justify-between gap-sm shrink-0">{footer}</footer>}
       </div>

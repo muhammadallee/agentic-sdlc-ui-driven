@@ -226,7 +226,7 @@ function Console({ actor, data, events, failure, refresh, onSessionLost }: Conso
         // Above everything, dialogs included, and in view wherever the page is scrolled to.
         <div role="alert" className="fixed top-[68px] inset-x-lg z-[70] mx-auto max-w-[720px] bg-danger-muted text-on-danger-muted border border-danger/40 rounded-lg shadow-lg px-lg py-md font-body text-body flex items-start gap-md">
           <span className="material-symbols-outlined text-[20px] shrink-0" aria-hidden="true">error</span>
-          <span className="flex-1 min-w-0 break-words max-h-[40vh] overflow-y-auto">{notice ?? `The latest state could not be loaded: ${failure}`}</span>
+          <span className="flex-1 min-w-0 break-words max-h-[70vh] overflow-y-auto py-xs -my-xs">{notice ?? `The latest state could not be loaded: ${failure}`}</span>
           {notice && <button type="button" className="font-label text-label underline cursor-pointer shrink-0 py-0.5" onClick={() => setNotice(null)}>Dismiss</button>}
         </div>
       )}

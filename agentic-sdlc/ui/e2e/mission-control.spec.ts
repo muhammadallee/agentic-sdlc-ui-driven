@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { approve, button, describe, details, firstIteration, more, newIteration, putAway, question, review, manage, start as begin } from './helpers.ts';
+import { approve, button, describe, details, firstIteration, more, newIteration, putAway, question, review, manage, start as begin, noScrollbar } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m1/evidence/screens', import.meta.url));
@@ -97,6 +97,7 @@ test('a feature goes from intake to completed, surviving a killed service while 
 
   await kill();
   await expect(page.getByRole('alert')).toBeVisible();
+  await noScrollbar(page.getByRole('alert'));
   await page.goto('about:blank');
   await page.goto(await start());
   await expect(page.getByText('before the pause: waiting gate')).toBeVisible();

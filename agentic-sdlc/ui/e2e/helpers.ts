@@ -75,3 +75,8 @@ export async function putAway(page: Page, gate: string): Promise<void> {
   await expect(dialog).toBeHidden();
   await expect(button(page, `Review ${gate}`)).toBeVisible();
 }
+
+/** A message that fits has nothing to scroll. The font is taller than its line, which once gave every message a scrollbar. */
+export async function noScrollbar(alert: Locator): Promise<void> {
+  expect(await alert.evaluate((box) => [box, ...box.querySelectorAll('*')].filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight).length)).toBe(0);
+}

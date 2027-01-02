@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { answer, approve, button, describe, details, firstIteration, newIteration, putAway, question, review, manage, start } from './helpers.ts';
+import { answer, approve, button, describe, details, firstIteration, newIteration, putAway, question, review, manage, start, noScrollbar } from './helpers.ts';
 
 const main = fileURLToPath(new URL('../../api/src/main.ts', import.meta.url));
 const screens = fileURLToPath(new URL('../../docs/m6/evidence/screens', import.meta.url));
@@ -197,6 +197,7 @@ test('the longest question an agent may ask is answered without scrolling', asyn
   await dialog.getByRole('radio', { name: 'Something else' }).check();
   await dialog.getByRole('button', { name: 'Submit answer' }).click();
   await expect(dialog.getByRole('alert')).toBeVisible();
+  await noScrollbar(dialog.getByRole('alert'));
   await page.screenshot({ path: test.info().outputPath('long-question.png') });
   const hidden = await dialog.evaluate((el) => [...el.querySelectorAll('div')].filter((e) => getComputedStyle(e).overflowY === 'auto').map((e) => e.scrollHeight - e.clientHeight));
   expect(hidden).toEqual([0]);
