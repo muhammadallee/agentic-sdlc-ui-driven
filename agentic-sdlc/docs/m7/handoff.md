@@ -207,10 +207,19 @@ The hold is lifted. The meeting of 25 December agreed a setup flow (`docs/meetin
 - Error messages no longer show a scrollbar: the font is 1 px taller than its line, so even a short message scrolled (`ui/src/App.tsx`, `ui/src/components/Modal.tsx`). Only a message over 70% of the window high, or 40% in a dialog, scrolls now. Two browser tests check it.
 - Tests, 2 January 2027: engine 1594 passed and 5 skipped, API 121, page 182, browser 24 of 24, types and lint clean. Not run: the 5 skipped tests with real containers (Docker was off) and the CLI tests (nothing changed there).
 
+**Eleventh part, 2 January 2027: a result for every requirement (A10) and the last review built on it (A12).** Decision 128.
+
+- The requirements stage returns a sentence for each requirement that says when it is broken (`engine/src/results/promises.ts`). G1 shows it with the document.
+- Verification reads JUnit reports (`live/test-reports.ts`, `results/junit.ts`) and gives each requirement a result (`results/results.ts`). They are kept in the table `requirement_results` and travel in a package.
+- G5 opens on the results: failed, not known, shown. An owner or approver can decide one with a note (`ui/src/components/RequirementResults.tsx`). Approve says that a person merges on GitLab afterwards, which the plan had wrong.
+- Not built: A11, breaking each requirement on purpose. Until then no requirement is shown by the engine itself, only not known with its tests passed.
+- Differs from the plan: fixed report folders in place of a setting, and no link from a test to its code.
+- Tests: engine 1634 passed and 5 skipped (Docker was off), API 121, page 188, browser 24 of 24, types, lint and schemas clean. Never tried with a real agent: whether it names its tests and writes the reports is not known.
+
 **Next, and each needs the owner:**
 
 1. A1, second half: the Playwright image for the starter project.
 2. The four owner lines in both run records (A7).
 3. A9: a GitLab 16.8 and an Oracle 19c.
 
-A10 to A12 (a result for every requirement) begin after the live runs, with what they taught. Browser tests overwrite older evidence pictures: restore them.
+A11 waits for D7: in the exercises one verification took 3 to 5 minutes, with 7 and 4 requirements. Browser tests overwrite older evidence pictures: restore them.

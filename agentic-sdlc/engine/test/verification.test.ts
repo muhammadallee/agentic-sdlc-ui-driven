@@ -631,3 +631,55 @@ describe('the manual-fix report (AC-13)', () => {
     expect(existsSync(report())).toBe(false);
   });
 });
+
+describe('the results of the requirements', () => {
+  const promises = [{ id: 'REQ-001', text: 'A bookmark is kept.', broken_when: 'It is gone.' }, { id: 'REQ-002', text: 'Tags are shown.', broken_when: 'None appear.' }];
+  const asked = (status: 'APPROVED' | 'SKIPPED' = 'APPROVED'): PhaseContext => {
+    const context = ctx();
+    return { ...context, doc: { ...context.doc, promises, gates: { G1: { status } } } as IterationDoc };
+  };
+  const report = (cases: string) => `<testsuites><testsuite name="a">${cases}</testsuite></testsuites>`;
+  const writesReport = (cases: string, code = 0) => node(`const fs=require('fs');fs.mkdirSync('reports/tests',{recursive:true});fs.writeFileSync('reports/tests/unit.xml',${JSON.stringify(report(cases))});process.exit(${code})`);
+
+  it('are worked out from the reports of the checks, also when a check fails', async () => {
+    implemented('frontend', { 'src/app.js': 'export {}\n' });
+    configure([writesReport('<testcase name="REQ-001 kept"/><testcase name="REQ-002 tags"><failure/></testcase>', 1)]);
+    const { results, verification } = await run(asked());
+    expect(verification?.passed).toBe(false);
+    expect(results?.requirements.map((r) => [r.requirement_id, r.value, r.reason])).toEqual([
+      ['REQ-001', 'unknown', 'Its test passed, but nobody tried whether it notices when the requirement is broken.'],
+      ['REQ-002', 'failed', 'Its test failed.'],
+    ]);
+  });
+  it('do not use a report that was already in the repository', async () => {
+    implemented('frontend', { 'reports/tests/old.xml': report('<testcase name="REQ-001 kept"><failure/></testcase>') });
+    configure([node('process.exit(0)')]);
+    expect((await run(asked())).results?.requirements[0]).toMatchObject({ value: 'unknown', reason: 'The frontend wrote no test report.' });
+  });
+  it('say so when a report is damaged, and verification still passes', async () => {
+    implemented('frontend', { 'src/app.js': 'export {}\n' });
+    configure([writesReport('<testcase name="REQ-001 kept">')]);
+    const { results, verification } = await run(asked());
+    expect(verification?.passed).toBe(true);
+    expect(results?.requirements[0]?.reason).toBe('The frontend test report unit.xml is damaged.');
+  });
+  it('say that nobody approved a requirement whose review was skipped', async () => {
+    implemented('frontend', { 'src/app.js': 'export {}\n' });
+    configure([writesReport('<testcase name="REQ-001 kept"/>')]);
+    expect((await run(asked('SKIPPED'))).results?.requirements[0]?.reason).toMatch(/nobody approved/);
+  });
+  it('are about other checks once the commands change, and about other code once the code does', async () => {
+    implemented('frontend', { 'src/app.js': 'export {}\n' });
+    configure([node('process.exit(0)')]);
+    const first = (await run(asked())).results;
+    configure([node('process.exit(0)'), node('1')]);
+    const second = (await run(asked())).results;
+    expect(second?.code).toBe(first?.code);
+    expect(second?.checks_sha).not.toBe(first?.checks_sha);
+  });
+  it('are left out for an iteration without promises', async () => {
+    implemented('frontend', { 'src/app.js': 'export {}\n' });
+    configure([node('process.exit(0)')]);
+    expect(await run()).not.toHaveProperty('results');
+  });
+});

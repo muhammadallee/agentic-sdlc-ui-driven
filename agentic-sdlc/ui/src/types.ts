@@ -200,6 +200,21 @@ export interface SettingBounds {
   agent_call_timeout_minutes: { min: number; max: number };
   pipeline_wait_minutes: { min: number; max: number };
 }
+export type ResultValue = 'shown' | 'failed' | 'unknown';
+export interface RequirementResult {
+  requirement_id: string;
+  value: ResultValue;
+  reason: string;
+  checks: { repository: 'backend' | 'frontend'; name: string; place: string; passed: boolean; failed_on_broken_code: boolean | null }[];
+  set_by: 'engine' | { actor_id: string; note: string };
+  at: string;
+}
+export interface RequirementResults {
+  /** False for practice runs and for iterations from before this was asked. */
+  recorded: boolean;
+  current: (RequirementResult & { text: string; broken_when: string })[];
+  history: RequirementResult[];
+}
 export interface GateViews {
   required: boolean;
   gate: string | null;

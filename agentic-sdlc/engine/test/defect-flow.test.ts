@@ -195,7 +195,7 @@ describe('what the agents are told', () => {
   });
 
   it('the requirements agent gets the defect and is asked for the assessment', async () => {
-    replies.push(() => ({ document: '# Requirements', impact: unaffected, scope: { builds: 'both', reason: 'r', because: { backend: 'REQ-001', frontend: null }, data: { need: 'new', because: 'REQ-001' } } }));
+    replies.push(() => ({ document: '# Requirements\n\nREQ-001', promises: [{ id: 'REQ-001', text: 'A link is saved.', broken_when: 'It is gone.' }], impact: unaffected, scope: { builds: 'both', reason: 'r', because: { backend: 'REQ-001', frontend: null }, data: { need: 'new', because: 'REQ-001' } } }));
     const output = await runner().run(ctx('requirements'));
     expect(output.impact).toEqual(unaffected);
     expect(requests[0]?.prompt).toContain('BUG-42');
@@ -203,7 +203,7 @@ describe('what the agents are told', () => {
   });
   it('a feature is not asked for one', async () => {
     id = create('feature');
-    replies.push(() => ({ document: '# Requirements', scope: { builds: 'both', reason: 'r', because: { backend: 'REQ-001', frontend: null }, data: { need: 'new', because: 'REQ-001' } } }));
+    replies.push(() => ({ document: '# Requirements\n\nREQ-001', promises: [{ id: 'REQ-001', text: 'A link is saved.', broken_when: 'It is gone.' }], scope: { builds: 'both', reason: 'r', because: { backend: 'REQ-001', frontend: null }, data: { need: 'new', because: 'REQ-001' } } }));
     expect((await runner().run(ctx('requirements'))).impact).toBeUndefined();
   });
   it('planning works without a specification phase, from the approved requirements, and asks for a regression test first', async () => {

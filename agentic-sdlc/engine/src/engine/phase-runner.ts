@@ -7,6 +7,8 @@
 import { z } from 'zod';
 import type { Recommendation } from '../architecture/catalogue.ts';
 import { ServiceFit, type CatalogueContext } from '../catalogue/fit.ts';
+import { RequirementPromise } from '../results/promises.ts';
+import { RequirementResult } from '../results/results.ts';
 import type { IterationDoc, PhaseName } from './types.ts';
 
 /** Records the agent runs of a phase and refuses to start one once the iteration's spending limit is reached. */
@@ -67,6 +69,10 @@ export const PhaseOutputSchema = z.strictObject({
   correction: z.strictObject({ target_phase: z.literal('requirements'), comment: text }).optional(),
   /** What the design, or the plan of work without one, changes in the database. New tables may be named too. */
   table_changes: z.array(z.strictObject({ table: text, change: text, why: text })).optional(),
+  /** Requirements: what each one promises, and how a person would notice that it is broken. */
+  promises: z.array(RequirementPromise).optional(),
+  /** Verification: a result for each promise, also when it did not pass, and what those results are about. */
+  results: z.strictObject({ checks_sha: text, code: text, requirements: z.array(RequirementResult) }).optional(),
   /** Requirements of a defect fix: which later stages the defect touches. */
   impact: ImpactSchema.optional(),
   /** The document a person will read and approve. Kept exactly as produced, so it is not trimmed. */

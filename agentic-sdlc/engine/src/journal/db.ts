@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS gate_views (
   iteration_id TEXT NOT NULL, path TEXT NOT NULL, sha256 TEXT NOT NULL, actor_id TEXT NOT NULL, viewed_at TEXT NOT NULL,
   PRIMARY KEY (iteration_id, path, sha256, actor_id)
 );
+CREATE TABLE IF NOT EXISTS requirement_results (iteration_id TEXT NOT NULL, doc TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS requirement_results_by_iteration ON requirement_results (iteration_id);
 CREATE TABLE IF NOT EXISTS services (id TEXT PRIMARY KEY, doc TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS service_contracts (
   service_id TEXT NOT NULL, version INTEGER NOT NULL, source TEXT NOT NULL CHECK (source IN ('code', 'design', 'person')),

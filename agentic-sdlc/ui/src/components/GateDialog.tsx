@@ -6,6 +6,7 @@ import { TableApprovals } from './ExistingTables.tsx';
 import { GateDocuments } from './GateDocuments.tsx';
 import { Modal } from './Modal.tsx';
 import { NeedsFields, NeedsReview, needsOf, sameNeeds, type Needs } from './NeedsReview.tsx';
+import { openResults, RequirementResults, useResults } from './RequirementResults.tsx';
 import { ServiceReview, type ServiceAnswer } from './ServiceDecisionPanel.tsx';
 import { Select } from './Select.tsx';
 import { button, field, note, phaseLabels, sunken } from './ui.ts';
@@ -24,7 +25,11 @@ interface Props {
 
 export function GateDialog({ iteration, policy, role, iterations = [], start = 'review', onDecide, onClose }: Props) {
   // Frozen at open: a decision applies to what the person was looking at, or it is rejected as stale.
-  const [seen] = useState(() => ({ revision: iteration.revision, gate: iteration.gate, impact: iteration.impact ?? null, service: iteration.gate?.id === 'G1' && iteration.phases.service_check?.status === 'SUCCEEDED' ? iteration.service ?? null : null }));
+  const [seen] = useState(() => ({ gate: iteration.gate, impact: iteration.impact ?? null, service: iteration.gate?.id === 'G1' && iteration.phases.service_check?.status === 'SUCCEEDED' ? iteration.service ?? null : null }));
+  /** Moves on only with what this person changes here. */
+  const [revision, setRevision] = useState(iteration.revision);
+  const last = seen.gate?.id === 'G5';
+  const { results, failure: resultsFailure, reload } = useResults(iteration.id, last);
   const [answer, setAnswer] = useState<ServiceAnswer>(null);
   const [omit, setOmit] = useState<('specification' | 'architecture')[]>([]);
   const [mode, setMode] = useState<'review' | 'fix' | 'skip'>(start);
@@ -88,14 +93,14 @@ export function GateDialog({ iteration, policy, role, iterations = [], start = '
   function submit() {
     if (mode === 'fix') {
       if (!comment.trim()) return setError('Add a comment describing what needs to change.');
-      onDecide({ action: 'FIX', comment: comment.trim(), target_phase: targetPhase, ...(needs && scope && targetPhase === 'requirements' && !sameNeeds(needs, needsOf(scope)) ? { needs } : {}) }, seen.revision);
+      onDecide({ action: 'FIX', comment: comment.trim(), target_phase: targetPhase, ...(needs && scope && targetPhase === 'requirements' && !sameNeeds(needs, needsOf(scope)) ? { needs } : {}) }, revision);
     } else if (mode === 'skip') {
       if (!rationale.trim() || !risk.trim() || !control.trim()) return setError('Skipping needs a rationale, the risk and a compensating control.');
-      onDecide({ action: 'SKIP', rationale: rationale.trim(), risk: risk.trim(), compensating_control: control.trim() }, seen.revision);
+      onDecide({ action: 'SKIP', rationale: rationale.trim(), risk: risk.trim(), compensating_control: control.trim() }, revision);
     } else {
       if (needsPlan && !comment.trim()) return setError('Name the approved Oracle migration or compatibility plan.');
       if (answer && 'missing' in answer) return setError(answer.missing);
-      onDecide({ action: 'APPROVE', ...(answer ? { service: answer.decision } : {}), ...(needsPlan ? { comment: comment.trim() } : {}), ...(omit.length > 0 ? { omit } : {}), ...(changing.length > 0 ? { tables } : {}) }, seen.revision);
+      onDecide({ action: 'APPROVE', ...(answer ? { service: answer.decision } : {}), ...(needsPlan ? { comment: comment.trim() } : {}), ...(omit.length > 0 ? { omit } : {}), ...(changing.length > 0 ? { tables } : {}) }, revision);
     }
   }
 
@@ -126,6 +131,7 @@ export function GateDialog({ iteration, policy, role, iterations = [], start = '
     <Modal size="wide" error={error} dirty={typed} eyebrow={`${seen.gate.id} · ${iteration.id}`} title={`${rules.title} review`} onClose={onClose} footer={footer}>
       <div className="h-full overflow-y-auto lg:overflow-hidden lg:grid lg:grid-cols-[minmax(0,1fr)_360px] min-[1700px]:grid-cols-[minmax(0,1fr)_440px]">
         <div className="lg:overflow-y-auto px-lg sm:px-xl py-lg flex flex-col gap-lg min-w-0" tabIndex={0} role="group" aria-label="What you are deciding on">
+          {last && <RequirementResults results={results} failure={resultsFailure} canDecide={canDecide} onSet={(result) => api.setResult(iteration.id, result, revision).then((done) => { setRevision(done.revision); return reload(); })} />}
           <GateDocuments iteration={{ ...iteration, gate: seen.gate }} paths={Object.keys(seen.gate.artifact_hashes)} read={(views?.documents ?? []).filter((d) => d.viewed).map((d) => d.path)} onViews={receive} />
           {seen.gate.id === 'G5' && <GateChanges iteration={iteration} />}
         </div>
@@ -133,7 +139,7 @@ export function GateDialog({ iteration, policy, role, iterations = [], start = '
           {mode === 'review' && (
             <>
               <h3 className="font-h3 text-h3 text-foreground">Your decision</h3>
-              <p className={note}>{startsBuild && ready ? 'Everything the build needs is in place, so it begins when you approve.' : startsBuild && ready === false ? 'Something the build needs is still missing. After you approve you see what, and the build starts when you say so.' : 'Approve to let the work continue.'} Request a fix to send it back with your comment.</p>
+              <p className={note}>{startsBuild && ready ? 'Everything the build needs is in place, so it begins when you approve.' : startsBuild && ready === false ? 'Something the build needs is still missing. After you approve you see what, and the build starts when you say so.' : last && iteration.mode === 'live' ? `Approving opens the merge requests. A person then merges them on GitLab. ${openResults(results)}` : 'Approve to let the work continue.'} Request a fix to send it back with your comment.</p>
               {correction && (
                 <div className="bg-warning-muted text-on-warning-muted rounded-md p-md flex flex-col items-start gap-sm">
                   <p className="font-body text-body-sm break-words">The approved requirements store no data, and this design needs some: {correction.comment} Send it back to the requirements. The correction is filled in for you.</p>

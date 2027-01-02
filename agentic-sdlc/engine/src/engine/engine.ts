@@ -35,6 +35,8 @@ import { writeFileAtomic } from '../platform/atomic-write.ts';
 import { resolveInside } from '../platform/paths.ts';
 import { parsePolicy, type Policy } from '../policy/policy.ts';
 import { portability, type CodeBundles, type HandoffBundle, type JournalRows, type Portability } from '../portable/handoff.ts';
+import { requirementSha } from '../results/promises.ts';
+import { resultsView, type RequirementResult, type RequirementResults } from '../results/results.ts';
 import { releaseService, type ReleaseService } from '../release/service.ts';
 import { parseReviewedHeads } from '../release/reviewed-heads.ts';
 import { filesBesideThePlan, readSpecKitFile, specKitFiles, type SpecKitFile } from '../speckit/files.ts';
@@ -158,6 +160,8 @@ export interface Engine {
   gateViews(iterationId: string): GateViews;
   /** Records that a person has read a document of the open gate. */
   recordGateView(actor: Actor, iterationId: string, path: string): void;
+  /** Whether each requirement is shown, failed or not known, and the results that no longer apply. */
+  results(iterationId: string): RequirementResults;
   /** The GitLab server and the Oracle database all workspaces share. */
   connections(): Connections;
   /** Owner only. A changed database applies to every workspace that has one, and each needs its check again. */
@@ -342,6 +346,9 @@ export function openEngine(options: EngineOptions): Engine {
     putPreference: db.prepare<[string, string]>('INSERT INTO preferences (key, value) VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value'),
     putView: db.prepare<[string, string, string, string, string]>('INSERT OR IGNORE INTO gate_views (iteration_id, path, sha256, actor_id, viewed_at) VALUES (?, ?, ?, ?, ?)'),
     viewsOf: db.prepare<[string], { path: string; sha256: string }>('SELECT DISTINCT path, sha256 FROM gate_views WHERE iteration_id = ?'),
+    addResult: db.prepare<[string, string]>('INSERT INTO requirement_results (iteration_id, doc) VALUES (?, ?)'),
+    dropResults: db.prepare<[string]>('DELETE FROM requirement_results WHERE iteration_id = ?'),
+    resultsOf: db.prepare<[string], { doc: string }>('SELECT doc FROM requirement_results WHERE iteration_id = ? ORDER BY rowid'),
     listWorkspaces: db.prepare<[], { doc: string }>('SELECT doc FROM workspaces ORDER BY rowid'),
     putWorkspace: db.prepare<[string, string]>('INSERT INTO workspaces (id, doc) VALUES (?, ?)'),
     addEvent: db.prepare<[string, string, string, string | null, string, string, number, number, string]>(
@@ -681,6 +688,8 @@ export function openEngine(options: EngineOptions): Engine {
           break;
         }
         case 'begin_verification':
+          // The code may have changed since the last verification.
+          delete doc.verified;
           move(doc, 'begin_verification', ENGINE_ACTOR, ['implementation_pass_finished']);
           break;
         case 'verification_failed':
@@ -957,6 +966,11 @@ export function openEngine(options: EngineOptions): Engine {
         return;
       }
       const verdict = verdictOf(doc, phase, outcome.output);
+      if (phase === 'verification' && outcome.output?.results) {
+        const { requirements, ...about } = outcome.output.results;
+        doc.verified = about;
+        for (const r of requirements) sql.addResult.run(id, JSON.stringify(r));
+      }
       if (!verdict.passed) {
         record.error_class = 'verification_failed';
         record.error = verdict.findings;
@@ -1000,6 +1014,9 @@ export function openEngine(options: EngineOptions): Engine {
         }
         if (phase === 'requirements') {
           const found = outcome.output?.scope;
+          // Written again without them, the earlier ones no longer describe the document.
+          if (outcome.output?.promises) doc.promises = outcome.output.promises;
+          else delete doc.promises;
           if (found) doc.scope = scopeWith(doc.scope, { ...found, because: found.because as Scope['because'] });
           else if (doc.mode !== 'live') doc.scope = simulatedScope(doc);
         }
@@ -1103,6 +1120,8 @@ export function openEngine(options: EngineOptions): Engine {
       }
     });
   }
+
+  const storedResults = (id: string): RequirementResult[] => sql.resultsOf.all(id).map((r) => JSON.parse(r.doc) as RequirementResult);
 
   function apply(actor: Actor, doc: IterationDoc, command: Command): void {
     switch (command.type) {
@@ -1238,6 +1257,19 @@ export function openEngine(options: EngineOptions): Engine {
         doc.budget_extra_usd = (doc.budget_extra_usd ?? 0) + command.amount_usd;
         doc.revision += 1;
         emit(doc, 'budget.raised', actor, { amount_usd: command.amount_usd });
+        break;
+      }
+      case 'set_result': {
+        if (doc.state !== 'WAITING_GATE' || doc.gate?.id !== 'G5') throw new EngineError('conflict', 'a result is set by hand at the last review, G5');
+        const promise = doc.promises?.find((p) => p.id === command.requirement_id);
+        if (!promise || !doc.verified) throw new EngineError('invalid', `${command.requirement_id} has no result in this iteration`);
+        const before = resultsView([promise], doc.verified, storedResults(doc.id), now()).current[0];
+        sql.addResult.run(doc.id, JSON.stringify({
+          requirement_id: promise.id, value: command.value, reason: command.note, about: { requirement_sha: requirementSha(promise), ...doc.verified },
+          checks: before?.checks ?? [], set_by: { actor_id: actor.id, note: command.note }, at: now(),
+        } satisfies RequirementResult));
+        doc.revision += 1;
+        emit(doc, 'requirement.result_set', actor, { requirement_id: promise.id, value: command.value });
         break;
       }
       case 'reapprove': {
@@ -1508,6 +1540,7 @@ export function openEngine(options: EngineOptions): Engine {
       case 'select_architecture': case 'decide_service': case 'approve_tables': return 'gate_approve';
       // So is allowing more money to be spent.
       case 'raise_budget': return 'gate_approve';
+      case 'set_result': return 'gate_approve';
       case 'reapprove': return 'reapprove';
       case 'capture_fix': case 'authorize_new_run': return c.type;
       case 'decide_gate': return c.decision?.action === 'FIX' ? 'gate_fix' : c.decision?.action === 'SKIP' ? 'gate_skip' : 'gate_approve';
@@ -1617,7 +1650,10 @@ export function openEngine(options: EngineOptions): Engine {
     if (!row) throw new EngineError('not_found', `workspace ${doc.workspace_id} does not exist`);
     return JSON.parse(row.doc) as Workspace;
   };
-  const journalOf = (id: string): JournalRows => ({ jobs: sql.jobRows.all(id), agent_runs: sql.runs.all(id).filter((r) => r.status !== 'running') as JournalRows['agent_runs'] });
+  const journalOf = (id: string): JournalRows => {
+    const results = storedResults(id);
+    return { jobs: sql.jobRows.all(id), agent_runs: sql.runs.all(id).filter((r) => r.status !== 'running') as JournalRows['agent_runs'], ...(results.length > 0 ? { requirement_results: results } : {}) };
+  };
 
   /** Imports what a handoff file or a package holds. The commits come from `code` when there is any, else from the handoff branch. */
   async function restore(actor: Actor, bundle: HandoffBundle, using: Portability, code?: CodeBundles): Promise<{ iteration_id: string }> {
@@ -1641,6 +1677,9 @@ export function openEngine(options: EngineOptions): Engine {
         if (!sql.getWorkspace.get(bundle.workspace.id)) sql.putWorkspace.run(bundle.workspace.id, JSON.stringify({ ...bundle.workspace, oracle_profile: null, created_at: now() } satisfies Workspace));
         for (const j of bundle.jobs) sql.importJob.run(j.id, incoming.id, j.phase, j.generation, j.status, j.error, j.started_at, j.ended_at);
         for (const r of bundle.agent_runs) sql.importRun.run(r.id, incoming.id, r.phase, r.label, r.status, r.cost_usd, r.error, r.started_at, r.ended_at);
+        // They have no id of their own, so what was here is replaced and not added to.
+        sql.dropResults.run(incoming.id);
+        for (const r of bundle.requirement_results ?? []) sql.addResult.run(incoming.id, JSON.stringify(r));
         const doc: IterationDoc = { ...incoming, handed_off_at: null, revision: Math.max(incoming.revision, existing?.revision ?? 0) + 1 };
         // What was in place there may be missing here.
         if (doc.setup) doc.setup = { ...doc.setup, ready_for: null };
@@ -1738,6 +1777,11 @@ export function openEngine(options: EngineOptions): Engine {
         sql.putView.run(doc.id, path, sha, actor.id, now());
         emit(doc, 'gate.document_viewed', actor, { gate_id: doc.gate?.id ?? null, path, sha256: sha });
       });
+    },
+
+    results(iterationId) {
+      const doc = load(iterationId);
+      return resultsView(doc.promises, doc.verified, storedResults(doc.id), now());
     },
 
     settings() {
@@ -1874,7 +1918,7 @@ export function openEngine(options: EngineOptions): Engine {
 
     runRecord(iterationId) {
       const doc = load(iterationId);
-      return runRecord(doc, { jobs: sql.jobRows.all(doc.id), agent_runs: sql.runs.all(doc.id), limit_usd: budgetOf(doc).limit_usd }, sql.eventsOf.all(doc.id).map(eventOf), now());
+      return runRecord(doc, { jobs: sql.jobRows.all(doc.id), agent_runs: sql.runs.all(doc.id), limit_usd: budgetOf(doc).limit_usd, results: engine.results(doc.id) }, sql.eventsOf.all(doc.id).map(eventOf), now());
     },
 
     artifacts(iterationId) {

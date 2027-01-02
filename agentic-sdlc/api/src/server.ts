@@ -286,6 +286,8 @@ export function buildServer(options: ServerOptions) {
     keyOf(req);
     return engine.importManualFix(actorOf(req), req.params.id);
   });
+  app.get<{ Params: { id: string } }>('/api/v1/iterations/:id/results', (req) => engine.results(req.params.id));
+  command('results', (rest) => ({ ...rest, type: 'set_result' }));
   command('budget', (rest) => ({ ...rest, type: 'raise_budget' }));
   app.post<{ Params: { id: string } }>('/api/v1/iterations/:id/handoff', (req) => {
     keyOf(req);

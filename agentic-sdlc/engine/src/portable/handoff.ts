@@ -19,6 +19,7 @@ import type { IterationDoc, Workspace } from '../engine/types.ts';
 import { ensureRepository, git, iterationBranch, repositoryPath, type RepositoryRole, type WorkspaceLiveConfig } from '../live/repositories.ts';
 import { writeFileAtomic } from '../platform/atomic-write.ts';
 import { resolveInside } from '../platform/paths.ts';
+import { RequirementResult } from '../results/results.ts';
 import { writerLease } from './lease.ts';
 
 const text = z.string();
@@ -32,6 +33,8 @@ const Bundle = z.strictObject({
   documents: z.array(z.strictObject({ artifact_id: text, kind: text, canonical_path: text, owner: text, content: text })),
   jobs: z.array(z.strictObject({ id: text, phase: text, generation: z.int(), status: z.enum(['succeeded', 'failed', 'interrupted']), error: text.nullable(), started_at: text, ended_at: text.nullable() })),
   agent_runs: z.array(z.strictObject({ id: text, phase: text, label: text, status: z.enum(['succeeded', 'failed', 'interrupted']), cost_usd: z.number().nonnegative(), error: text.nullable(), started_at: text, ended_at: text.nullable() })),
+  /** Left out when there are none, and by older versions. */
+  requirement_results: z.array(RequirementResult).optional(),
   repositories: z.array(z.strictObject({ role: Role, commit: z.string().regex(/^[0-9a-f]{40,64}$/) })),
   integrity: z.string().regex(/^[0-9a-f]{64}$/),
 });
@@ -39,7 +42,7 @@ const Bundle = z.strictObject({
 export interface HandoffBundle extends Omit<z.infer<typeof Bundle>, 'iteration'> {
   iteration: IterationDoc;
 }
-export type JournalRows = Pick<HandoffBundle, 'jobs' | 'agent_runs'>;
+export type JournalRows = Pick<HandoffBundle, 'jobs' | 'agent_runs' | 'requirement_results'>;
 
 /** The commits of an iteration branch, as git bundles. A role is left out when its branch holds nothing the base has not. */
 export type CodeBundles = Partial<Record<RepositoryRole, Uint8Array>>;

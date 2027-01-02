@@ -25,3 +25,5 @@ export type { OracleReadiness } from './oracle/readiness.ts';
 export { ExistingTable, SchemaStructure, SharedUse, tablesChangedBy, type TablesView } from './oracle/structure.ts';
 export type { Recommendation, Option, Selection } from './architecture/catalogue.ts';
 export type { ReleaseDoc, ReleasePreview, ReleaseService } from './release/service.ts';
+export { resultsOf, type RequirementResult, type RequirementResults } from './results/results.ts';
+export type { RequirementPromise } from './results/promises.ts';

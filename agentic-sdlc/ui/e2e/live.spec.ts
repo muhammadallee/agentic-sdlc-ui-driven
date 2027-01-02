@@ -99,6 +99,20 @@ test('a live feature: chosen at intake, fixed by hand after three failed passes,
   await noAxeViolations(page, 'code');
   await page.screenshot({ path: join(screens, '08-code.png') });
   await review(page, 'G5');
+  // What failed and what is not known comes first, and what approving does is said beside the button.
+  const requirements = page.getByRole('dialog').getByRole('region', { name: 'Requirements' });
+  await expect(requirements.getByText(/^REQ-00\d$/)).toHaveText(['REQ-003', 'REQ-005', 'REQ-001', 'REQ-002', 'REQ-004']);
+  await expect(page.getByRole('dialog').getByText(/Approving opens the merge requests.*1 requirement failed and 1 is not known\./)).toBeVisible();
+  await expect(requirements.getByText('No test names it.')).toBeInViewport();
+  await noAxeViolations(page, 'results of the requirements');
+  await page.screenshot({ path: test.info().outputPath('results.png') });
+  await requirements.getByRole('button', { name: 'Decide REQ-005 yourself' }).click();
+  await requirements.getByLabel('What you saw').fill('I went through the list with the Tab key.');
+  await noAxeViolations(page, 'own result');
+  await page.screenshot({ path: test.info().outputPath('own-result.png') });
+  await requirements.getByRole('button', { name: 'Save result' }).click();
+  await expect(requirements.getByText('tester decided this: I went through the list with the Tab key.')).toBeVisible();
+  await expect(page.getByRole('dialog').getByText(/1 requirement failed\./)).toBeVisible();
   await expect(page.getByRole('dialog').getByText('src/LinkList.tsx', { exact: true })).toBeVisible();
   await page.getByRole('dialog').getByText('Show the lines').click();
   await expect(page.getByRole('dialog').getByTestId('code-diff')).toContainText('+export const LinkList');

@@ -14,6 +14,7 @@ import {
   forExistingSystem, simulatedRecommendation, type Recommendation,
 } from '../architecture/catalogue.ts';
 import { ImpactSchema, PhaseBlockedError, type PhaseContext, type PhaseOutput, type PhaseRunner } from '../engine/phase-runner.ts';
+import { promisesProblem, renderPromises, RequirementPromise } from '../results/promises.ts';
 import type { Preferences } from '../engine/preferences.ts';
 import type { PhaseName } from '../engine/types.ts';
 import { ClaudeError, runClaude, type RunClaude } from '../claude/runner.ts';
@@ -322,9 +323,17 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
     service_check: (ctx) => compare(ctx, true),
 
     async requirements(ctx) {
+      const promises = z.array(RequirementPromise).min(1);
+      /** The document as a person approves it: with how each requirement would be noticed to be broken. */
+      const promised = (answer: { document: string; promises: RequirementPromise[] }) => {
+        const problem = promisesProblem(answer.document, answer.promises);
+        if (problem) throw new Error(`the requirements cannot be used: ${problem}`);
+        return { content: `${[answer.document, ...(answer.promises.length > 0 ? [renderPromises(answer.promises)] : [])].join('\n\n')}\n`, promises: answer.promises };
+      };
       const task = [
         preamble(options.guidelinesDir, ctx),
         'Turn the intake below into a requirements document in Markdown: numbered requirements (REQ-001, ...), each with measurable acceptance criteria, then the gaps and assumptions. Do not invent scope.',
+        'Also return in `promises` one entry for every requirement id in the document, and no other: its `id`, the requirement in one sentence as `text`, and in `broken_when` what a person would see or get if it were broken. Say something that can be observed in the finished software, not "the requirement is not met". The engine adds these sentences to the document, so do not write them there. Use REQ ids only for the requirements of this document, and do not mention those of other work.',
         data('intake', ctx.doc.requirements),
         ...(answersOf(ctx).length > 0 ? ['A person answered these questions about it beforehand. The answers are requirements too: work them in, and do not leave them open.', ...answersOf(ctx)] : []),
         ...(ctx.doc.service && !ctx.doc.service.decision ? ['Whether this extends an existing service or becomes a new one is decided together with the requirements, once they are written. State which records and business rules the work is about and who owns them, and do not assume either.'] : []),
@@ -333,16 +342,16 @@ export function createLiveRunner(options: LiveRunnerOptions): PhaseRunner {
       ];
       const { defect } = ctx.doc;
       if (!defect) {
-        const answer = await ask(ctx, z.strictObject({ document: text, scope: Scope }), [...task, scopeQuestion].join('\n\n'));
-        return { content: `${answer.document}\n`, scope: scopeFrom(answer.scope) };
+        const answer = await ask(ctx, z.strictObject({ document: text, promises, scope: Scope }), [...task, scopeQuestion].join('\n\n'));
+        return { ...promised(answer), scope: scopeFrom(answer.scope) };
       }
-      const answer = await ask(ctx, z.strictObject({ document: text, impact: ImpactSchema, scope: Scope }), [
+      const answer = await ask(ctx, z.strictObject({ document: text, promises, impact: ImpactSchema, scope: Scope }), [
         ...task,
         scopeQuestion,
         data('defect', `Defect: ${defect.id}\n\nHow to reproduce it:\n${defect.reproduction}\n\nWhat should happen instead:\n${defect.expected}`),
         'This is a defect fix. Also return the impact assessment: whether fixing it changes the specified behaviour (specification) and whether it changes the approved architecture (architecture), each with a one-sentence rationale. If you are not sure, say it is affected. A person decides which stages to leave out.',
       ].join('\n\n'));
-      return { content: `${answer.document}\n`, impact: answer.impact, scope: scopeFrom(answer.scope) };
+      return { ...promised(answer), impact: answer.impact, scope: scopeFrom(answer.scope) };
     },
 
     async specify(ctx) {

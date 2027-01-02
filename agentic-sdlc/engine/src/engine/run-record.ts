@@ -1,5 +1,6 @@
 /** What a run cost, how long it worked and how long it waited, worked out from what the engine wrote down. */
 import type { JournalRows } from '../portable/handoff.ts';
+import type { RequirementResults } from '../results/results.ts';
 import type { IterationState } from '../state/states.ts';
 import { iterationTransitions } from '../state/transitions.ts';
 import type { AgentRunRecord } from './engine.ts';
@@ -32,7 +33,7 @@ const OVER: ReadonlySet<IterationState> = new Set(['COMPLETED', 'CANCELED']);
 const LEADS_TO = new Map(iterationTransitions.map((t) => [t.event, t.to]));
 
 export function runRecord(
-  doc: IterationDoc, rows: { jobs: JournalRows['jobs']; agent_runs: readonly AgentRunRecord[]; limit_usd: number }, events: readonly EngineEvent[], now: string,
+  doc: IterationDoc, rows: { jobs: JournalRows['jobs']; agent_runs: readonly AgentRunRecord[]; limit_usd: number; results?: RequirementResults }, events: readonly EngineEvent[], now: string,
 ): RunRecord {
   const own = events.filter((e) => e.iteration_id === doc.id);
   const at = (time: string) => new Date(time).getTime();
@@ -74,7 +75,7 @@ export function runRecord(
     // Several stages can be cut off by one stop, and they all end at the same moment.
     interruptions: new Set(rows.jobs.filter((j) => j.status === 'interrupted').map((j) => j.ended_at)).size,
     fixes_by_hand: own.filter((e) => e.type === 'manual_fix.captured').length,
-    unknown_requirements: null,
+    unknown_requirements: rows.results?.recorded ? rows.results.current.filter((r) => r.value === 'unknown').length : null,
     imported: own.some((e) => e.type === 'iteration.imported'),
   };
 }

@@ -9,7 +9,7 @@
 import { failureKeys } from './progress.ts';
 import { tableName, tablesChangedBy } from '../oracle/structure.ts';
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
@@ -24,6 +24,8 @@ import { hideAgentFiles } from './agent-files.ts';
 import { checkEnvironment } from './check-environment.ts';
 import { redactSecrets, SECRETS } from '../platform/redaction.ts';
 import { parsePlanBlock } from './work-packages.ts';
+import { resultsOf, type RepositoryReport } from '../results/results.ts';
+import { clearReports, collectReports } from './test-reports.ts';
 import { conformanceFindings, type Repo } from './conformance.ts';
 import { agentFor, type Agent } from './runner.ts';
 
@@ -345,6 +347,9 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
     return trees.join(' ');
   }
 
+  /** Identifies what was run, and where. */
+  const checksOf = (all: Target[]) => createHash('sha256').update(JSON.stringify(all.map((t) => [t.role, t.checks, t.container ?? null]))).digest('hex');
+
   async function writeManualFixReport(ctx: PhaseContext, all: Target[], findings: string[]): Promise<void> {
     const coordinator = openCoordinator(resolveInside(join(options.dataDir, 'projects'), ctx.doc.workspace_id));
     const id = 'MANUALFIX-' + ctx.doc.id;
@@ -384,6 +389,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
       let suggestions: string[] = [];
       /** The same failures in a form that can be compared with those of an earlier pass. */
       const failed = findings.flatMap((f) => failureKeys('rule', f));
+      const reports: RepositoryReport[] = [];
       try {
         for (const target of all) {
           const dir = join(scratch, target.role);
@@ -396,8 +402,10 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
             lines.push(`- FAILED: ${target.role} installation. No check of it was run.`);
             findings.push(`${target.role}: ${unprepared}`);
             failed.push(...failureKeys(`${target.role}:prepare`, unprepared));
+            reports.push({ repository: target.role, tests: null, problem: `The ${target.role} could not be installed, so no test of it ran.` });
             continue;
           }
+          clearReports(dir, target.role);
           for (const [index, command] of target.checks.entries()) {
             const failure = await runCheck(command, dir, timeoutMs, ctx.signal, contained);
             ctx.signal.throwIfAborted();
@@ -409,6 +417,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
               failed.push(...failureKeys(`${target.role}:${shown}`, failure));
             }
           }
+          reports.push(collectReports(dir, target.role));
         }
         if (findings.length === 0) {
           const code = await codeOf(all);
@@ -432,6 +441,8 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
       if (remaining) findings.push(`Work remains according to the convergence check:\n${remaining}`);
 
       const passed = findings.length === 0;
+      const about = { checks_sha: checksOf(all), code: await codeOf(all) };
+      const results = ctx.doc.promises && { ...about, requirements: resultsOf(ctx.doc.promises, { ...about, reports, approved: ctx.doc.gates.G1?.status === 'APPROVED', at: new Date().toISOString() }) };
       if (!passed && ctx.doc.passes.used >= ctx.doc.passes.max) await writeManualFixReport(ctx, all, findings);
       const content = [
         `# Verification, pass ${ctx.doc.passes.used}: ${passed ? 'passed' : 'failed'}`,
@@ -440,7 +451,7 @@ export function verificationRunner(options: VerificationOptions): PhaseRunner {
         ...(passed ? ['## Convergence\n\nNo approved work is missing.'] : [`## Findings\n\n${data('findings', findings.join('\n\n'))}`]),
         ...(suggestions.length > 0 ? [`## Suggestions outside the approved scope\n\nThe reviewing agent named these but could not quote approved words that require them. They did not fail verification. If one is really needed, request a fix.\n\n${data('suggestions', suggestions.map((s) => `- ${s}`).join('\n'))}`] : []),
       ].join('\n\n');
-      return { content: `${content}\n`, verification: { passed, findings: findings.join('\n\n'), ...(passed ? {} : { failed: [...new Set(failed)].sort() }) } };
+      return { content: `${content}\n`, ...(results ? { results } : {}), verification: { passed, findings: findings.join('\n\n'), ...(passed ? {} : { failed: [...new Set(failed)].sort() }) } };
     },
   };
 }

@@ -1,4 +1,4 @@
-import type { Actor, ArtifactVersion, SpecKitFile, Builds, ChecksInput, ChecksView, Connections, GateDecision, GitLabCheck, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Service, ServiceDecisionInput, ServiceDetail, ServiceEdit, Settings, SetupRow, SharedGitLab, SharedOracle, SourceReport, Sources, Workspace, SharedUse, TablesView } from './types.ts';
+import type { Actor, ArtifactVersion, SpecKitFile, Builds, ChecksInput, ChecksView, Connections, GateDecision, GitLabCheck, GateViews, Iteration, IterationWork, ManualFixImport, ManualFixRepository, OracleReadiness, Policy, Preferences, ProvisionInput, ProvisionPlan, Release, ReleasePreview, RepositoryChange, Repositories, SelectionInput, Service, ServiceDecisionInput, ServiceDetail, ServiceEdit, Settings, SetupRow, SharedGitLab, SharedOracle, SourceReport, Sources, Workspace, SharedUse, TablesView, RequirementResults, ResultValue } from './types.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -85,6 +85,9 @@ export const api = {
   settings: () => request<Settings>('GET', '/settings'),
   preferences: () => request<Preferences>('GET', '/preferences'),
   setPreferences: (patch: Partial<Preferences>) => request<Preferences>('PUT', '/preferences', patch),
+  results: (id: string) => request<RequirementResults>('GET', `${iterationPath(id)}/results`),
+  setResult: (id: string, result: { requirement_id: string; value: ResultValue; note: string }, revision: number) =>
+    request<Accepted>('POST', `${iterationPath(id)}/results`, { ...result, expected_revision: revision }),
   gateViews: (id: string) => request<GateViews>('GET', `${iterationPath(id)}/gate-views`),
   tables: (id: string) => request<{ tables: TablesView | null }>('GET', `${iterationPath(id)}/tables`),
   readTables: (id: string, shared: SharedUse) => request<{ tables: TablesView | null }>('POST', `${iterationPath(id)}/tables/read`, { shared }),

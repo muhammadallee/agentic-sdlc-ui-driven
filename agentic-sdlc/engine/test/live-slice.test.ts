@@ -65,7 +65,7 @@ function scripted(request: AgentRequest<unknown>): unknown {
     return { remaining: [] };
   } else if (p.includes('Turn the intake below into a requirements document')) {
     note('requirements');
-    return { document: '# Requirements\n\nREQ-001 A person can see their saved links.', scope: { builds: 'both', reason: 'r', because: { backend: 'REQ-001', frontend: null }, data: { need: 'new', because: 'REQ-001' } } };
+    return { document: '# Requirements\n\nREQ-001 A person can see their saved links.', promises: [{ id: 'REQ-001', text: 'A link is saved.', broken_when: 'It is gone.' }], scope: { builds: 'both', reason: 'r', because: { backend: 'REQ-001', frontend: null }, data: { need: 'new', because: 'REQ-001' } } };
   } else if (p.includes('Recommend a backend organisation')) {
     note('assess');
     return {

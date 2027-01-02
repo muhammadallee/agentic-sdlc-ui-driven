@@ -4,7 +4,7 @@
  * usage: node e2e-live-service.ts <dataDir>
  */
 import { fileURLToPath } from 'node:url';
-import { openEngine, PhaseBlockedError, type Engine, type PhaseContext, type PhaseOutput, type PhaseRunner } from '@agentic-sdlc/engine';
+import { openEngine, PhaseBlockedError, resultsOf, type Engine, type PhaseContext, type PhaseOutput, type PhaseRunner } from '@agentic-sdlc/engine';
 import { createAuth } from '../../src/auth.ts';
 import { buildServer } from '../../src/server.ts';
 
@@ -12,13 +12,26 @@ const [dataDir] = process.argv.slice(2);
 if (!dataDir) throw new Error('usage: node e2e-live-service.ts <dataDir>');
 
 const options = (ids: string[]) => ids.map((id) => ({ id, label: id, fits: 'Scripted option', tradeoff: 'Scripted' }));
+const promises = [
+  { id: 'REQ-001', text: 'The page lists every saved link.', broken_when: 'A saved link is missing from the list.' },
+  { id: 'REQ-002', text: 'A link opens in a new tab.', broken_when: 'The page with the list is replaced.' },
+  { id: 'REQ-003', text: 'The newest link comes first.', broken_when: 'A link that was just saved is at the end.' },
+  { id: 'REQ-004', text: 'An empty list says so.', broken_when: 'The page stays blank.' },
+  { id: 'REQ-005', text: 'The list works with a keyboard.', broken_when: 'A link cannot be reached with the Tab key.' },
+];
+/** Three are shown, the third failed and nothing tests the fifth. */
+function results(): NonNullable<PhaseOutput['results']> {
+  const about = { checks_sha: 'scripted', code: 'scripted' };
+  const tests = promises.slice(0, 4).map((p) => ({ name: `${p.id} works`, place: 'src/LinkList.test.tsx', outcome: p.id === 'REQ-003' ? 'failed' as const : 'passed' as const, requirements: [p.id] }));
+  return { ...about, requirements: resultsOf(promises, { ...about, approved: true, at: new Date().toISOString(), reports: [{ repository: 'frontend', tests }], broken: new Map(promises.map((p) => [p.id, new Set([`${p.id} works`])])) }) };
+}
 function output(ctx: PhaseContext): PhaseOutput {
   const content = `# ${ctx.phase}\n\nScripted output for the browser test.\n`;
   // A request that speaks of orders is about data that exists already.
   const existing = ctx.doc.requirements.includes('orders');
   switch (ctx.phase) {
     case 'requirements':
-      return existing ? { content, scope: { builds: 'both', reason: 'People return an order on a page.', because: { backend: 'REQ-001: A return is saved.', frontend: 'REQ-001: People see a page.' }, data: { need: 'existing', because: 'REQ-001: The orders exist already.' } } } : { content };
+      return existing ? { content, scope: { builds: 'both', reason: 'People return an order on a page.', because: { backend: 'REQ-001: A return is saved.', frontend: 'REQ-001: People see a page.' }, data: { need: 'existing', because: 'REQ-001: The orders exist already.' } } } : { content, promises };
     case 'architecture_design':
       return existing ? { content, table_changes: [{ table: 'ORDERS', change: 'Add a column RETURNED_AT.', why: 'REQ-001: A return has a date.' }, { table: 'RETURNS', change: 'New table.', why: 'REQ-001' }] } : { content };
     case 'specify':
@@ -38,7 +51,7 @@ function output(ctx: PhaseContext): PhaseOutput {
       // Generations 1 to 3 are the three unattended passes. Generation 4 verifies the pushed fix.
       return ctx.generation <= 3
         ? { content, verification: { passed: false, findings: 'frontend: `npm test` exited with code 1\nLinkList shows 2 links, expected 3' } }
-        : { content, verification: { passed: true, findings: '' } };
+        : { content, verification: { passed: true, findings: '' }, ...(existing ? {} : { results: results() }) };
     case 'merge':
       if (ctx.generation === 1) throw new PhaseBlockedError('frontend: waiting for https://gitlab.example.com/acme/links-web/-/merge_requests/7 to be merged\nUnblock the iteration to check again.');
       return { content };

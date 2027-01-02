@@ -1444,3 +1444,14 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: A test script in the starter (it has no test library). A second image for the unit tests (one more download and installation). The option in all images (an older Node does not know it and would not start).
 - Impact: Failing unit tests are found before G5 and go back to the agents. A workspace with saved checks needs the line added by a person.
 - Revisit when: The option is removed from Node, or the starter gets a test library.
+
+## AUTO-ADR-128: Test results reach a requirement by its id, through report files in fixed folders
+
+- Status: Accepted
+- Date: 2027-01-02 · Milestone: roadmap stage 1 (A10)
+- Question: How does the engine know whether a requirement is met, without asking an agent?
+- Context: At G5 a person saw that all checks passed, but not which requirement was tested. The plan asks for report files that a repository names, which is one more thing to fill in for each workspace.
+- Decision: Each requirement gets a sentence saying when it is broken, which G1 approves with the document. Agents begin the name of a test with the id of its requirement. The engine reads JUnit reports from `reports/tests` of a page and the usual folders of Maven and Gradle. Reports in the repository are removed first, and links are not followed. Without a report, with a damaged one, or without a test that names it, a requirement is not known. It is never an error. Nothing is called shown until it was also broken on purpose (A11). A person can decide a result at G5 with a note, and it is marked as theirs.
+- Alternatives considered: A field for the report files (the folders are the same nearly everywhere). Letting the reviewing agent say what is met (an agent may object and never approve).
+- Impact: Results for new iterations only. Older ones say that nothing was recorded. A package with results cannot be opened by an older version of the tool.
+- Revisit when: A project cannot write its reports to these folders.

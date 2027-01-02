@@ -1,3 +1,4 @@
+import type { RequirementPromise } from '../results/promises.ts';
 import type { Scope } from './scope.ts';
 import { z } from 'zod';
 import type { Recommendation, Selection } from '../architecture/catalogue.ts';
@@ -124,6 +125,10 @@ export interface IterationDoc {
   source?: { name: string; role: 'backend' | 'frontend'; base: string; commit: string; files: number; languages: string[]; build: string[] };
   /** Which parts are built, and whether data is kept. Absent until the requirements are written, unless a person chose it. */
   scope?: Scope;
+  /** What each requirement promises, as the requirements document shows it. Absent in iterations from before this was asked. */
+  promises?: RequirementPromise[];
+  /** The checks and the code of the last verification. Results about anything else are history. */
+  verified?: { checks_sha: string; code: string };
   /** What a stage found wrong with something approved before it. Its gate cannot be approved while this stands. */
   correction?: { gate: GateId; target_phase: 'requirements'; comment: string } | null;
   /** What the architect advised about the service the work belongs in, and what a person decided. */
@@ -252,6 +257,8 @@ export const Command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('capture_fix') }),
   z.strictObject({ type: z.literal('authorize_new_run') }),
   z.strictObject({ type: z.literal('raise_budget'), amount_usd: z.number().positive().max(10_000) }),
+  /** A person's own judgement of a requirement, at the last review. */
+  z.strictObject({ type: z.literal('set_result'), requirement_id: text, value: z.enum(['shown', 'failed', 'unknown']), note: text.max(1000) }),
   z.strictObject({ type: z.literal('answer'), question_id: text, answer: text }),
   z.strictObject({ type: z.literal('defer'), question_id: text, reason: text }),
   z.strictObject({ type: z.literal('select_architecture'), selection: z.unknown() }),

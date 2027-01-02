@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { simulatedRecommendation } from '../src/architecture/catalogue.ts';
 import { openCoordinator } from '../src/artifacts/coordinator.ts';
+import { resultsOf } from '../src/results/results.ts';
 import {
   openEngine, PhaseBlockedError,
   type Actor, type Command, type Engine, type EngineOptions, type PhaseContext, type PhaseName, type PhaseOutput,
@@ -490,5 +491,74 @@ describe('facts that would change the architecture', () => {
     run({ type: 'decide_gate', gate_id: 'G3', decision: { action: 'FIX', comment: 'Other design', target_phase: 'architecture_design' } }); await idle();
     expect(called('architecture_assess')).toHaveLength(2);
     expect(doc().gate?.id).toBe('G3');
+  });
+});
+
+describe('a result for every requirement', () => {
+  const promises = [{ id: 'REQ-001', text: 'A bookmark is kept.', broken_when: 'It is gone.' }, { id: 'REQ-002', text: 'Tags are shown.', broken_when: 'None appear.' }];
+  const about = { checks_sha: 'checks', code: 'frontend:tree' };
+  beforeEach(() => {
+    script.requirements = (ctx) => ({ ...defaultOutput(ctx), promises });
+    script.verification = (ctx) => ({
+      ...defaultOutput(ctx),
+      results: { ...about, requirements: resultsOf(promises, { ...about, approved: true, at: '2027-01-02T10:00:00.000Z', reports: [{ repository: 'frontend', tests: [{ name: 'REQ-001 kept', place: 'a', outcome: 'passed', requirements: ['REQ-001'] }] }] }) },
+    });
+  });
+  const toG5 = async () => { await toG4(); approve('G4'); await idle(); expect(doc().gate?.id).toBe('G5'); };
+  const values = () => engine.results(id).current.map((r) => [r.requirement_id, r.value]);
+  const judge = (value: 'shown' | 'failed' | 'unknown', requirement_id = 'REQ-002') => run({ type: 'set_result', requirement_id, value, note: 'I looked at it myself.' });
+
+  it('is not known before the code was checked, and is there at the last review', async () => {
+    await toG1();
+    expect(engine.results(id)).toMatchObject({ recorded: true, current: [{ text: 'A bookmark is kept.', reason: 'The finished code was not checked yet.' }, {}], history: [] });
+    approve('G1'); await idle(); approve('G2'); await idle(); select(); await idle(); approve('G3'); await idle(); approve('G4'); await idle();
+    expect(engine.results(id).current.map((r) => r.reason)).toEqual(['Its test passed, but nobody tried whether it notices when the requirement is broken.', 'No test names it.']);
+    expect(engine.runRecord(id).unknown_requirements).toBe(2);
+  });
+  it('can be set by a person at the last review only, with a note, and stays readable as theirs', async () => {
+    await toG4();
+    expect(() => judge('shown')).toThrow(/last review/);
+    approve('G4'); await idle();
+    judge('shown');
+    expect(values()).toEqual([['REQ-001', 'unknown'], ['REQ-002', 'shown']]);
+    expect(engine.results(id).current[1]?.set_by).toEqual({ actor_id: 'ali', note: 'I looked at it myself.' });
+    expect(engine.results(id).history).toHaveLength(1);
+    expect(() => judge('shown', 'REQ-009')).toThrow(/REQ-009/);
+  });
+  it.each(['operator', 'viewer', 'worker', 'engine'] as const)('cannot be set by the role %s', async (role) => {
+    await toG5();
+    expect(() => engine.execute({ id: 'x', role }, id, { type: 'set_result', requirement_id: 'REQ-002', value: 'shown', note: 'n' }, { idempotency_key: randomUUID(), expected_revision: doc().revision })).toThrow();
+    expect(values()[1]).toEqual(['REQ-002', 'unknown']);
+  });
+  it('becomes history when the work is sent back', async () => {
+    await toG5();
+    judge('shown');
+    script.verification = (ctx) => ({ ...defaultOutput(ctx), results: { ...about, code: 'frontend:other', requirements: resultsOf(promises, { ...about, code: 'frontend:other', approved: true, at: 'later', reports: [{ repository: 'frontend', tests: [] }] }) } });
+    run({ type: 'decide_gate', gate_id: 'G5', decision: { action: 'FIX', target_phase: 'implementation', comment: 'again' } });
+    await idle();
+    expect(values()).toEqual([['REQ-001', 'unknown'], ['REQ-002', 'unknown']]);
+    expect(engine.results(id).history).toHaveLength(3);
+  });
+  it('travels with the iteration in a package', async () => {
+    await toG5();
+    judge('failed');
+    run({ type: 'pause' });
+    const before = engine.results(id);
+    const { bytes } = await engine.exportPackage(owner, id);
+    const other = mkdtempSync(join(tmpdir(), 'agentic-live-other-'));
+    const target = openEngine({ dataDir: other, liveRunner });
+    try {
+      await target.importPackage(owner, bytes);
+      expect(target.results(id)).toEqual(before);
+    } finally {
+      target.close();
+      rmSync(other, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+  it('is not recorded for an iteration without promises', async () => {
+    delete script.requirements;
+    await toG1();
+    expect(engine.results(id)).toEqual({ recorded: false, current: [], history: [] });
+    expect(engine.runRecord(id).unknown_requirements).toBeNull();
   });
 });
