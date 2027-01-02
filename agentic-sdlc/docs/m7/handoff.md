@@ -199,10 +199,18 @@ The hold is lifted. The meeting of 25 December agreed a setup flow (`docs/meetin
 - Gap, not fixed: `proposeChecks` suggests `npm run test` only if the project already has that script. The checks were set before the agents added it, so the tool never ran the unit tests itself. Fix this after exercise 2, which has to run on the same engine version (`5b80743`). In the Playwright image (Node 26) all 84 fail, because Node's own `localStorage` hides the one of jsdom. The pipeline uses Node 22.
 - The merge is done by a person in GitLab, after G5. The run stopped once to wait for it, as designed.
 
+**Tenth part, 1 January 2027: exercise 2 is done, and the gap is fixed.** Decision 127.
+
+- I-0008 (tags) is complete and merged: $3.82 of $15, 15 agent runs, 1 of 3 build passes. Record: `docs/live-runs/records/2026-12-31-I-0008.md`. On the merged `main`: 18 of 18 agreed browser checks, 124 of 124 unit tests on Node 22. Both exercises ran their last stages on `5b80743`.
+- The suggested checks always have the unit tests now, and Node's own `localStorage` is off in recent Playwright images (`live/checks.ts`, `live/verification.ts`). By hand, all 124 tests of I-0008 passed in that image with the option.
+- The saved checks of "Bookmarks live" are older than this: a person has to add `npm run test --if-present`. The service has to be restarted to use the new code.
+- Error messages no longer show a scrollbar: the font is 1 px taller than its line, so even a short message scrolled (`ui/src/App.tsx`, `ui/src/components/Modal.tsx`). Only a message over 70% of the window high, or 40% in a dialog, scrolls now. Two browser tests check it.
+- Tests, 2 January 2027: engine 1594 passed and 5 skipped, API 121, page 182, browser 24 of 24, types and lint clean. Not run: the 5 skipped tests with real containers (Docker was off) and the CLI tests (nothing changed there).
+
 **Next, and each needs the owner:**
 
 1. A1, second half: the Playwright image for the starter project.
-2. A7, exercise 2 (tags): permission and a ceiling.
+2. The four owner lines in both run records (A7).
 3. A9: a GitLab 16.8 and an Oracle 19c.
 
 A10 to A12 (a result for every requirement) begin after the live runs, with what they taught. Browser tests overwrite older evidence pictures: restore them.

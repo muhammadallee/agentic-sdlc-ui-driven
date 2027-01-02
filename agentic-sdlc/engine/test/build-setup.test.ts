@@ -147,7 +147,7 @@ describe('how a repository is checked', () => {
   const view = async (role: string) => (await engine.checks(ws)).find((v) => v.role === role);
 
   it('proposes the commands of the starter, and says nobody has decided yet', async () => {
-    expect(await view('frontend')).toMatchObject({ answer: null, decided_by: null, proposal: { install: [['npm', 'ci', '--ignore-scripts']], checks: [['npm', 'run', 'lint'], ['npm', 'run', 'typecheck'], ['npm', 'run', 'build'], ['npm', 'run', 'e2e']], place: { kind: 'container', image: expect.stringMatching(/playwright:v1\.66\.1/) } } });
+    expect(await view('frontend')).toMatchObject({ answer: null, decided_by: null, proposal: { install: [['npm', 'ci', '--ignore-scripts']], checks: [['npm', 'run', 'lint'], ['npm', 'run', 'typecheck'], ['npm', 'run', 'test', '--if-present'], ['npm', 'run', 'build'], ['npm', 'run', 'e2e']], place: { kind: 'container', image: expect.stringMatching(/playwright:v1\.66\.1/) } } });
     expect(await view('backend')).toMatchObject({ answer: null, proposal: { checks: [['mvn', '-B', 'verify']], place: { kind: 'this_computer' } } });
   });
   it('keeps an answer, records who gave it, and uses it for the checks', async () => {
@@ -199,6 +199,8 @@ describe('how a repository is checked', () => {
   });
   it('proposes what the repository itself has', () => {
     expect(proposeChecks('frontend', { files: ['package.json'], manifest: JSON.stringify({ scripts: { test: 'x', start: 'y' } }) })).toMatchObject({ checks: [['npm', 'run', 'test']], place: { image: 'node:22-bookworm' } });
+    // Unit tests that the agents add later are run too.
+    expect(proposeChecks('frontend', { files: ['package.json'], manifest: JSON.stringify({ scripts: { lint: 'x', build: 'y' } }) }).checks).toEqual([['npm', 'run', 'lint'], ['npm', 'run', 'test', '--if-present'], ['npm', 'run', 'build']]);
     expect(proposeChecks('backend', { files: ['build.gradle.kts'], manifest: null }).checks).toEqual([['gradle', 'build']]);
     expect(proposeChecks('frontend', { files: ['package.json'], manifest: 'not json' }).checks).toEqual([['npm', 'test']]);
   });

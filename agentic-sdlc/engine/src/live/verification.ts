@@ -166,8 +166,19 @@ export async function runPrepare(container: CheckContainer, runtime: string[], c
 }
 
 /**
+ * From version 25, Node has a `localStorage` of its own, which hides the one of jsdom: unit tests of a page then fail,
+ * although they pass in the pipeline. The Playwright images carry such a Node. Older images are left alone, because their
+ * Node may not know the option and would not start.
+ */
+function nodeOptions(image: string): string[] {
+  const version = /(?:^|\/)playwright:v(\d+)\.(\d+)\./.exec(image);
+  const recent = version !== null && (Number(version[1]) > 1 || Number(version[2]) >= 50);
+  return recent ? ['--env', 'NODE_OPTIONS=--no-experimental-webstorage'] : [];
+}
+
+/**
  * The same command inside a container: only the checkout is mounted, no capabilities, and no network unless
- * the configuration allows it. The environment is the image's own.
+ * the configuration allows it. The environment is the image's own, apart from what is set here.
  */
 function inContainer(container: CheckContainer, runtime: string[], command: string[], checkout: string): Invocation {
   if (checkout.includes(',')) throw new PhaseBlockedError(`Checks cannot be run in a container from ${checkout}: the path contains a comma. Move the data directory of Agentic SDLC.`);
@@ -187,7 +198,7 @@ function inContainer(container: CheckContainer, runtime: string[], command: stri
       // Files the check writes must belong to the person running the service, so they can be cleaned up.
       ...(uid !== undefined && gid !== undefined ? ['--user', `${uid}:${gid}`] : []),
       ...(uid !== undefined && uid !== 0 && container.runtime === 'podman' ? ['--userns', 'keep-id'] : []),
-      '--env', 'CI=true', '--env', 'HOME=/tmp',
+      '--env', 'CI=true', '--env', 'HOME=/tmp', ...nodeOptions(container.image),
       '--mount', `type=bind,source=${checkout},target=/work`, '--workdir', '/work',
       '--entrypoint', entrypoint, container.image, ...rest,
     ],

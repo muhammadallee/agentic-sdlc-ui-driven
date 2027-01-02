@@ -535,3 +535,7 @@
 126 | useful | medium | Ways of working | A plan with a forbidden path is corrected, not started over
 = The planning agent is told which files it may not hand out. If it still does, it gets the reasons and one chance to correct its answer.
 > The first real exercise stopped here, because the agent did not know the rule. The rule itself has not changed.
+
+127 | useful | medium | Ways of working | Unit tests that the agents add later are run too
+= The suggested checks always include the unit tests, also when the project has none yet. They now work in the container with the browser.
+> In the first real exercise only GitLab ran them. If you saved your checks before this change, add the line `npm run test --if-present` yourself.

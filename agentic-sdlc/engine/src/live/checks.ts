@@ -101,9 +101,11 @@ function proposeNode(manifest: string | null): ChecksInput {
     if (typeof version === 'string') playwright = /^[~^]?(\d+\.\d+\.\d+)$/.exec(version)?.[1];
   } catch { /* A person fills it in. */ }
   const known = CHECK_SCRIPTS.filter((name) => scripts.includes(name));
+  // Unit tests often come later, with the first work package that needs them. Until then this passes without running anything.
+  const command = (name: string) => (scripts.includes(name) ? ['npm', 'run', name] : ['npm', 'run', name, '--if-present']);
   return {
     install: [['npm', 'ci', '--ignore-scripts']],
-    checks: known.length > 0 ? known.map((name) => ['npm', 'run', name]) : [['npm', 'test']],
+    checks: known.length > 0 ? CHECK_SCRIPTS.filter((name) => name === 'test' || known.includes(name)).map(command) : [['npm', 'test']],
     // Browser tests need the browser that belongs to exactly this version.
     place: { kind: 'container', runtime: 'docker', image: playwright ? `mcr.microsoft.com/playwright:v${playwright}-noble` : 'node:22-bookworm' },
   };

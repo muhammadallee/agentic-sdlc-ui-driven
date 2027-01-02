@@ -109,6 +109,15 @@ describe('with a stand-in runtime', () => {
     expect(pair('--mount')).toMatch(/^type=bind,source=.*I-0001-verify-.*frontend,target=\/work$/);
     expect(args.slice(args.indexOf('node:22'))).toEqual(['node:22', 'test', '--', '--run']);
   });
+  it.each([
+    ['mcr.microsoft.com/playwright:v1.66.1-noble', true],
+    ['mcr.microsoft.com/playwright:v1.40.0-jammy', false],
+    ['node:22', false],
+  ])('in %s, the browser storage of Node itself is switched off: %s', async (image, off) => {
+    configure([['npm', 'test']], { image });
+    await run({ containerProgram: standIn(0) });
+    expect((invoked()[0] ?? []).includes('NODE_OPTIONS=--no-experimental-webstorage')).toBe(off);
+  });
   it('the command itself never runs on this computer', async () => {
     const marker = join(tmp, 'ran-on-the-host');
     configure([[process.execPath, '-e', `require('fs').writeFileSync(${JSON.stringify(marker)}, '')`]], { image: 'node:22' });

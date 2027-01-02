@@ -1433,3 +1433,14 @@ A default never changes an immutable control from the implementation plan: Oracl
 - Alternatives considered: Allowing `.gitignore` (it can hide files from the check of what an agent changed). Removing refused paths without a word (the plan would then promise work that cannot be done).
 - Impact: One more agent run in the rare case, instead of a whole planning stage.
 - Revisit when: Plans are still refused after the second answer.
+
+## AUTO-ADR-127: Unit tests that come later are run too, also in the Playwright image
+
+- Status: Accepted
+- Date: 2027-01-01 · Milestone: after M7
+- Question: How does the tool run unit tests that did not exist when the checks were set?
+- Context: In the first exercise (I-0007) the agents added 84 unit tests and the script for them. The checks had been set before, from a starter without that script, so only the pipeline ran the tests. In the Playwright image they would all have failed: its Node 26 has a `localStorage` of its own, which hides the one of jsdom. The pipeline uses Node 22.
+- Decision: The suggestion always has the unit tests. Without a script it is `npm run test --if-present`, which passes without running anything. In Playwright images from 1.50, `NODE_OPTIONS=--no-experimental-webstorage` is set. Checks that a person has already saved stay as they are.
+- Alternatives considered: A test script in the starter (it has no test library). A second image for the unit tests (one more download and installation). The option in all images (an older Node does not know it and would not start).
+- Impact: Failing unit tests are found before G5 and go back to the agents. A workspace with saved checks needs the line added by a person.
+- Revisit when: The option is removed from Node, or the starter gets a test library.
